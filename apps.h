@@ -10,6 +10,7 @@
 #include "input.h"
 #include "sound.h"
 #include "eyes.h"
+#include "wifi/WifiModule.h"
 
 // ============================================================================
 // Productivity, Focus & Fun Apps Suite (100% One-Touch Controlled!)
@@ -385,65 +386,55 @@ private:
 };
 
 // ============================================================================
-// 4. WI-FI SMART DESK CLOCK (Auto-sync NTP if Wi-Fi configured + Offline fallback)
+// 4. WI-FI SMART DESK CLOCK (Uses modular WifiMod::WifiManager for status/RSSI!)
 // ============================================================================
 class DeskClockApp {
 public:
-  void begin(Preferences* prefs, SoundEngine* sfx) {
+  void begin(Preferences* prefs, SoundEngine* sfx, WifiMod::WifiManager* wifi) {
     prefs_ = prefs;
     sfx_   = sfx;
-    baseEpoch_ = 12 * 3600; // default 12:00:00 if offline
+    wifi_  = wifi;
+    baseEpoch_ = 12 * 3600;
     bootMs_    = millis();
-    tryConnectSavedWiFi();
-  }
 
-  void saveWiFi(const String& ssid, const String& pass, int tzOffsetHours = 2) {
-    if (!prefs_) return;
-    prefs_->putString("w_ssid", ssid);
-    prefs_->putString("w_pass", pass);
-    prefs_->putInt("w_tz", tzOffsetHours);
-    tryConnectSavedWiFi();
+    if (prefs_) {
+      String savedPlace = prefs_->getString("w_place", "");
+      if (savedPlace.length() == 0 || savedPlace == "UTC+2") {
+        prefs_->putString("w_place", DEFAULT_PLACE);
+      }
+      place_       = prefs_->getString("w_place", DEFAULT_PLACE);
+      tzOffsetSec_ = prefs_->getInt("w_tzsec", DEFAULT_UTC_OFFSET_SEC);
+    }
+    if (wifi_) wifi_->setUtcOffsetSec(tzOffsetSec_);
   }
 
   void setManualTime(uint8_t hh, uint8_t mm, uint8_t ss = 0) {
-    manualMode_ = true;
-    baseEpoch_  = (uint32_t)hh * 3600UL + (uint32_t)mm * 60UL + ss;
-    bootMs_     = millis();
+    baseEpoch_ = (uint32_t)hh * 3600UL + (uint32_t)mm * 60UL + ss;
+    bootMs_    = millis();
   }
 
-  void tryConnectSavedWiFi() {
-    if (!prefs_) return;
-    String ssid = prefs_->getString("w_ssid", "");
-    String pass = prefs_->getString("w_pass", "");
-    tzHours_    = prefs_->getInt("w_tz", 2);
-    if (ssid.length() > 0) {
-      WiFi.mode(WIFI_STA);
-      WiFi.begin(ssid.c_str(), pass.c_str());
-      configTime(tzHours_ * 3600L, 0, "pool.ntp.org", "time.nist.gov");
-      wifiConfigured_ = true;
-    }
-  }
-
-  bool isWiFiConnected() const { return WiFi.status() == WL_CONNECTED; }
+  const String& getPlace() const { return place_; }
 
   bool updateAndDraw(Adafruit_SSD1306& oled, const TouchEvents& ev, uint32_t nowMs) {
     if (ev.exitHold) { sfx_->play(SFX_MENU_BACK); return true; }
     if (ev.tap)      { use12h_ = !use12h_; sfx_->play(SFX_MENU_TICK); }
     if (ev.selectHold) {
-      // Quick +1 hour timezone tweak right from the touch button!
-      tzHours_ = (tzHours_ >= 14) ? -12 : (tzHours_ + 1);
-      if (prefs_) prefs_->putInt("w_tz", tzHours_);
-      if (wifiConfigured_) configTime(tzHours_ * 3600L, 0, "pool.ntp.org", "time.nist.gov");
-      else baseEpoch_ += 3600;
+      tzOffsetSec_ += 3600;
+      if (tzOffsetSec_ > 14 * 3600) tzOffsetSec_ = -12 * 3600;
+      if (prefs_) prefs_->putInt("w_tzsec", tzOffsetSec_);
+      if (wifi_)  wifi_->setUtcOffsetSec(tzOffsetSec_);
       sfx_->play(SFX_SCORE);
     }
 
+    bool online = (wifi_ && wifi_->isOnline());
     uint8_t hh = 12, mm = 0, ss = 0;
     bool synced = false;
+    char dateStr[16] = "";
     struct tm ti;
-    if (WiFi.status() == WL_CONNECTED && getLocalTime(&ti, 0)) {
+    if (online && getLocalTime(&ti, 0)) {
       hh = ti.tm_hour; mm = ti.tm_min; ss = ti.tm_sec;
       synced = true;
+      strftime(dateStr, sizeof(dateStr), "%a %d %b", &ti);
     } else {
       uint32_t total = baseEpoch_ + (nowMs - bootMs_) / 1000UL;
       hh = (total / 3600UL) % 24;
@@ -454,11 +445,14 @@ public:
     oled.clearDisplay();
     oled.setTextColor(SSD1306_WHITE);
     oled.setTextSize(1);
-    oled.setCursor(2, 4);
-    oled.print(synced ? F("WiFi NTP") : F("DESK CLK"));
-    EyeEngine::drawMiniEyes(oled, 68, 7, nowMs, false);
-    oled.setCursor(98, 4);
-    oled.printf("UTC%+d", tzHours_);
+    oled.setCursor(2, 2);
+    oled.print(place_.substring(0, 12));
+
+    // Live signal bars from modular WifiManager!
+    if (wifi_) {
+      WifiMod::WifiUI::drawMiniSignalBars(oled, 114, 1, wifi_->signalBars(), wifi_->state(), nowMs);
+    }
+    oled.drawFastHLine(0, 11, 128, SSD1306_WHITE);
 
     uint8_t dispH = hh;
     const char* ampm = "";
@@ -469,15 +463,20 @@ public:
     }
 
     oled.setTextSize(3);
-    oled.setCursor(8, 22);
+    oled.setCursor(6, 16);
     bool colon = ((nowMs / 500) % 2 == 0);
     oled.printf("%02u%c%02u", dispH, colon ? ':' : ' ', mm);
 
     oled.setTextSize(1);
-    oled.setCursor(102, 24); oled.printf(":%02u", ss);
-    if (use12h_) { oled.setCursor(104, 36); oled.print(ampm); }
+    oled.setCursor(100, 18); oled.printf(":%02u", ss);
+    if (use12h_) { oled.setCursor(102, 30); oled.print(ampm); }
 
-    oled.setCursor(4, 55);
+    oled.setCursor(4, 44);
+    if (synced) oled.print(dateStr);
+    else        oled.printf("UTC%+ld", (long)(tzOffsetSec_ / 3600));
+    EyeEngine::drawMiniEyes(oled, 106, 47, nowMs, false);
+
+    oled.setCursor(4, 56);
     oled.print(F("TAP:12/24  HOLD:TZ+1"));
     drawAppExitBar(oled, ev);
     oled.display();
@@ -485,12 +484,12 @@ public:
   }
 
 private:
-  Preferences* prefs_ = nullptr;
-  SoundEngine* sfx_   = nullptr;
-  bool     wifiConfigured_ = false;
-  bool     manualMode_     = false;
+  Preferences*          prefs_ = nullptr;
+  SoundEngine*          sfx_   = nullptr;
+  WifiMod::WifiManager* wifi_  = nullptr;
   bool     use12h_         = false;
-  int      tzHours_        = 2;
+  int32_t  tzOffsetSec_    = DEFAULT_UTC_OFFSET_SEC;
+  String   place_          = DEFAULT_PLACE;
   uint32_t baseEpoch_      = 43200;
   uint32_t bootMs_         = 0;
 };
@@ -503,6 +502,9 @@ enum ToolId : uint8_t {
   TOOL_MAGIC8,
   TOOL_DICE_COIN,
   TOOL_JUKEBOX,
+  TOOL_STARFIELD,
+  TOOL_MATRIX,
+  TOOL_PET_STATS,
   TOOL_COUNT
 };
 
@@ -512,6 +514,9 @@ inline const char* toolTitle(ToolId t) {
     case TOOL_MAGIC8:    return "Magic 8-Ball";
     case TOOL_DICE_COIN: return "Dice & Coin";
     case TOOL_JUKEBOX:   return "Robot Jukebox";
+    case TOOL_STARFIELD: return "3D Starfield";
+    case TOOL_MATRIX:    return "Matrix Rain";
+    case TOOL_PET_STATS: return "Pet Mood Stats";
     default:             return "Tool";
   }
 }
@@ -529,6 +534,80 @@ public:
     isCoin_   = false;
     songIdx_  = 0;
     if (t == TOOL_JUKEBOX) playSong(0);
+    if (t == TOOL_STARFIELD) initStars();
+    if (t == TOOL_MATRIX)    initMatrix();
+  }
+
+  void setPetStats(uint8_t love, uint8_t fun, uint32_t cuddles) {
+    petLove_ = love; petFun_ = fun; petCuddles_ = cuddles;
+  }
+
+  // Zero-heap Main-Screen showcase helpers (never call oled.display() so caller overlays HUD!)
+  void beginShowcase(ToolId id, uint32_t nowMs) {
+    startMs_ = nowMs;
+    if (id == TOOL_STARFIELD) { initStars(); warpFast_ = true; }
+    else if (id == TOOL_MATRIX) { initMatrix(); }
+  }
+
+  void renderShowcase(Adafruit_SSD1306& oled, ToolId id, uint32_t nowMs) {
+    oled.clearDisplay();
+    if (id == TOOL_STARFIELD) {
+      float spd = 1.45f;
+      for (int i = 0; i < 32; i++) {
+        float prevZ = stars_[i].z;
+        stars_[i].z -= spd;
+        if (stars_[i].z <= 1.5f) {
+          stars_[i].x = random(-60, 61);
+          stars_[i].y = random(-32, 33);
+          stars_[i].z = 64.0f;
+          continue;
+        }
+        int16_t sx = 64 + (int16_t)(stars_[i].x * 48.0f / stars_[i].z);
+        int16_t sy = 32 + (int16_t)(stars_[i].y * 48.0f / stars_[i].z);
+        int16_t px = 64 + (int16_t)(stars_[i].x * 48.0f / prevZ);
+        int16_t py = 32 + (int16_t)(stars_[i].y * 48.0f / prevZ);
+        if (sx >= 0 && sx < 128 && sy >= 0 && sy < 64) {
+          oled.drawLine(px, py, sx, sy, SSD1306_WHITE);
+          if (stars_[i].z < 18.0f) oled.drawPixel(sx + 1, sy, SSD1306_WHITE);
+        }
+      }
+    } else if (id == TOOL_MATRIX) {
+      oled.setTextSize(1); oled.setTextColor(SSD1306_WHITE);
+      for (int c = 0; c < 16; c++) {
+        if ((nowMs / 45) % matSpd_[c] == 0) {
+          matY_[c] += 2;
+          if (matY_[c] > 88) { matY_[c] = -random(8, 30); matSpd_[c] = random(1, 3); }
+        }
+        int16_t x = c * 8;
+        for (int k = 0; k < 4; k++) {
+          int16_t y = matY_[c] - k * 8;
+          if (y >= 9 && y < 60) {
+            oled.setCursor(x, y);
+            oled.print((char)('0' + ((nowMs / 130 + c * 7 + k * 3) % 10)));
+          }
+        }
+      }
+    } else if (id == TOOL_BREATHE) {
+      uint32_t cyc = (nowMs - startMs_) % 8000UL;
+      float phase = (cyc < 4000UL) ? (cyc / 4000.0f) : (1.0f - (cyc - 4000UL) / 4000.0f);
+      int16_t r = 7 + (int16_t)(phase * 14.0f);
+      oled.drawCircle(28, 34, r, SSD1306_WHITE);
+      oled.drawCircle(28, 34, max<int16_t>(1, r - 2), SSD1306_WHITE);
+      EyeEngine::drawMiniEyes(oled, 28, 34, nowMs, false);
+      oled.setTextColor(SSD1306_WHITE);
+      oled.setTextSize(2);
+      oled.setCursor(55, 20); oled.print(cyc < 4000UL ? F("INHALE") : F("EXHALE"));
+      oled.setTextSize(1);
+      oled.setCursor(62, 42); oled.print(F("Zen Relax"));
+    } else if (id == TOOL_JUKEBOX) {
+      // Dancing Mini-Eyes + 12-Bar Live Music/Jukebox Equalizer!
+      int16_t bob = (int16_t)(sinf(nowMs * 0.011f) * 2.5f);
+      EyeEngine::drawMiniEyes(oled, 64, 20 + bob, nowMs, true);
+      for (int i = 0; i < 12; i++) {
+        int16_t h = 3 + (int16_t)(fabsf(sinf(nowMs * 0.009f + i * 0.72f)) * 18.0f);
+        oled.fillRect(10 + i * 9, 58 - h, 6, h, SSD1306_WHITE);
+      }
+    }
   }
 
   bool updateAndDraw(Adafruit_SSD1306& oled, const TouchEvents& ev, uint32_t nowMs) {
@@ -539,10 +618,13 @@ public:
     }
 
     switch (active_) {
-      case TOOL_BREATHE:   runBreathe(oled, ev, nowMs);  break;
-      case TOOL_MAGIC8:    runMagic8(oled, ev, nowMs);   break;
-      case TOOL_DICE_COIN: runDiceCoin(oled, ev, nowMs); break;
-      case TOOL_JUKEBOX:   runJukebox(oled, ev, nowMs);  break;
+      case TOOL_BREATHE:   runBreathe(oled, ev, nowMs);   break;
+      case TOOL_MAGIC8:    runMagic8(oled, ev, nowMs);    break;
+      case TOOL_DICE_COIN: runDiceCoin(oled, ev, nowMs);  break;
+      case TOOL_JUKEBOX:   runJukebox(oled, ev, nowMs);   break;
+      case TOOL_STARFIELD: runStarfield(oled, ev, nowMs); break;
+      case TOOL_MATRIX:    runMatrix(oled, ev, nowMs);    break;
+      case TOOL_PET_STATS: runPetStats(oled, ev, nowMs);  break;
       default: break;
     }
     return false;
@@ -672,6 +754,104 @@ private:
     oled.display();
   }
 
+  // 3D Hyperspace Starfield Screensaver! (Tap toggles warp speed!)
+  struct Star3D { float x, y, z; };
+  Star3D stars_[32];
+  bool   warpFast_ = false;
+
+  void initStars() {
+    warpFast_ = false;
+    for (int i = 0; i < 32; i++) {
+      stars_[i].x = random(-60, 61);
+      stars_[i].y = random(-32, 33);
+      stars_[i].z = random(8, 64);
+    }
+  }
+
+  void runStarfield(Adafruit_SSD1306& oled, const TouchEvents& ev, uint32_t nowMs) {
+    (void)nowMs;
+    if (ev.tap) { warpFast_ = !warpFast_; sfx_->play(SFX_MENU_TICK); }
+    float spd = warpFast_ ? 1.85f : 0.75f;
+    oled.clearDisplay();
+    for (int i = 0; i < 32; i++) {
+      float prevZ = stars_[i].z;
+      stars_[i].z -= spd;
+      if (stars_[i].z <= 1.5f) {
+        stars_[i].x = random(-60, 61);
+        stars_[i].y = random(-32, 33);
+        stars_[i].z = 64.0f;
+        continue;
+      }
+      int16_t sx = 64 + (int16_t)(stars_[i].x * 48.0f / stars_[i].z);
+      int16_t sy = 32 + (int16_t)(stars_[i].y * 48.0f / stars_[i].z);
+      int16_t px = 64 + (int16_t)(stars_[i].x * 48.0f / prevZ);
+      int16_t py = 32 + (int16_t)(stars_[i].y * 48.0f / prevZ);
+      if (sx >= 0 && sx < 128 && sy >= 0 && sy < 64) {
+        if (warpFast_) oled.drawLine(px, py, sx, sy, SSD1306_WHITE);
+        else           oled.drawPixel(sx, sy, SSD1306_WHITE);
+        if (stars_[i].z < 18.0f) oled.drawPixel(sx + 1, sy, SSD1306_WHITE);
+      }
+    }
+    drawAppExitBar(oled, ev);
+    oled.display();
+  }
+
+  // Matrix Digital Rain Screensaver!
+  int8_t  matY_[16];
+  uint8_t matSpd_[16];
+
+  void initMatrix() {
+    for (int i = 0; i < 16; i++) { matY_[i] = -random(0, 60); matSpd_[i] = random(1, 3); }
+  }
+
+  void runMatrix(Adafruit_SSD1306& oled, const TouchEvents& ev, uint32_t nowMs) {
+    oled.clearDisplay();
+    oled.setTextSize(1); oled.setTextColor(SSD1306_WHITE);
+    for (int c = 0; c < 16; c++) {
+      if ((nowMs / 45) % matSpd_[c] == 0) {
+        matY_[c] += 2;
+        if (matY_[c] > 88) { matY_[c] = -random(8, 30); matSpd_[c] = random(1, 3); }
+      }
+      int16_t x = c * 8;
+      for (int k = 0; k < 4; k++) {
+        int16_t y = matY_[c] - k * 8;
+        if (y >= 0 && y < 60) {
+          oled.setCursor(x, y);
+          oled.print((char)('0' + ((nowMs / 130 + c * 7 + k * 3) % 10)));
+        }
+      }
+    }
+    drawAppExitBar(oled, ev);
+    oled.display();
+  }
+
+  // Mini-Pet Affection & Stats Card!
+  void runPetStats(Adafruit_SSD1306& oled, const TouchEvents& ev, uint32_t nowMs) {
+    oled.clearDisplay();
+    oled.setTextColor(SSD1306_WHITE);
+    oled.setTextSize(1);
+    oled.setCursor(2, 2); oled.print(F("MINI AGENT STATS"));
+    EyeEngine::drawMiniEyes(oled, 112, 6, nowMs, petLove_ >= 60);
+    oled.drawFastHLine(0, 12, 128, SSD1306_WHITE);
+
+    oled.setCursor(2, 17); oled.print(F("LOVE"));
+    oled.drawRect(34, 17, 88, 7, SSD1306_WHITE);
+    oled.fillRect(35, 18, (int16_t)(petLove_ * 86 / 100), 5, SSD1306_WHITE);
+
+    oled.setCursor(2, 29); oled.print(F("FUN "));
+    oled.drawRect(34, 29, 88, 7, SSD1306_WHITE);
+    oled.fillRect(35, 30, (int16_t)(petFun_ * 86 / 100), 5, SSD1306_WHITE);
+
+    oled.setCursor(2, 42);
+    oled.printf("Cuddles: %lu  IP:", (unsigned long)petCuddles_);
+    oled.setCursor(2, 53);
+    if (WiFi.status() == WL_CONNECTED) oled.print(WiFi.localIP());
+    else oled.print(F("WiFi Connecting..."));
+
+    drawAppExitBar(oled, ev);
+    oled.display();
+  }
+
   SoundEngine* sfx_ = nullptr;
   ToolId   active_     = TOOL_BREATHE;
   uint32_t startMs_    = 0;
@@ -681,4 +861,7 @@ private:
   uint8_t  diceVal_    = 6;
   bool     isCoin_     = false;
   uint8_t  songIdx_    = 0;
+  uint8_t  petLove_    = 75;
+  uint8_t  petFun_     = 60;
+  uint32_t petCuddles_ = 0;
 };

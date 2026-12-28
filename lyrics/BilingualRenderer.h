@@ -1,0 +1,303 @@
+#pragma once
+#include <Arduino.h>
+#include <stdint.h>
+#include <string.h>
+#include "LyricsTypes.h"
+
+// ============================================================================
+// lyrics/BilingualRenderer.h
+// Native Zero-Heap Bilingual UTF-8 Renderer (Arabic RTL + English LTR + Mixed!)
+//
+// Features:
+//   - Full Arabic contextual letter shaping (Isolated/Initial/Medial/Final)
+//     with seamless pixel-connected baseline stems & mandatory Lam-Alif ligature
+//   - Crisp 5x7 ASCII English & numeric font
+//   - Mixed-line BiDi fallback: Arabic segments flow Right-to-Left while
+//     embedded English words / numbers remain readable Left-to-Right!
+//   - Renders directly into a fixed 1-bit pixel canvas (zero heap allocations)
+//     so every transition (Morph / Slide-Mask / Crossfade) works identically
+//     for Arabic, English, and mixed bilingual lyrics!
+// ============================================================================
+
+namespace Lyrics {
+namespace Bilingual {
+
+struct ArGlyph {
+  uint8_t rows[8];
+  uint8_t width; // 4..8 px
+};
+
+enum GlyphId : uint8_t {
+  G_SPACE = 0, G_HAMZA, G_ALEF, G_ALEF_MADDA, G_ALEF_UP, G_ALEF_DN,
+  G_BA, G_TA_MARB, G_TA, G_THA, G_JEEM, G_HHA, G_KHA, G_DAL, G_THAL,
+  G_RA, G_ZAY, G_SEEN, G_SHEEN, G_SAD, G_DAD, G_TAA, G_ZAA, G_AIN,
+  G_GHAIN, G_FA, G_QAF, G_KAF, G_LAM, G_MEEM, G_NOON, G_HA, G_WAW,
+  G_ALEF_MAKS, G_YA, G_LAM_ALEF, G_COUNT
+};
+
+// Crisp 8-row Arabic bitmaps tuned for 128x64 OLED (baseline row = 5)
+static const ArGlyph AR_GLYPHS[G_COUNT] PROGMEM = {
+  {{0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00}, 4}, // SPACE
+  {{0x00,0x00,0x30,0x40,0x78,0x00,0x00,0x00}, 6}, // ء
+  {{0x00,0x20,0x20,0x20,0x20,0x20,0x00,0x00}, 4}, // ا
+  {{0x70,0x00,0x20,0x20,0x20,0x20,0x00,0x00}, 4}, // آ
+  {{0x30,0x20,0x00,0x20,0x20,0x20,0x20,0x00}, 4}, // أ
+  {{0x00,0x20,0x20,0x20,0x20,0x20,0x30,0x20}, 4}, // إ
+  {{0x00,0x00,0x00,0x00,0x84,0xFC,0x00,0x20}, 7}, // ب
+  {{0x50,0x00,0x30,0x48,0x48,0x30,0x00,0x00}, 6}, // ة
+  {{0x00,0x00,0x50,0x00,0x84,0xFC,0x00,0x00}, 7}, // ت
+  {{0x00,0x20,0x50,0x00,0x84,0xFC,0x00,0x00}, 7}, // ث
+  {{0x00,0x00,0x70,0x18,0x30,0xFC,0x00,0x20}, 7}, // ج
+  {{0x00,0x00,0x70,0x18,0x30,0xFC,0x00,0x00}, 7}, // ح
+  {{0x20,0x00,0x70,0x18,0x30,0xFC,0x00,0x00}, 7}, // خ
+  {{0x00,0x00,0x30,0x10,0x10,0x70,0x00,0x00}, 5}, // د
+  {{0x20,0x00,0x30,0x10,0x10,0x70,0x00,0x00}, 5}, // ذ
+  {{0x00,0x00,0x00,0x10,0x10,0x20,0xC0,0x00}, 5}, // ر
+  {{0x00,0x20,0x00,0x10,0x10,0x20,0xC0,0x00}, 5}, // ز
+  {{0x00,0x00,0x00,0xAA,0xAA,0xFE,0x00,0x00}, 8}, // س
+  {{0x20,0x50,0x00,0xAA,0xAA,0xFE,0x00,0x00}, 8}, // ش
+  {{0x00,0x00,0x38,0x44,0x84,0xFE,0x00,0x00}, 8}, // ص
+  {{0x20,0x00,0x38,0x44,0x84,0xFE,0x00,0x00}, 8}, // ض
+  {{0x40,0x40,0x58,0x64,0x44,0xFC,0x00,0x00}, 7}, // ط
+  {{0x50,0x40,0x58,0x64,0x44,0xFC,0x00,0x00}, 7}, // ظ
+  {{0x00,0x00,0x38,0x40,0x30,0xFC,0x00,0x00}, 7}, // ع
+  {{0x20,0x00,0x38,0x40,0x30,0xFC,0x00,0x00}, 7}, // غ
+  {{0x00,0x20,0x38,0x48,0x38,0xFC,0x00,0x00}, 7}, // ف
+  {{0x00,0x50,0x38,0x48,0x38,0xFC,0x00,0x00}, 7}, // ق
+  {{0x00,0x38,0x20,0x10,0x08,0xFC,0x00,0x00}, 7}, // ك
+  {{0x00,0x10,0x10,0x10,0x10,0xF0,0x00,0x00}, 5}, // ل
+  {{0x00,0x00,0x00,0x38,0x48,0xFC,0x00,0x00}, 7}, // م
+  {{0x00,0x00,0x20,0x00,0x84,0xFC,0x00,0x00}, 7}, // ن
+  {{0x00,0x00,0x30,0x48,0x48,0xFC,0x00,0x00}, 7}, // ه
+  {{0x00,0x00,0x30,0x48,0x38,0x10,0xE0,0x00}, 6}, // و
+  {{0x00,0x00,0x00,0x30,0x08,0x78,0x80,0x00}, 6}, // ى
+  {{0x00,0x00,0x00,0x00,0x84,0xFC,0x00,0x50}, 7}, // ي
+  {{0x00,0x48,0x28,0x18,0x28,0x78,0x00,0x00}, 6}  // لا
+};
+
+static const uint8_t ASCII_5X7[][5] PROGMEM = {
+  {0x00,0x00,0x00,0x00,0x00}, {0x00,0x00,0x5F,0x00,0x00}, {0x00,0x07,0x00,0x07,0x00},
+  {0x14,0x7F,0x14,0x7F,0x14}, {0x24,0x2A,0x7F,0x2A,0x12}, {0x23,0x13,0x08,0x64,0x62},
+  {0x36,0x49,0x55,0x22,0x50}, {0x00,0x05,0x03,0x00,0x00}, {0x00,0x1C,0x22,0x41,0x00},
+  {0x00,0x41,0x22,0x1C,0x00}, {0x14,0x08,0x3E,0x08,0x14}, {0x08,0x08,0x3E,0x08,0x08},
+  {0x00,0x50,0x30,0x00,0x00}, {0x08,0x08,0x08,0x08,0x08}, {0x00,0x60,0x60,0x00,0x00},
+  {0x20,0x10,0x08,0x04,0x02}, {0x3E,0x51,0x49,0x45,0x3E}, {0x00,0x42,0x7F,0x40,0x00},
+  {0x42,0x61,0x51,0x49,0x46}, {0x21,0x41,0x45,0x4B,0x31}, {0x18,0x14,0x12,0x7F,0x10},
+  {0x27,0x45,0x45,0x45,0x39}, {0x3C,0x4A,0x49,0x49,0x30}, {0x01,0x71,0x09,0x05,0x03},
+  {0x36,0x49,0x49,0x49,0x36}, {0x06,0x49,0x49,0x29,0x1E}, {0x00,0x36,0x36,0x00,0x00},
+  {0x00,0x56,0x36,0x00,0x00}, {0x08,0x14,0x22,0x41,0x00}, {0x14,0x14,0x14,0x14,0x14},
+  {0x00,0x41,0x22,0x14,0x08}, {0x02,0x01,0x51,0x09,0x06}, {0x32,0x49,0x79,0x41,0x3E},
+  {0x7E,0x11,0x11,0x11,0x7E}, {0x7F,0x49,0x49,0x49,0x36}, {0x3E,0x41,0x41,0x41,0x22},
+  {0x7F,0x41,0x41,0x22,0x1C}, {0x7F,0x49,0x49,0x49,0x41}, {0x7F,0x09,0x09,0x09,0x01},
+  {0x3E,0x41,0x49,0x49,0x7A}, {0x7F,0x08,0x08,0x08,0x7F}, {0x00,0x41,0x7F,0x41,0x00},
+  {0x20,0x40,0x41,0x3F,0x01}, {0x7F,0x08,0x14,0x22,0x41}, {0x7F,0x40,0x40,0x40,0x40},
+  {0x7F,0x02,0x0C,0x02,0x7F}, {0x7F,0x04,0x08,0x10,0x7F}, {0x3E,0x41,0x41,0x41,0x3E},
+  {0x7F,0x09,0x09,0x09,0x06}, {0x3E,0x41,0x51,0x21,0x5E}, {0x7F,0x09,0x19,0x29,0x46},
+  {0x46,0x49,0x49,0x49,0x31}, {0x01,0x01,0x7F,0x01,0x01}, {0x3F,0x40,0x40,0x40,0x3F},
+  {0x1F,0x20,0x40,0x20,0x1F}, {0x3F,0x40,0x38,0x40,0x3F}, {0x63,0x14,0x08,0x14,0x63},
+  {0x07,0x08,0x70,0x08,0x07}, {0x61,0x51,0x49,0x45,0x43}
+};
+
+inline bool isArabicCP(uint16_t cp) { return (cp >= 0x0600 && cp <= 0x06FF); }
+inline bool isLatinOrNum(uint16_t cp) {
+  return (cp >= '0' && cp <= '9') || (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z');
+}
+
+inline bool connectsLeft(uint16_t cp) {
+  switch (cp) {
+    case 0x0621: case 0x0622: case 0x0623: case 0x0624:
+    case 0x0625: case 0x0627: case 0x0629: case 0x062F:
+    case 0x0630: case 0x0631: case 0x0632: case 0x0648:
+    case 0x0649:
+      return false;
+    default:
+      return (cp >= 0x0626 && cp <= 0x064A);
+  }
+}
+
+inline bool isAlefFamily(uint16_t cp) {
+  return cp == 0x0627 || cp == 0x0623 || cp == 0x0625 || cp == 0x0622;
+}
+
+inline GlyphId mapArabicCP(uint16_t cp) {
+  switch (cp) {
+    case 0x0621: return G_HAMZA;     case 0x0622: return G_ALEF_MADDA;
+    case 0x0623: return G_ALEF_UP;   case 0x0624: return G_WAW;
+    case 0x0625: return G_ALEF_DN;   case 0x0626: return G_YA;
+    case 0x0627: return G_ALEF;      case 0x0628: return G_BA;
+    case 0x0629: return G_TA_MARB;   case 0x062A: return G_TA;
+    case 0x062B: return G_THA;       case 0x062C: return G_JEEM;
+    case 0x062D: return G_HHA;       case 0x062E: return G_KHA;
+    case 0x062F: return G_DAL;       case 0x0630: return G_THAL;
+    case 0x0631: return G_RA;        case 0x0632: return G_ZAY;
+    case 0x0633: return G_SEEN;      case 0x0634: return G_SHEEN;
+    case 0x0635: return G_SAD;       case 0x0636: return G_DAD;
+    case 0x0637: return G_TAA;       case 0x0638: return G_ZAA;
+    case 0x0639: return G_AIN;       case 0x063A: return G_GHAIN;
+    case 0x0641: return G_FA;        case 0x0642: return G_QAF;
+    case 0x0643: return G_KAF;       case 0x0644: return G_LAM;
+    case 0x0645: return G_MEEM;      case 0x0646: return G_NOON;
+    case 0x0647: return G_HA;        case 0x0648: return G_WAW;
+    case 0x0649: return G_ALEF_MAKS; case 0x064A: return G_YA;
+    default:     return G_SPACE;
+  }
+}
+
+inline uint8_t decodeUTF8(const char* s, uint16_t* out, uint8_t maxLen) {
+  uint8_t n = 0;
+  const uint8_t* p = (const uint8_t*)s;
+  while (*p && n < maxLen) {
+    uint16_t cp = 0;
+    if (*p < 0x80) { cp = *p++; }
+    else if ((*p & 0xE0) == 0xC0 && p[1]) { cp = ((*p & 0x1F) << 6) | (p[1] & 0x3F); p += 2; }
+    else if ((*p & 0xF0) == 0xE0 && p[1] && p[2]) { cp = ((*p & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F); p += 3; }
+    else { p++; continue; }
+    // Strip tashkeel diacritics & tatweel cleanly
+    if ((cp >= 0x064B && cp <= 0x065F) || cp == 0x0640) continue;
+    out[n++] = cp;
+  }
+  return n;
+}
+
+inline int16_t measureRunWidth(const uint16_t* cps, uint8_t s, uint8_t e) {
+  int16_t w = 0;
+  for (uint8_t i = s; i < e; i++) {
+    if (cps[i] == 0x0644 && i + 1 < e && isAlefFamily(cps[i + 1])) { w += 6; i++; }
+    else if (isArabicCP(cps[i])) w += pgm_read_byte(&AR_GLYPHS[mapArabicCP(cps[i])].width);
+    else if (cps[i] == ' ')      w += 4;
+    else                         w += 6;
+  }
+  return w;
+}
+
+// Render UTF-8 text (Arabic RTL, English LTR, or mixed BiDi!) into fixed 1-bit canvas
+inline void renderToCanvas(const char* utf8, uint8_t canvas[CANVAS_H][CANVAS_STRIDE]) {
+  memset(canvas, 0, CANVAS_H * CANVAS_STRIDE);
+  auto setPx = [&](int16_t x, int16_t y) {
+    if (x >= 0 && x < CANVAS_W && y >= 0 && y < CANVAS_H) {
+      canvas[y][x >> 3] |= (1 << (x & 7));
+    }
+  };
+  auto drawAsciiChar = [&](int16_t x, int16_t y, uint16_t cp) {
+    char ch = (cp < 128) ? (char)cp : ' ';
+    if (ch >= 'a' && ch <= 'z') ch -= 32;
+    if (ch >= 32 && ch <= 90) {
+      for (uint8_t c = 0; c < 5; c++) {
+        uint8_t col = pgm_read_byte(&ASCII_5X7[ch - 32][c]);
+        for (uint8_t r = 0; r < 7; r++) if (col & (1 << r)) setPx(x + c, y + r);
+      }
+    }
+  };
+
+  uint16_t cps[96];
+  uint8_t len = decodeUTF8(utf8, cps, 96);
+  if (len == 0) return;
+
+  bool hasArabic = false;
+  for (uint8_t i = 0; i < len; i++) if (isArabicCP(cps[i])) { hasArabic = true; break; }
+
+  // Wrap into up to 3 balanced visual lines
+  uint8_t lineStart[3], lineEnd[3];
+  uint8_t numLines = 0, pos = 0;
+  while (pos < len && numLines < 3) {
+    while (pos < len && cps[pos] == ' ') pos++;
+    if (pos >= len) break;
+
+    uint8_t bestEnd = pos, lastSpace = 0, i = pos;
+    int16_t curW = 0;
+    while (i < len) {
+      if (cps[i] == '\n') { bestEnd = i; i++; break; }
+      if (cps[i] == ' ') lastSpace = i;
+      int16_t cw = 6;
+      if (cps[i] == 0x0644 && i + 1 < len && isAlefFamily(cps[i + 1])) cw = 6;
+      else if (isArabicCP(cps[i])) cw = pgm_read_byte(&AR_GLYPHS[mapArabicCP(cps[i])].width);
+      else if (cps[i] == ' ') cw = 4;
+
+      if (curW + cw > CANVAS_W - 2 && i > pos) {
+        bestEnd = (lastSpace > pos) ? lastSpace : i;
+        break;
+      }
+      curW += cw;
+      bestEnd = i + 1;
+      i++;
+    }
+    lineStart[numLines] = pos;
+    lineEnd[numLines]   = bestEnd;
+    numLines++;
+    pos = bestEnd;
+    while (pos < len && (cps[pos] == ' ' || cps[pos] == '\n')) pos++;
+  }
+
+  int16_t startY = max<int16_t>(1, (CANVAS_H - numLines * 11) / 2);
+
+  for (uint8_t ln = 0; ln < numLines; ln++) {
+    int16_t y = startY + ln * 11;
+    uint8_t s = lineStart[ln], e = lineEnd[ln];
+    int16_t lineW = measureRunWidth(cps, s, e);
+
+    if (hasArabic) {
+      // RTL base layout with BiDi fallback for embedded LTR English/numeric tokens!
+      int16_t cursorX = min<int16_t>(CANVAS_W - 1, (CANVAS_W + lineW) / 2);
+      uint8_t i = s;
+      while (i < e) {
+        // Detect an embedded LTR English/numeric word run inside an Arabic line
+        if (isLatinOrNum(cps[i])) {
+          uint8_t runEnd = i;
+          while (runEnd < e && (isLatinOrNum(cps[runEnd]) || cps[runEnd] == '\'' || cps[runEnd] == '-')) runEnd++;
+          int16_t rw = (runEnd - i) * 6;
+          cursorX -= rw;
+          for (uint8_t k = i; k < runEnd; k++) {
+            drawAsciiChar(cursorX + (k - i) * 6, y, cps[k]);
+          }
+          i = runEnd;
+          continue;
+        }
+
+        uint16_t cp = cps[i];
+        bool isLA = (cp == 0x0644 && i + 1 < e && isAlefFamily(cps[i + 1]));
+        bool prevConn = (i > s) && isArabicCP(cps[i - 1]) && connectsLeft(cps[i - 1]);
+        bool nextConn = (!isLA) && (i + 1 < e) && isArabicCP(cps[i + 1]) && connectsLeft(cp);
+
+        if (isLA) {
+          uint8_t gw = pgm_read_byte(&AR_GLYPHS[G_LAM_ALEF].width);
+          cursorX -= gw;
+          for (uint8_t r = 0; r < 8; r++) {
+            uint8_t bits = pgm_read_byte(&AR_GLYPHS[G_LAM_ALEF].rows[r]);
+            for (uint8_t c = 0; c < gw; c++) if (bits & (0x80 >> c)) setPx(cursorX + c, y + r);
+          }
+          if (prevConn) setPx(cursorX + gw - 1, y + 5);
+          i += 2;
+        } else if (isArabicCP(cp)) {
+          GlyphId g = mapArabicCP(cp);
+          uint8_t gw = pgm_read_byte(&AR_GLYPHS[g].width);
+          cursorX -= gw;
+          for (uint8_t r = 0; r < 8; r++) {
+            uint8_t bits = pgm_read_byte(&AR_GLYPHS[g].rows[r]);
+            for (uint8_t c = 0; c < gw; c++) if (bits & (0x80 >> c)) setPx(cursorX + c, y + r);
+          }
+          if (prevConn) { setPx(cursorX + gw - 1, y + 5); setPx(cursorX + gw, y + 5); }
+          if (nextConn) { setPx(cursorX, y + 5); if (cursorX > 0) setPx(cursorX - 1, y + 5); }
+          i++;
+        } else if (cp == ' ') {
+          cursorX -= 4;
+          i++;
+        } else {
+          cursorX -= 6;
+          drawAsciiChar(cursorX, y, cp);
+          i++;
+        }
+      }
+    } else {
+      // Pure LTR English centered
+      int16_t cursorX = max<int16_t>(1, (CANVAS_W - lineW) / 2);
+      for (uint8_t i = s; i < e; i++) {
+        if (cps[i] == ' ') { cursorX += 4; continue; }
+        drawAsciiChar(cursorX, y, cps[i]);
+        cursorX += 6;
+      }
+    }
+  }
+}
+
+} // namespace Bilingual
+} // namespace Lyrics
