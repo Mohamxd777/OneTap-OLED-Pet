@@ -46,7 +46,12 @@ public:
       oled.setCursor(x - 4, y); oled.print(F("AP"));
       return;
     }
-    if (st == WIFI_STATE_SCANNING || st == WIFI_STATE_CONNECTING) {
+    if (st == WIFI_STATE_FAILED || st == WIFI_STATE_DISCONNECTED || st == WIFI_STATE_DISABLED_BATT) {
+      oled.drawLine(x + 2, y + 1, x + 8, y + 7, SSD1306_WHITE);
+      oled.drawLine(x + 8, y + 1, x + 2, y + 7, SSD1306_WHITE);
+      return;
+    }
+    if (st == WIFI_STATE_SCANNING || st == WIFI_STATE_CONNECTING || st == WIFI_STATE_RECONNECTING) {
       bars = ((nowMs / 220) % 4) + 1;
     }
     for (uint8_t i = 0; i < 4; i++) {
@@ -59,7 +64,7 @@ public:
   }
 
   // Returns true to exit back to Main Menu
-  bool updateAndDraw(Adafruit_SSD1306& oled, const TouchEvents& ev, uint32_t nowMs) {
+  bool updateAndDraw(Adafruit_SSD1306& oled, const TouchEvents& ev, uint32_t nowMs, bool bleConnected = false) {
     if (!mgr_) return true;
 
     if (ev.exitHold) {
@@ -68,13 +73,13 @@ public:
       return true;
     }
 
-    if (view_ == VIEW_OVERVIEW)   return runOverview(oled, ev, nowMs);
+    if (view_ == VIEW_OVERVIEW)   return runOverview(oled, ev, nowMs, bleConnected);
     if (view_ == VIEW_SCAN_LIST)  return runScanList(oled, ev, nowMs);
     return runSavedList(oled, ev, nowMs);
   }
 
 private:
-  bool runOverview(Adafruit_SSD1306& oled, const TouchEvents& ev, uint32_t nowMs) {
+  bool runOverview(Adafruit_SSD1306& oled, const TouchEvents& ev, uint32_t nowMs, bool bleConnected) {
     static const uint8_t ACT_COUNT = 5;
     if (ev.tap) { sel_ = (sel_ + 1) % ACT_COUNT; sfx_->play(SFX_MENU_TICK); }
     if (ev.selectHold) {
@@ -99,9 +104,11 @@ private:
     oled.setTextColor(SSD1306_WHITE);
     oled.setTextSize(1);
 
-    // Header: State + live 4-bar RSSI icon
+    // Header: State + compact BLE badge + live 4-bar RSSI icon
     oled.setCursor(2, 1);
     oled.print(stateName(info.state));
+    oled.setCursor(78, 1);
+    oled.print(bleConnected ? F("BT:ON") : F("BT:.."));
     drawMiniSignalBars(oled, 114, 1, info.signalBars, info.state, nowMs);
     oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
 
@@ -119,8 +126,10 @@ private:
       oled.printf("%s %ddB", info.ipStr, info.rssi);
     } else if (info.state == WIFI_STATE_AP_PORTAL) {
       oled.print(F("Open 192.168.4.1"));
+    } else if (info.state == WIFI_STATE_RECONNECTING) {
+      oled.printf("Retry in %lus (r#%u)", (unsigned long)((info.nextRetryInMs + 999) / 1000), info.lastDisconnectReason);
     } else if (info.lastDisconnectReason > 0) {
-      oled.printf("Last err: #%u", info.lastDisconnectReason);
+      oled.printf("Offline err:#%u", info.lastDisconnectReason);
     } else {
       oled.printf("Saved: %u nets", info.savedCount);
     }

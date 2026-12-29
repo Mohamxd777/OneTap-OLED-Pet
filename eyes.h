@@ -47,6 +47,16 @@ enum ActivityScene : uint8_t {
   SCENE_GHOST,
   SCENE_CHARGING,
   SCENE_DJ_PARTY,
+  SCENE_VINYL_SPIN,
+  SCENE_EQ_WAVE,
+  SCENE_LASER_PULSE,
+  SCENE_CASSETTE_SPIN,
+  SCENE_RETRO_SCOPE,
+  SCENE_DANCING_ROBOT,
+  SCENE_NEON_CITY,
+  SCENE_OCEAN_WAVE,
+  SCENE_SHOOTING_STARS,
+  SCENE_RETRO_GAME,
   SCENE_COUNT
 };
 
@@ -91,7 +101,17 @@ inline const char* sceneName(ActivityScene s) {
     case SCENE_GHOST:       return "Spooky Ghost";
     case SCENE_CHARGING:    return "Power Charge";
     case SCENE_DJ_PARTY:    return "DJ Party";
-    default:                return "Scene";
+    case SCENE_VINYL_SPIN:    return "Vinyl Scratch";
+    case SCENE_EQ_WAVE:       return "Equalizer Wave";
+    case SCENE_LASER_PULSE:    return "Laser Pulse";
+    case SCENE_CASSETTE_SPIN:  return "Cassette Spin";
+    case SCENE_RETRO_SCOPE:    return "Retro Scope";
+    case SCENE_DANCING_ROBOT:  return "Dancing Robot";
+    case SCENE_NEON_CITY:      return "Neon City";
+    case SCENE_OCEAN_WAVE:     return "Ocean Wave";
+    case SCENE_SHOOTING_STARS: return "Shooting Stars";
+    case SCENE_RETRO_GAME:     return "Retro Game";
+    default:                   return "Scene";
   }
 }
 
@@ -386,6 +406,16 @@ public:
       case SCENE_GHOST:       drawGhostProps(oled, nowMs); break;
       case SCENE_CHARGING:    drawChargingProps(oled, nowMs); break;
       case SCENE_DJ_PARTY:    drawDjPartyProps(oled, leftCx, rightCx, eyeCy, nowMs); break;
+      case SCENE_VINYL_SPIN:    drawVinylSpinProps(oled, leftCx, rightCx, eyeCy, nowMs); break;
+      case SCENE_EQ_WAVE:       drawEqWaveProps(oled, nowMs); break;
+      case SCENE_LASER_PULSE:    drawLaserPulseProps(oled, nowMs); break;
+      case SCENE_CASSETTE_SPIN:  drawCassetteSpinProps(oled, nowMs); break;
+      case SCENE_RETRO_SCOPE:    drawRetroScopeProps(oled, nowMs); break;
+      case SCENE_DANCING_ROBOT:  drawDancingRobotProps(oled, nowMs); break;
+      case SCENE_NEON_CITY:      drawNeonCityProps(oled, nowMs); break;
+      case SCENE_OCEAN_WAVE:     drawOceanWaveProps(oled, nowMs); break;
+      case SCENE_SHOOTING_STARS: drawShootingStarsProps(oled, nowMs); break;
+      case SCENE_RETRO_GAME:     drawRetroGameProps(oled, nowMs); break;
       default: break;
     }
 
@@ -825,6 +855,159 @@ private:
     for (int i = 0; i < 14; i++) {
       int16_t h = 2 + (int16_t)(fabsf(sinf(nowMs * 0.009f + i * 0.7f)) * 11.0f);
       oled.fillRect(10 + i * 8, 63 - h, 5, h, SSD1306_WHITE);
+    }
+  }
+
+  void drawVinylSpinProps(Adafruit_SSD1306& oled, int16_t lcx, int16_t rcx, int16_t cy, uint32_t nowMs) {
+    (void)lcx; (void)rcx; (void)cy;
+    // Dual spinning DJ vinyl decks at bottom + crossfader slider!
+    float a = nowMs * 0.0065f;
+    for (int d = 0; d < 2; d++) {
+      int16_t vx = (d == 0) ? 26 : 102;
+      int16_t vy = 53;
+      oled.fillCircle(vx, vy, 10, SSD1306_BLACK);
+      oled.drawCircle(vx, vy, 10, SSD1306_WHITE);
+      oled.drawCircle(vx, vy, 6,  SSD1306_WHITE);
+      oled.fillCircle(vx, vy, 2,  SSD1306_WHITE);
+      float ang = (d == 0) ? a : -a * 1.15f;
+      oled.drawLine(vx, vy, vx + (int16_t)(cosf(ang) * 9), vy + (int16_t)(sinf(ang) * 9), SSD1306_WHITE);
+    }
+    // Center mixer crossfader moving smoothly on beat
+    oled.drawRoundRect(46, 48, 36, 12, 2, SSD1306_WHITE);
+    oled.drawFastHLine(50, 54, 28, SSD1306_WHITE);
+    int16_t faderX = 64 + (int16_t)(sinf(nowMs * 0.006f) * 10.0f);
+    oled.fillRect(faderX - 2, 50, 5, 8, SSD1306_WHITE);
+  }
+
+  void drawEqWaveProps(Adafruit_SSD1306& oled, uint32_t nowMs) {
+    // Flowing mirrored DJ audio waveform + pulsing bass spectrum across bottom!
+    float t = nowMs * 0.008f;
+    for (int16_t x = 4; x < 124; x += 4) {
+      float env = sinf((float)(x - 4) * 3.14159f / 120.0f);
+      float w = fabsf(sinf(t + x * 0.11f) * cosf(t * 0.55f - x * 0.05f));
+      int16_t h = 2 + (int16_t)(env * w * 14.0f);
+      oled.fillRect(x, 62 - h, 3, h, SSD1306_WHITE);
+    }
+  }
+
+  void drawLaserPulseProps(Adafruit_SSD1306& oled, uint32_t nowMs) {
+    // Sweeping concert DJ laser beams from dual top emitters + bass floor pulses!
+    float t = nowMs * 0.0045f;
+    for (int i = 0; i < 3; i++) {
+      int16_t txL = 20 + (int16_t)(sinf(t + i * 0.9f) * 38.0f);
+      int16_t txR = 108 + (int16_t)(cosf(t * 1.1f + i * 0.8f) * 38.0f);
+      oled.drawLine(6, 0, constrain(txL, 2, 125), 63, SSD1306_WHITE);
+      oled.drawLine(121, 0, constrain(txR, 2, 125), 63, SSD1306_WHITE);
+    }
+    int16_t pR = 2 + (int16_t)(fabsf(sinf(t * 2.5f)) * 4.0f);
+    oled.drawCircle(64, 56, pR, SSD1306_WHITE);
+  }
+
+  void drawCassetteSpinProps(Adafruit_SSD1306& oled, uint32_t nowMs) {
+    // Retro pixel cassette deck at bottom with twin spinning tape reels!
+    oled.fillRoundRect(34, 44, 60, 19, 3, SSD1306_BLACK);
+    oled.drawRoundRect(34, 44, 60, 19, 3, SSD1306_WHITE);
+    oled.drawRect(44, 48, 40, 9, SSD1306_WHITE);
+    float a = nowMs * 0.007f;
+    for (int r = 0; r < 2; r++) {
+      int16_t rx = (r == 0) ? 51 : 77;
+      int16_t ry = 52;
+      oled.drawCircle(rx, ry, 3, SSD1306_WHITE);
+      oled.drawLine(rx, ry, rx + (int16_t)(cosf(a) * 3), ry + (int16_t)(sinf(a) * 3), SSD1306_WHITE);
+    }
+    oled.drawFastHLine(55, 52, 18, SSD1306_WHITE); // moving tape bridge
+  }
+
+  void drawRetroScopeProps(Adafruit_SSD1306& oled, uint32_t nowMs) {
+    // CRT oscilloscope screen at bottom with live glowing sine/Lissajous trace!
+    oled.fillRoundRect(16, 45, 96, 18, 3, SSD1306_BLACK);
+    oled.drawRoundRect(16, 45, 96, 18, 3, SSD1306_WHITE);
+    float t = nowMs * 0.009f;
+    int16_t py = 54;
+    for (int16_t x = 19; x < 109; x += 2) {
+      float ph = (float)(x - 19) * 0.14f + t;
+      int16_t y = 54 + (int16_t)(sinf(ph) * 5.0f * cosf(t * 0.35f + (x - 19) * 0.03f));
+      if (x > 19) oled.drawLine(x - 2, py, x, y, SSD1306_WHITE);
+      py = y;
+    }
+  }
+
+  void drawDancingRobotProps(Adafruit_SSD1306& oled, uint32_t nowMs) {
+    // Cute mini groove-dancing robot figure at bottom center!
+    float t = nowMs * 0.009f;
+    int16_t rx = 64 + (int16_t)(sinf(t) * 6.0f);
+    int16_t ry = 49 - (int16_t)(fabsf(sinf(t * 2.0f)) * 3.0f);
+    oled.fillRoundRect(rx - 6, ry - 4, 13, 9, 2, SSD1306_WHITE);
+    oled.drawPixel(rx - 3, ry - 1, SSD1306_BLACK);
+    oled.drawPixel(rx + 3, ry - 1, SSD1306_BLACK);
+    int16_t arm = (int16_t)(sinf(t * 2.0f) * 4.0f);
+    oled.drawLine(rx - 6, ry, rx - 12, ry - 2 + arm, SSD1306_WHITE);
+    oled.drawLine(rx + 6, ry, rx + 12, ry - 2 - arm, SSD1306_WHITE);
+    oled.drawLine(rx - 3, ry + 5, rx - 5 + (arm > 0 ? 2 : 0), ry + 11, SSD1306_WHITE);
+    oled.drawLine(rx + 3, ry + 5, rx + 5 - (arm > 0 ? 2 : 0), ry + 11, SSD1306_WHITE);
+  }
+
+  void drawNeonCityProps(Adafruit_SSD1306& oled, uint32_t nowMs) {
+    // Scrolling cyberpunk skyline silhouette with twinkling lit windows!
+    static const uint8_t BLDG_H[10] PROGMEM = {14, 20, 11, 18, 13, 22, 12, 17, 15, 19};
+    int16_t shift = (int16_t)((nowMs / 70) % 14);
+    for (int i = 0; i < 10; i++) {
+      int16_t bx = i * 14 - shift;
+      int16_t bh = pgm_read_byte(&BLDG_H[i]);
+      int16_t by = 64 - bh;
+      oled.fillRect(bx, by, 12, bh, SSD1306_BLACK);
+      oled.drawRect(bx, by, 12, bh, SSD1306_WHITE);
+      for (int16_t wy = by + 3; wy < 61; wy += 4) {
+        if (((nowMs / 450) + i + wy) % 3 != 0) oled.fillRect(bx + 3, wy, 2, 2, SSD1306_WHITE);
+        if (((nowMs / 520) + i * 2 + wy) % 3 != 0) oled.fillRect(bx + 7, wy, 2, 2, SSD1306_WHITE);
+      }
+    }
+  }
+
+  void drawOceanWaveProps(Adafruit_SSD1306& oled, uint32_t nowMs) {
+    // Layered rolling ocean sine waves + tiny bobbing sailboat!
+    float t = nowMs * 0.0055f;
+    for (int16_t x = 0; x < 128; x += 2) {
+      int16_t y1 = 53 + (int16_t)(sinf(x * 0.09f + t) * 3.0f);
+      int16_t y2 = 58 + (int16_t)(sinf(x * 0.11f - t * 1.3f) * 2.5f);
+      oled.drawPixel(x, y1, SSD1306_WHITE);
+      oled.drawPixel(x, y1 + 1, SSD1306_WHITE);
+      oled.drawPixel(x, y2, SSD1306_WHITE);
+    }
+    int16_t bx = 56 + (int16_t)(sinf(t * 0.4f) * 14.0f);
+    int16_t by = 48 + (int16_t)(sinf(bx * 0.09f + t) * 2.5f);
+    oled.fillTriangle(bx, by, bx + 12, by, bx + 6, by + 4, SSD1306_WHITE);
+    oled.drawTriangle(bx + 6, by, bx + 6, by - 8, bx + 11, by - 2, SSD1306_WHITE);
+  }
+
+  void drawShootingStarsProps(Adafruit_SSD1306& oled, uint32_t nowMs) {
+    // Diagonal streaking shooting stars + twinkling stardust!
+    for (int i = 0; i < 3; i++) {
+      int16_t p = (int16_t)(((nowMs / 16) + i * 47) % 150) - 10;
+      int16_t sx = p;
+      int16_t sy = 4 + (i * 22) + (p / 6);
+      if (sy < 62) {
+        oled.drawLine(sx, sy, sx - 10, sy - 4, SSD1306_WHITE);
+        oled.fillCircle(sx, sy, 1, SSD1306_WHITE);
+      }
+    }
+    if ((nowMs / 240) % 2 == 0) {
+      oled.drawPixel(14, 54, SSD1306_WHITE); oled.drawPixel(112, 52, SSD1306_WHITE);
+    } else {
+      oled.drawPixel(34, 58, SSD1306_WHITE); oled.drawPixel(92, 56, SSD1306_WHITE);
+    }
+  }
+
+  void drawRetroGameProps(Adafruit_SSD1306& oled, uint32_t nowMs) {
+    // Classic pixel arcade chomper chasing glowing dots across the bottom lane!
+    int16_t px = (int16_t)((nowMs / 24) % 136) - 8;
+    int16_t py = 54;
+    for (int16_t dx = 8; dx < 124; dx += 12) {
+      if (dx > px + 5) oled.fillCircle(dx, py, 1, SSD1306_WHITE);
+    }
+    oled.fillCircle(px, py, 5, SSD1306_WHITE);
+    if ((nowMs / 130) % 2 == 0) {
+      oled.fillTriangle(px, py, px + 6, py - 4, px + 6, py + 4, SSD1306_BLACK);
     }
   }
 

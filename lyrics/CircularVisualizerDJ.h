@@ -59,14 +59,15 @@ public:
       smoothBass_  = (audio.bass > smoothBass_)  ? (smoothBass_  + (audio.bass  - smoothBass_)  * rise) : (smoothBass_  * decay);
       smoothLevel_ = (audio.level > smoothLevel_) ? (smoothLevel_ + (audio.level - smoothLevel_) * rise) : (smoothLevel_ * decay);
     } else if (isPlaying && cfg.simulateAudioIfIdle) {
-      // Smooth musical groove synthesizer when no external FFT stream is active
-      float beat = powf(0.5f + 0.5f * sinf(t * 7.8f), 2.2f);
+      // Smooth BPM-synced groove synthesizer when no external FFT stream is active
+      float bpmScale = constrain((float)cfg.tempoBpm / 118.0f, 0.55f, 1.80f);
+      float beat = powf(0.5f + 0.5f * sinf(t * 7.8f * bpmScale), 2.2f);
       smoothBass_  += (beat - smoothBass_) * rise;
       smoothLevel_ += ((0.45f + beat * 0.45f) - smoothLevel_) * rise;
       for (uint8_t i = 0; i < AUDIO_BAND_COUNT; i++) {
         float synth = 0.18f
-                    + 0.45f * fabsf(sinf(t * 6.2f + i * 0.85f))
-                    + 0.35f * beat * fabsf(cosf(i * 1.6f - t * 4.0f));
+                    + 0.45f * fabsf(sinf(t * 6.2f * bpmScale + i * 0.85f))
+                    + 0.35f * beat * fabsf(cosf(i * 1.6f - t * 4.0f * bpmScale));
         if (djMove_ == 1) synth = min(1.0f, synth + 0.22f);
         smoothBands_[i] += (constrain(synth, 0.0f, 1.0f) - smoothBands_[i]) * rise;
       }

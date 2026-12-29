@@ -1,0 +1,174 @@
+# OneTap OLED Pet (DeskBuddy) — ESP32-C3 SuperMini
+
+An ultra-responsive, **60 FPS** interactive OLED desk companion built for the **ESP32-C3 SuperMini** and a **0.96" SSD1306 128×64** display. Designed with a **Device-First** architecture: every single animation, game, boss battle, tournament, world area, customization, and tool is 100% playable offline using only the physical **TTP223 touch sensor (`GPIO4`)** and **push button (`GPIO5`)**, complemented by an optional **Visual-First WebUI Companion** (`http://miniagent.local`) and **BLE HID Media Control**.
+
+---
+
+## Key Features
+
+### Expressive Character, Animals & Customization
+- **14 Animated Expressions** (`eyes.h`): Normal, Happy, Love/Cuddle, Annoyed, Angry, Sad, Surprised, Sleepy, Suspicious, Dizzy, Wink, Starry, Cool, Shy — with organic blinking, gaze tracking, and touch/cuddle reactions.
+- **28 Procedural Cute Scenes**: Reading, Workout, Coffee, Music Vibe, Night Sleep, Gamer, Hacker, Chef, Pizza, Rainy Cozy, Sunny Beach, Space Rocket, Heartbeat, Zen Meditate, Party, Spooky Ghost, Power Charge, DJ Party, Vinyl Scratch, EQ Wave, Laser Pulse, Cassette Spin, Retro Scope, Dancing Robot, Neon City, Ocean Wave, Shooting Stars, and Retro Game.
+- **8 Original Pixel-Art Animal Scenes** (`animals/`): Handcrafted 1-bit `PROGMEM` sprites (Penguin, Cat, Dog, Rabbit, Duck, Fox, Owl, Bear) led by the signature **Penguin Winter Scene** (DeskBuddy wrapped in a woven winter scarf watching penguins slide, slip, and play in snowfall).
+- **Customization Studio** (`customization/`): 5 Themes (`Classic`, `Winter Ice`, `Forest`, `Space`, `Retro`), 6 Accessories (`None`, `Winter Scarf`, `Winter Beanie`, `Shades`, `DJ Phones`, `Elite Crown`), 5 Eye Styles (`Classic`, `Sparkle`, `Cozy`, `Cyber`, `Royal`), Idle Mix/Frequency controls, and 6 rare local Secret Events.
+
+### Arcade Center, Boss Battles & Championships
+- **11 Solo 1P Games** (`games.h`): Flappy Bird, Chrome Dino, Ping Pong 1P, Snake, Breakout, Space Blaster, Meteor Dodge, Reaction Test, DJ Beat Drop, Tennis 1P, and Memory Sequence (with NVS high scores).
+- **8 Local 2P Versus Games** (`games_2p.h`): Reflex Duel, Tug-of-War, Beat Tap, DJ Deck Clash, Ping Pong 2P, Air Hockey, Neon Volley, and Tennis 2P (`P1 = GPIO4 Touch`, `P2 = GPIO5 Button`).
+- **3 Multi-Phase Boss Battles** (`boss/`): *Glitch Bug* (60 HP), *Frost Golem* (90 HP), and *Mega DJ Bot* (120 HP) with strike/parry mechanics, combo tracking, and unlockable *Desk Legend* ending.
+- **Arcade Championships & Modifiers** (`arcade/`): 1P 3-Round Cup, 1P 5-Round Grand Prix, 2P 3-Round Versus Cup, and 3-Boss Rush Gauntlet with calibrated cross-game scoring, 7 compatible modifiers (`Classic`, `Speed Rush`, `Reverse Ctrl`, `One-Life`, `Random Diff`, `Survival`, `Boss Rush`), separate modified-mode records, and an unlockable 5-page **Secret Developer Vault**.
+
+### Evolution, Personality AI & Living World
+- **Evolution Progression** (`evolution/`): Earn XP from games, focus sessions, discoveries, and achievements to evolve from **Baby Bot → Buddy Bot → Elite Bot**.
+- **4 On-Device Personalities & Memory** (`personality/`): `Playful`, `Focused`, `Sleepy`, and `Competitive` with 100% local NVS memory (recent games/bosses, session streaks, organic behavioral traits, and rarity-tiered reactions — zero cloud dependency).
+- **5-Area Living World** (`world/`): *Cozy Meadow*, *Penguin Glacier*, *Whisper Woods*, *Neon DJ Plaza*, and *Starlight Peak* with unlockable areas, animated weather, interactive residents, and 5 hidden discoveries.
+- **14 Achievements & 3 Daily Missions** (`progression/`): Persistent idempotent unlocks and daily mission rotation stored in isolated NVS namespaces with rate-limited debounced writes.
+
+### Audio, Lyrics DJ, Connectivity & Desk Utilities
+- **Local PROGMEM Lyrics DJ** (`lyrics/`): 8 built-in synced `.lrc` tracks with Arabic RTL glyph shaping + English LTR rendering, smooth Morph/Slide/Fade transitions, BPM sync, and a Circular Audio Visualizer with an animated DJ DeskBuddy.
+- **BLE HID Media Control** (`music.h`): Controls phone music playback (Play/Pause, Next, Previous, Volume Up/Down) via Bluetooth Low Energy Consumer Control (`Mini Agent`) simultaneously alongside Wi-Fi.
+- **Non-Blocking Wi-Fi Manager & Captive Portal** (`wifi/`): Async 2.4 GHz scanning, multi-network NVS failover (`wifi_cfg`), exponential backoff, and an automatic phone-friendly AP portal (`/wifi`) — passwords are never logged or exposed.
+- **Visual-First WebUI Companion** (`webui/`, `web_companion.h`): Single-request gzipped `PROGMEM` web app (`http://miniagent.local`) featuring a live 128×64 OLED canvas mirror, visual Animation & Arcade galleries, Customization Studio with Preview-vs-Apply, real NVS stats, and HTTP `409 Conflict` physical-input priority protection.
+- **Smart Battery Subsystem** (`battery/`): Filtered ADC LiPo sensing, expressive DJ charging/low-battery OLED animations, and graceful heavy-task pause before critical shutdown.
+- **Desk Utilities** (`apps.h`): NTP-synced Desk Clock, Pomodoro 25-min Focus Timer, Stopwatch, Daily Motivational Quotes, and 6 Fun Tools (3D Starfield, Matrix Rain, Breathing Zen, Jukebox EQ, Pixel Art Gallery, Tap Tempo BPM).
+
+---
+
+## Hardware Requirements & Pinout
+
+- **MCU:** ESP32-C3 SuperMini (4 MB Flash)
+- **Display:** 0.96" SSD1306 128×64 I2C OLED (`0x3C` / `0x3D`)
+- **Primary Input:** TTP223 Capacitive Touch Sensor (active HIGH)
+- **Secondary Input:** Tactile Push Button (wired to GND, internal `INPUT_PULLUP`)
+- **Audio:** Passive Piezo Buzzer / Mini Speaker
+- **Optional Power:** Single-cell 3.7V LiPo + TP4056 charger + 100kΩ / 100kΩ voltage divider
+
+| Component | ESP32-C3 Pin | Notes |
+|---|---|---|
+| OLED SDA | `GPIO 8` | I2C Data |
+| OLED SCL | `GPIO 9` | I2C Clock |
+| Touch Sensor (TTP223 I/O) | `GPIO 4` | Active HIGH; P1 in 2P games |
+| Push Button (Nav / Back / Media) | `GPIO 5` | Active LOW to GND (`INPUT_PULLUP`); P2 in 2P games |
+| Passive Buzzer (+) | `GPIO 3` | PWM / tone SFX |
+| Battery Voltage ADC *(optional)* | `GPIO 0` | `ADC1_CH0` via 100k/100k (2.0×) divider; safe fallback on USB |
+
+---
+
+## Software Setup & Flashing
+
+### 1. Prerequisites
+- **Arduino IDE 2.x** or **`arduino-cli`**
+- **ESP32 Arduino Core:** `esp32:esp32` **v4.0.0** (compatible with ESP32-C3 BLE + Wi-Fi coexistence)
+- **Required Arduino Libraries:**
+  - `Adafruit GFX Library`
+  - `Adafruit SSD1306`
+  - `NimBLE-Arduino` (or built-in ESP32 BLE stack as configured by ESP32 Core 4.0.0)
+- **Optional (WebUI edits only):** Python 3.8+ (standard library only — zero pip packages required; see `requirements.txt`).
+
+### 2. Configure Local Wi-Fi Credentials (Never Committed)
+Copy `secrets.example.h` to `secrets.h` and fill in your local 2.4 GHz Wi-Fi network(s):
+
+```bash
+cp secrets.example.h secrets.h
+```
+
+`secrets.h` is excluded by `.gitignore`. If omitted, the sketch compiles safely using `secrets.example.h` placeholders and you can configure Wi-Fi from your phone via the built-in `/wifi` AP captive portal.
+
+### 3. Board Settings & Compile / Upload
+Use the following exact FQBN / board options (the **Huge APP** partition scheme is required for Wi-Fi + BLE + full modular assets):
+
+- **Board:** `Nologo ESP32C3 Super Mini` (`esp32:esp32:nologo_esp32c3_super_mini`)
+- **USB CDC On Boot:** `Enabled` (`CDCOnBoot=cdc`)
+- **Partition Scheme:** `Huge APP (3MB No OTA/1MB SPIFFS)` (`PartitionScheme=huge_app`)
+
+```bash
+arduino-cli compile --fqbn "esp32:esp32:nologo_esp32c3_super_mini:CDCOnBoot=cdc,PartitionScheme=huge_app" --warnings default .
+arduino-cli upload  --fqbn "esp32:esp32:nologo_esp32c3_super_mini:CDCOnBoot=cdc,PartitionScheme=huge_app" -p COM12 .
+```
+
+### 4. Rebuilding the Visual WebUI *(Optional)*
+The pre-built gzipped header `webui/WebUiAssets.h` is already checked into the repository so Arduino builds work out-of-the-box. After editing `webui/index.html`, `webui/styles.css`, `webui/app.js`, or `animals/AnimalSprites.h`, regenerate `webui/WebUiAssets.h`:
+
+```bash
+python webui/build_webui.py
+```
+
+---
+
+## Physical Controls & Usage
+
+| Context | `GPIO4` Touch (TTP223) | `GPIO5` Push Button |
+|---|---|---|
+| **Home Screen** | Tap = Playful reaction · Hold (`520 ms`) = Cuddle · Long Hold (`1.45 s`) = Main Menu | Short Press = BLE Media Remote |
+| **Menus & Submenus** | Tap = Next item · Hold (`450 ms`) = Select | Short Press = Back / Return Home |
+| **1P Solo Games** | Game action (Flap / Jump / Paddle / Turn / Tap) | Hold (`800 ms`) = Pause / Exit (or Right pad in Memory Seq) |
+| **2P Versus Games** | Player 1 control · Hold (`800 ms`) = Exit | Player 2 control · Hold (`800 ms`) = Exit |
+| **Boss Battles** | Tap = Laser Strike · Hold (`800 ms`) = Exit | Press = Plasma Parry · Hold (`800 ms`) = Exit |
+| **Living World** | Tap = Interact (3× finds area secret) · Hold = Map | Short Press = Back to Map / Menu |
+| **BLE Media Remote** | 1× Play/Pause · 2× Next · Hold = Prev · 3× Vol+ · 4× Vol− | Short Press = Exit Media Remote |
+
+---
+
+## WebUI Companion & REST API
+
+Once connected to Wi-Fi, open **`http://miniagent.local`** (or the device IP shown in the Wi-Fi screen / Serial monitor).
+
+- **Homepage Visual Order:** Device Status Header → Live 128×64 Character Showcase → Animations & Expressions Gallery → Visual Arcade Center → Themes & Customization Studio → Personality & Living World → Progression & Statistics → Lyrics DJ, Fun Tools & System.
+- **Device-First Priority:** While physical input is active or a protected game is running, non-game remote endpoints return **HTTP `409 Conflict`** so browser clicks never hijack physical gameplay.
+- **Core Endpoints:**
+  - `GET /` — Gzipped `PROGMEM` visual companion UI (`Content-Encoding: gzip`)
+  - `GET /api/status`, `/api/custom`, `/api/arcade`, `/api/boss`, `/api/world`, `/api/progression` — Fixed-buffer JSON telemetry (zero heap churn)
+  - `GET /api/emo?e=0..13`, `/api/scene?s=1..28`, `/api/animal?i=0..7`, `/api/mode?m=...` — Live expressions, scenes & modes
+  - `GET /api/game?m=1p|2p&i=...`, `/api/game/ctrl?a=pause|resume|restart|exit`, `/api/boss/start?i=0..2` — Arcade & Boss controls
+  - `GET /api/arcade/start?f=1..4`, `/api/arcade/mod?m=0..6` — Championships & Modifiers
+  - `GET /api/custom/set?...`, `/api/personality?p=0..3`, `/api/world/visit?a=0..4`, `/api/sample?i=0..7|nav=next|prev|rand`
+  - `GET /wifi`, `/api/wifi/*` — Captive portal & network management
+
+---
+
+## Architecture & Resource Budget
+
+```text
+My_mini_agent.ino      # Main 60 FPS loop, state machine, Serial CLI, module orchestration
+config.h               # Verified GPIO pinout, timing thresholds, secrets include
+secrets.example.h      # Safe Wi-Fi credential template (copy to gitignored secrets.h)
+eyes.h                 # 14 animated expressions & 28 procedural cute scenes
+games.h / games_2p.h   # 11 Solo 1P games & 8 Local 2P Versus games
+apps.h                 # Desk Clock, Pomodoro, Stopwatch, Quotes & 6 Fun Tools
+music.h / sound.h / input.h  # BLE HID Consumer Control, piezo SFX, non-blocking input
+web_companion.h        # Local HTTP server, mDNS recovery, fixed-buffer JSON & 409 guard
+webui/                 # Visual-first HTML/CSS/JS source, sprite extractor & gzipped PROGMEM header
+animals/               # 21 1-bit PROGMEM animal sprites & 8 scenes (incl. Penguin Winter)
+arcade/                # Championships, 7 compatible modifiers & 5-page Secret Developer Vault
+battery/               # Filtered LiPo ADC telemetry, DJ charging/low animations & fail-safes
+boss/                  # 3-Boss Arena combat engine & NVS records
+customization/         # Themes, accessories, eye styles, idle preferences & 6 secret events
+evolution/             # Baby/Buddy/Elite stages, XP leveling & debounced NVS persistence
+lyrics/                # Local 8-song PROGMEM LRC parser, Arabic RTL shaper & Circular DJ Visualizer
+personality/           # 4 local personalities, NVS habit memory & rarity-tiered reactions
+progression/           # 14 achievements & 3 daily missions with idempotent reward guards
+wifi/                  # Async 2.4 GHz scanner, multi-SSID NVS failover & AP captive portal
+world/                 # 5-area Living World map, weather & hidden discoveries
+```
+
+**Measured ESP32-C3 SuperMini Footprint (`v2.0-P3`):**
+- **Flash:** `1,813,217 / 3,145,728 B` (**57%** of `huge_app`)
+- **Static SRAM:** `52,784 / 327,680 B` (**16%**)
+- **Live Runtime Heap (Wi-Fi STA + mDNS + BLE simultaneous):** `~50.1 – 50.5 KB` free heap, `36.8 KB` max contiguous block
+- **Rendering:** Non-blocking 60 FPS OLED loop with zero render-loop heap allocations and zero NVS writes inside render paths.
+
+---
+
+## Troubleshooting
+
+- **Sketch too big error during compile:** Select `Partition Scheme: Huge APP (3MB No OTA/1MB SPIFFS)` in Arduino IDE or pass `PartitionScheme=huge_app` in the FQBN.
+- **Cannot connect to Wi-Fi / change networks without reflashing:** Open **Wi-Fi Setup** on the OLED (or wait for fallback AP) to launch the phone-friendly captive portal at `http://192.168.4.1/wifi`.
+- **ESP32-C3 RF / Wi-Fi instability:** Firmware sets `WiFi.setTxPower(WIFI_POWER_8_5dBm)` for reliable SuperMini ceramic antenna & BLE coexistence; do not remove it.
+- **WebUI unreachable via `miniagent.local`:** Some Android phones restrict mDNS; use the direct IP displayed in the OLED Wi-Fi screen or Serial monitor (`net status` at `115200` baud).
+- **Battery readout hidden in WebUI header:** By design, the header hides battery telemetry when running on USB power without a valid LiPo ADC divider connected to `GPIO 0`. Use the local Battery OLED Preview controls to test charging/low-battery animations.
+
+---
+
+## License
+
+Released for personal, educational, and maker use. Local `PROGMEM` lyric excerpts remain the property of their respective copyright holders and are included strictly for local offline device demonstration.

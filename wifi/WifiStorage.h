@@ -18,8 +18,8 @@ public:
   void begin() {
     prefs_.begin("wifi_cfg", false);
     loadAll();
-    // Ensure mandatory default priority networks exist and Mohelsheikh222 password
-    // is confirmed cleanly in NVS (without overwriting any extra user-added slots).
+    // Ensure locally configured priority networks from secrets.h exist in NVS
+    // without wiping extra user-added slots or unrelated NVS namespaces.
     ensureDefaultsConfirmed();
   }
 
@@ -49,6 +49,11 @@ public:
     entry.used = true;
 
     if (idx >= 0) {
+      // Avoid redundant NVS writes if SSID, password, and priority slot are already identical
+      bool samePass = (strcmp(slots_[idx].pass, entry.pass) == 0);
+      if (samePass && (!prioritize || idx == 0)) {
+        return true;
+      }
       if (prioritize && idx > 0) {
         for (int8_t i = idx; i > 0; i--) slots_[i] = slots_[i - 1];
         slots_[0] = entry;
@@ -114,16 +119,32 @@ private:
   }
 
   void ensureDefaultsConfirmed() {
-    // Version gate ensures mandatory priority defaults are seeded & confirmed once
+    // Version gate syncs locally configured network(s) from secrets.h into "wifi_cfg" ONLY
+    // (never touches unrelated NVS namespaces like evo_core, pers_cfg, prog_v1, cust_v1, mini_agent).
     uint8_t ver = prefs_.getUChar("seed_v", 0);
-    if (count_ == 0 || ver < 2) {
-      // Seed defaults in exact priority order:
-      //   0: Mohelsheikh -> 1: Mohelsheikh222 -> 2: Mohanad's S26 Ultra
-      for (int8_t i = (int8_t)DEFAULT_WIFI_COUNT - 1; i >= 0; i--) {
-        upsert(DEFAULT_WIFI_LIST[i].ssid, DEFAULT_WIFI_LIST[i].pass, true);
+    if (count_ == 0 || ver < 4) {
+      bool hasReal = false;
+      for (uint8_t i = 0; i < DEFAULT_WIFI_COUNT; i++) {
+        const char* ssid = DEFAULT_WIFI_LIST[i].ssid;
+        if (ssid && ssid[0] && strncmp(ssid, "YOUR_", 5) != 0) { hasReal = true; break; }
       }
-      prefs_.putUChar("seed_v", 2);
-      Serial.printf("[WIFI-NVS] Priority list confirmed (%u networks)\n", count_);
+      if (hasReal) {
+        // Replace ONLY the Wi-Fi credential list with the exact configured network(s)
+        memset(slots_, 0, sizeof(slots_));
+        count_ = 0;
+        for (uint8_t i = 0; i < DEFAULT_WIFI_COUNT && count_ < MAX_SAVED_NETWORKS; i++) {
+          const char* ssid = DEFAULT_WIFI_LIST[i].ssid;
+          const char* pass = DEFAULT_WIFI_LIST[i].pass;
+          if (!ssid || !ssid[0] || strncmp(ssid, "YOUR_", 5) == 0) continue;
+          strncpy(slots_[count_].ssid, ssid, SSID_MAX_LEN - 1);
+          if (pass) strncpy(slots_[count_].pass, pass, PASS_MAX_LEN - 1);
+          slots_[count_].used = true;
+          count_++;
+        }
+        persistAll();
+        prefs_.putUChar("seed_v", 4);
+        Serial.printf("[WIFI-NVS] Configured network list synced (%u network)\n", count_);
+      }
     }
   }
 

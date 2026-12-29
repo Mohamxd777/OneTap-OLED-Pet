@@ -1,0 +1,27 @@
+# Local credentials & secrets (NEVER commit)
+secrets.h
+.env
+.env.*
+*.key
+*.pem
+
+# Intermediate WebUI build bundle (WebUiAssets.h IS tracked for zero-setup Arduino builds)
+webui/dist.html
+
+# Build outputs & binaries
+build/
+*.bin
+*.elf
+*.map
+*.o
+*.d
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Editor & OS metadata
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

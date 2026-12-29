@@ -10,7 +10,7 @@ All music visualizer, DJ bot, `.lrc` parsing, Arabic/English BiDi shaping, and n
 | `BilingualRenderer.h` | UTF-8 Arabic RTL contextual shaper (connected glyphs + Lam-Alif) + English LTR + mixed-line BiDi fallback |
 | `LyricTransition.h` | Non-blocking delta-time easing state machine (`TRANS_MORPH`, `TRANS_SLIDE_MASK`, `TRANS_CROSSFADE`) |
 | `CircularVisualizerDJ.h` | 16-band Circular Audio Visualizer (with safe silent decay) + Headphone DeskBuddy DJ Bot (5 groove moves) |
-| `SamplePlaylist.h` | 3 built-in PROGMEM test tracks: Arabic LRC, English LRC, and Instrumental (no lyrics) |
+| `SamplePlaylist.h` | Exactly 8 built-in PROGMEM songs (`0..7`) + canonical bounds/wrap-around helpers |
 | `LyricsModule.h` | Top-level zero-allocation facade (`loadTrackLrc`, `feedAudioBands`, `shouldActivate`, `update`, `render`) |
 
 ---
@@ -36,10 +36,10 @@ void loop() {
   //    Call lyricsMod.loadTrackLrc(title, artist, rawLrc) when track changes.
   //    Call lyricsMod.feedAudioBands(bands16, bass, level) when FFT arrives.
 
-  // 2. Conditional Activation check:
+  // 2. Emergency Fallback check (ONLY on explicit nullptr / 0-cue load; never normal cycling):
   if (inLyricsMode && !lyricsMod.shouldActivate()) {
-    // Active track is instrumental / has no lyrics -> return to standard mode!
-    returnToStandardMode();
+    // Explicit empty/invalid cue load -> Pet Mode emergency fallback (never Main Menu)
+    returnToPetMode();
   }
 
   // 3. Fixed 60 FPS update & render (zero heap allocations):
@@ -56,4 +56,4 @@ void loop() {
 - **Sync Offset:** `lyricsMod.setSyncOffsetMs(+250);` advances lyrics earlier if Bluetooth audio has latency; `-250` delays them.
 - **Audio Decay:** `lyricsMod.config().audioDecayPerSec = 4.8f;` controls how quickly the circular spectrum falls smoothly to zero when silent.
 - **DJ Groove Interval:** `lyricsMod.config().djMoveIntervalMs = 3200;` changes how frequently the DJ bot switches moves.
-- **Companion Protocol (`POST /api/lyrics`):** Send `title`, `artist`, and `lines` (standard `.lrc` or `ms|text`). Sending empty `lines` signals an instrumental track and triggers Conditional Activation fallback to standard mode.
+- **Strict `0..7` Cycling:** `nextSampleTrack()`, `prevSampleTrack()`, `randomSampleTrack()`, and automatic song-end advance always wrap cleanly inside `0..7` and never exit Lyrics DJ. Emergency Pet Mode fallback occurs only on explicit `nullptr` or 0-cue loads and preserves the active playlist index.

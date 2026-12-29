@@ -6,6 +6,15 @@
 #include "lyrics/LyricsModule.h"
 #include "wifi/WifiModule.h"
 #include "battery/Battery.h"
+#include "evolution/Evolution.h"
+#include "personality/Personality.h"
+#include "progression/Progression.h"
+#include "animals/Animals.h"
+#include "customization/Customization.h"
+#include "boss/Boss.h"
+#include "world/World.h"
+#include "arcade/Arcade.h"
+#include "webui/WebUiAssets.h"
 #include "eyes.h"
 
 // ============================================================================
@@ -16,296 +25,431 @@
 // heap allocations.
 //
 // Endpoints:
-//   - GET /              [Local Animation, Lyrics DJ & Battery Control WebUI]
-//   - GET /api/status    [Local State, Lyrics DJ, Wi-Fi, BLE & Battery JSON]
+//   - GET /              [Local Control, 1P/2P Games, DJ/Tempo & Battery WebUI]
+//   - GET /api/status    [Local State, Lyrics DJ, Wi-Fi, BLE, Battery & Heap JSON]
 //   - GET /api/sample    [Built-in Lyrics DJ Presets: 0=Arabic, 1=English, 2=Inst]
 //   - GET /api/tune      [Transition Style / Speed / Sync Offset Tuning]
-//   - GET /api/mode      [pet | lyrics | music | clock | battery]
+//   - GET /api/mode      [pet | lyrics | music | clock | battery | games]
 //   - GET /api/emo       [All 14 Expressive Faces: e=0..13]
-//   - GET /api/scene     [All 18 Cute Scenes: s=1..18]
-//   - GET /api/tool      [Visual Tools on Main Screen: starfield|matrix|breathe|jukebox]
-//   - GET /api/showcase  [Main Screen Cycle: a=next | a=toggle]
+//   - GET /api/scene     [All 20 Cute Scenes: s=1..20]
+//   - GET /api/tool      [Fun & Tools: starfield | matrix | breathe | jukebox]
+//   - GET /api/game      [Launch 1P (m=1p&i=0..8) or 2P (m=2p&i=0..3) Games]
+//   - GET /api/showcase  [Main Screen: a=next | toggle | lock]
+//   - GET /api/tempo     [Beat/Tempo Presets: bpm=90|118|140|165]
+//   - GET /api/fav       [One-Tap Favorites/Presets: i=0..3]
+//   - GET /api/power     [Quick Sleep / Low-Power: sleep=toggle|on|off]
 //   - GET /api/battery   [Local UI Preview: p=charge|full|low|normal|live]
+//   - GET /api/wifi/retry[Trigger Priority Wi-Fi Scan & Failover]
 //   - GET /wifi, /api/wifi/* [Modular Wi-Fi Captive Portal & Controls]
 // ============================================================================
 
-static const char WEB_UI_HTML[] PROGMEM = R"rawliteral(
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DeskBuddy Local Control</title>
-<style>
-  body{font-family:system-ui,-apple-system,sans-serif;background:#090e17;color:#e6f7ff;margin:0;padding:14px;max-width:500px;margin:auto}
-  h1{color:#00eaff;font-size:1.25rem;margin:0 0 8px;display:flex;justify-content:space-between;align-items:center}
-  .pill{font-size:12px;padding:9px 11px;border-radius:11px;margin:6px 0;line-height:1.5;border:1px solid #26456b;background:#0d1e33;color:#c7f1ff}
-  .pill.chg{background:#0b2a1e;border-color:#1dd188;color:#a8fad6}
-  .pill.low{background:#2d1613;border-color:#ff6b57;color:#ffd0c7}
-  .card{background:#121b2b;border:1px solid #1e324d;border-radius:13px;padding:12px;margin:10px 0}
-  .card b{display:block;margin-bottom:6px;font-size:13px;color:#8eeeff}
-  button,a.btn{display:inline-block;text-decoration:none;background:#00d4ff;color:#05101a;border:none;border-radius:9px;padding:7px 10px;font-weight:700;font-size:12px;cursor:pointer;margin:3px 3px 3px 0}
-  button.sec,a.sec{background:#1b2d45;color:#cdefff}
-  button.warn{background:#47251d;color:#ffc4b8}
-  button.ok{background:#123e2c;color:#9ef7cf}
-  .grid{display:flex;flex-wrap:wrap;gap:3px}
-  .kv{font-family:ui-monospace,monospace;font-size:11.5px;color:#bdeeff}
-  .bars{display:inline-flex;gap:2px;vertical-align:middle;margin:0 4px}
-  .bars i{display:inline-block;width:5px;height:10px;border-radius:1px;background:#1e3552}
-  .bars i.on{background:#00eaff}
-  .bars i.chg{background:#1dd188}
-  .bars i.low{background:#ff6b57}
-  #st{font-size:12px;color:#7ee8ff;min-height:16px;margin:4px 2px}
-  .sub{font-size:11px;color:#7ea0bd;margin:-3px 0 6px}
-</style>
-</head>
-<body>
-  <h1>DeskBuddy <a class="btn sec" href="/wifi">Wi-Fi Setup</a></h1>
-
-  <div id="info" class="pill">Loading local status...</div>
-  <div id="st">Local companion ready.</div>
-
-  <div class="card">
-    <b>Main Screen Showcase &amp; Modes</b>
-    <div class="grid">
-      <button onclick="cmd('/api/showcase?a=next')">Next Animation &raquo;</button>
-      <button id="cycBtn" class="sec" onclick="cmd('/api/showcase?a=toggle')">Auto-Cycle</button>
-      <button class="sec" onclick="cmd('/api/mode?m=pet')">Pet Eyes</button>
-      <button class="sec" onclick="cmd('/api/mode?m=lyrics')">Lyrics DJ</button>
-      <button class="sec" onclick="cmd('/api/mode?m=battery')">Battery Deck</button>
-      <button class="sec" onclick="cmd('/api/mode?m=music')">Music Remote</button>
-      <button class="sec" onclick="cmd('/api/mode?m=clock')">Desk Clock</button>
-    </div>
-  </div>
-
-  <div class="card">
-    <b>Lyrics DJ &amp; Circular Audio Visualizer (Built-in)</b>
-    <div class="grid">
-      <button onclick="cmd('/api/sample?i=0')">Arabic DJ (Tamally Maak)</button>
-      <button onclick="cmd('/api/sample?i=1')">English DJ (Blinding Lights)</button>
-      <button class="sec" onclick="cmd('/api/sample?i=2')">Instrumental (Pet Mode)</button>
-      <button class="sec" onclick="cmd('/api/tune?style=0')">Morph</button>
-      <button class="sec" onclick="cmd('/api/tune?style=1')">Slide</button>
-      <button class="sec" onclick="cmd('/api/tune?style=2')">Fade</button>
-      <button class="sec" onclick="cmd('/api/tune?speed=350')">Fast</button>
-      <button class="sec" onclick="cmd('/api/tune?speed=520')">Smooth</button>
-    </div>
-  </div>
-
-  <div class="card">
-    <b>Fun &amp; Tools (Opens Section)</b>
-    <div class="grid">
-      <button class="sec" onclick="cmd('/api/tool?t=starfield')">3D Starfield</button>
-      <button class="sec" onclick="cmd('/api/tool?t=matrix')">Matrix Rain</button>
-      <button class="sec" onclick="cmd('/api/tool?t=breathe')">Breathing Zen</button>
-      <button class="sec" onclick="cmd('/api/tool?t=jukebox')">Jukebox EQ Dance</button>
-    </div>
-  </div>
-
-  <div class="card">
-    <b>Battery &amp; Charging — Local UI Preview</b>
-    <div class="sub">Previews local OLED DJ animations without hardware changes</div>
-    <div class="grid">
-      <button class="ok" onclick="cmd('/api/battery?p=charge')">Preview Charging</button>
-      <button class="ok" onclick="cmd('/api/battery?p=full')">Preview Full</button>
-      <button class="warn" onclick="cmd('/api/battery?p=low')">Preview Low Batt</button>
-      <button class="sec" onclick="cmd('/api/battery?p=normal')">Preview Normal</button>
-      <button onclick="cmd('/api/battery?p=live')">Live ADC</button>
-    </div>
-  </div>
-
-  <div class="card">
-    <b>All 14 Faces &amp; Expressions</b>
-    <div id="emos" class="grid"></div>
-  </div>
-
-  <div class="card">
-    <b>All 18 Cute Activity Scenes</b>
-    <div id="scenes" class="grid"></div>
-  </div>
-
-<script>
-const EMOS=['Normal','Happy','Love','Annoyed','Angry','Sad','Surprised','Sleepy','Suspicious','Dizzy','Wink','Starry','Cool','Shy'];
-const SCENES=['Reading','Workout','Coffee','Music Vibe','Night Sleep','Gamer','Hacker','Chef','Pizza','Rainy','Sunny Cool','Rocket','Heartbeat','Meditate','Party','Ghost','Power Charge','DJ Party'];
-const st=t=>document.getElementById('st').textContent=t;
-
-function mkGrid(id,arr,url,off){
-  const el=document.getElementById(id);
-  arr.forEach((n,i)=>{
-    const b=document.createElement('button');
-    b.className='sec'; b.textContent=n;
-    b.onclick=()=>cmd(url+(i+off));
-    el.appendChild(b);
-  });
-}
-mkGrid('emos',EMOS,'/api/emo?e=',0);
-mkGrid('scenes',SCENES,'/api/scene?s=',1);
-
-async function cmd(u){
-  try{ const r=await fetch(u); st(await r.text()); poll(); }
-  catch(e){ st('Connection error'); }
-}
-
-async function poll(){
-  try{
-    const r=await fetch('/api/status');
-    const j=await r.json();
-    const box=document.getElementById('info');
-    const bs=j.batteryState||'NORMAL';
-    const isChg=(bs==='CHARGING'||bs==='FULL');
-    const isLow=(bs==='LOW_WARNING'||bs==='CRITICAL_SHUTDOWN');
-    box.className='pill'+(isChg?' chg':isLow?' low':'');
-    let segs='<span class="bars">';
-    for(let i=0;i<10;i++){
-      const c=i<(j.batteryBars||0)?(isChg?'chg':isLow?'low':'on'):'';
-      segs+='<i class="'+c+'"></i>';
-    }
-    segs+='</span>';
-    box.innerHTML=
-      '<b>Screen: '+(j.activeAnim||'Pet')+'</b><br>'+
-      '<span class="kv">Battery: '+bs+segs+(j.batteryVolts||'--')+'V ('+(j.batteryBars||0)+'/10 '+(j.batterySource||'USB')+')</span><br>'+
-      '<span class="kv">Lyrics : '+(j.title||'--')+' ('+(j.cues||0)+' cues, '+(j.style||'Morph')+')</span><br>'+
-      '<span class="kv">Wi-Fi  : '+(j.wifiState||'--')+(j.wifiSsid?' ['+j.wifiSsid+' '+j.rssi+'dBm]':'')+' | BLE: '+(j.bleConnected?'CONNECTED':'READY')+'</span>';
-    document.getElementById('cycBtn').textContent='Auto-Cycle: '+(j.autoCycle?'ON':'OFF');
-  }catch(e){}
-}
-poll();
-setInterval(poll,3500);
-</script>
-</body>
-</html>
-)rawliteral";
-
+// WebUI HTML+CSS+JS+Sprites reside in webui/WebUiAssets.h (gzipped PROGMEM, 0 B SRAM).
 class WebCompanion {
 public:
+  static constexpr size_t STATUS_JSON_BUF_SIZE      = 832;
+  static constexpr size_t PROGRESSION_JSON_BUF_SIZE = 1664;
+  static constexpr size_t CUSTOM_JSON_BUF_SIZE      = 512;
+  static constexpr size_t BOSS_JSON_BUF_SIZE        = 512;
+  static constexpr size_t WORLD_JSON_BUF_SIZE       = 576;
+  static constexpr size_t ARCADE_JSON_BUF_SIZE      = 640;
+
   using ModeCallback       = void (*)(const char* mode);
   using EmoCallback        = void (*)(uint8_t emo);
   using SceneCallback      = void (*)(uint8_t scene);
-  using ToolCallback       = void (*)(const char* tool);
+  using AnimalCallback      = const char* (*)(uint8_t animalIdx);
+  using BossStartCallback   = const char* (*)(uint8_t bossIdx);
+  using WorldVisitCallback  = const char* (*)(uint8_t areaIdx);
+  using ArcadeStartCallback = const char* (*)(uint8_t fmt);
+  using GameCtrlCallback    = const char* (*)(const char* action, bool& okOut);
+  using RemoteGuardCallback = const char* (*)(bool allowDuringGame);
+  using ToolCallback        = void (*)(const char* tool);
+  using GameCallback       = const char* (*)(bool is2P, uint8_t id);
   using ShowcaseCallback   = const char* (*)(const char* action);
-  using BleQueryCallback   = bool (*)();
-  using StatusTextCallback = const char* (*)();
+  using TempoCallback      = void (*)(uint16_t bpm);
+  using FavCallback        = const char* (*)(uint8_t idx);
+  using SleepCallback      = const char* (*)(const char* mode);
   using BoolQueryCallback  = bool (*)();
+  using StatusTextCallback = const char* (*)();
+  using Uint16QueryCb      = uint16_t (*)();
+  using Uint8QueryCb       = uint8_t (*)();
+  using HighScoreQueryCb   = int (*)(uint8_t);
 
   struct Hooks {
     ModeCallback       onMode        = nullptr;
     EmoCallback        onEmo         = nullptr;
     SceneCallback      onScene       = nullptr;
-    ToolCallback       onTool        = nullptr;
+    AnimalCallback      onAnimal           = nullptr;
+    BossStartCallback   onBossStart        = nullptr;
+    WorldVisitCallback  onWorldVisit       = nullptr;
+    ArcadeStartCallback onArcadeStart      = nullptr;
+    GameCtrlCallback    onGameCtrl         = nullptr;
+    RemoteGuardCallback checkRemoteAllowed = nullptr;
+    ToolCallback        onTool             = nullptr;
+    GameCallback       onGame        = nullptr;
     ShowcaseCallback   onShowcase    = nullptr;
-    BleQueryCallback   isBleOnline   = nullptr;
-    StatusTextCallback getActiveAnim = nullptr;
-    BoolQueryCallback  isAutoCycle   = nullptr;
+    TempoCallback      onTempo       = nullptr;
+    FavCallback        onFav         = nullptr;
+    SleepCallback      onSleep       = nullptr;
+    BoolQueryCallback  isBleOnline   = nullptr;
+    StatusTextCallback getActiveAnim   = nullptr;
+    StatusTextCallback getGameMode     = nullptr;
+    StatusTextCallback getPingPongMode = nullptr;
+    BoolQueryCallback  isAutoCycle     = nullptr;
+    BoolQueryCallback  isLocked      = nullptr;
+    BoolQueryCallback  isQuickSleep  = nullptr;
+    BoolQueryCallback  isGamePaused  = nullptr;
+    Uint16QueryCb      getTempoBpm   = nullptr;
+    Uint8QueryCb       getEmo        = nullptr;
+    Uint8QueryCb       getScene      = nullptr;
+    Uint8QueryCb       getAnimal     = nullptr;
+    Uint8QueryCb       getMainKind   = nullptr;
+    HighScoreQueryCb   getHighScore  = nullptr;
   };
 
   void begin(Lyrics::LyricsModule* lyrics, WifiMod::WifiManager* wifi,
-             BatteryMod::BatteryModule* battery, const Hooks& hooks) {
-    lyrics_  = lyrics;
-    wifi_    = wifi;
-    battery_ = battery;
-    hooks_   = hooks;
+             BatteryMod::BatteryModule* battery, EvolutionMod::EvolutionModule* evolution,
+             PersonalityMod::PersonalityModule* personality,
+             ProgressionMod::ProgressionModule* progression,
+             CustomMod::CustomizationModule* custom,
+             BossMod::BossModule* boss,
+             WorldMod::WorldModule* world,
+             ArcadeMod::ArcadeModule* arcade, const Hooks& hooks) {
+    if (started_) return; // Guard: never recreate HTTP server or register duplicate routes!
+    lyrics_      = lyrics;
+    wifi_        = wifi;
+    battery_     = battery;
+    evolution_   = evolution;
+    personality_ = personality;
+    progression_ = progression;
+    custom_      = custom;
+    boss_        = boss;
+    world_       = world;
+    arcade_      = arcade;
+    hooks_       = hooks;
 
     if (wifi_) wifi_->registerWebRoutes(server_);
 
     server_.on("/", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
       if (wifi_ && wifi_->isPortalOpen() && !wifi_->isOnline()) {
         server_.send_P(200, "text/html; charset=utf-8", WifiMod::WIFI_PORTAL_HTML);
       } else {
-        server_.send_P(200, "text/html; charset=utf-8", WEB_UI_HTML);
+        server_.sendHeader("Content-Encoding", "gzip");
+        server_.sendHeader("Cache-Control", "no-cache");
+        server_.send_P(200, "text/html; charset=utf-8",
+                       reinterpret_cast<const char*>(WEB_UI_GZ), WEB_UI_GZ_LEN);
       }
     });
 
-    // Compact local-only status JSON (Lyrics DJ + Wi-Fi + BLE + Battery + Active Animation)
+    // Compact fixed-buffer local status JSON (zero heap churn, overflow-checked!)
     server_.on("/api/status", HTTP_GET, [this]() {
-      char buf[384];
-      const char* lTitle = lyrics_ ? lyrics_->metadata().title : "";
-      const char* lStyle = lyrics_ ? lyrics_->transitionStyleName() : "Morph";
-      uint8_t     lCues  = lyrics_ ? lyrics_->cueCount() : 0;
-      bool        lAct   = lyrics_ && lyrics_->shouldActivate();
-      const char* aAnim  = hooks_.getActiveAnim ? hooks_.getActiveAnim() : "Pet";
-      bool        autoC  = hooks_.isAutoCycle ? hooks_.isAutoCycle() : true;
-      bool        bleOn  = hooks_.isBleOnline ? hooks_.isBleOnline() : false;
-
-      WifiMod::WifiStatusInfo wi = wifi_ ? wifi_->getInfo() : WifiMod::WifiStatusInfo{};
-      const BatteryMod::BatteryTelemetry bt = battery_ ? battery_->telemetry() : BatteryMod::BatteryTelemetry{};
-      const char* bSrc = bt.mockActive ? "PREVIEW" : (bt.sensorValid ? "LIVE" : "USB");
-
-      snprintf(buf, sizeof(buf),
-        "{\"activeAnim\":\"%s\",\"autoCycle\":%s,"
-        "\"title\":\"%s\",\"cues\":%u,\"lyricsActive\":%s,\"style\":\"%s\","
-        "\"wifiState\":\"%s\",\"wifiSsid\":\"%s\",\"wifiIp\":\"%s\",\"rssi\":%d,"
-        "\"bleConnected\":%s,"
-        "\"batteryState\":\"%s\",\"batteryVolts\":%.2f,\"batteryBars\":%u,\"batterySource\":\"%s\"}",
-        aAnim, autoC ? "true" : "false",
-        lTitle, (unsigned)lCues, lAct ? "true" : "false", lStyle,
-        WifiMod::stateName(wi.state), wi.activeSsid, wi.ipStr, (int)wi.rssi,
-        bleOn ? "true" : "false",
-        BatteryMod::stateName(bt.state), (double)bt.filteredVolts, (unsigned)bt.segments, bSrc
-      );
+      server_.sendHeader("Connection", "close");
+      char buf[STATUS_JSON_BUF_SIZE];
+      formatStatusJson(buf, sizeof(buf));
       server_.send(200, "application/json", buf);
     });
 
-    // Built-in Lyrics DJ Presets (0=Arabic, 1=English, 2=Instrumental -> Pet Mode)
+    // Dedicated compact Achievements & Daily Missions endpoint (avoids bloating /api/status)
+    server_.on("/api/progression", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      char buf[PROGRESSION_JSON_BUF_SIZE];
+      formatProgressionJson(buf, sizeof(buf));
+      server_.send(200, "application/json", buf);
+    });
+
+    // Dedicated Customization state & validated setter endpoints
+    server_.on("/api/custom", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      char buf[CUSTOM_JSON_BUF_SIZE];
+      formatCustomJson(buf, sizeof(buf));
+      server_.send(200, "application/json", buf);
+    });
+
+    server_.on("/api/custom/set", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
+      if (!custom_) { server_.send(500, "text/plain", "ERR"); return; }
+      uint32_t now = millis();
+      int32_t v = -1;
+      bool ok = false;
+      const char* msg = "Updated";
+      if (server_.hasArg("thm")) {
+        ok = parseStrictNonNegInt(server_.arg("thm"), v) && custom_->setThemeStrict(v, now);
+        msg = ok ? CustomMod::themeName(custom_->theme()) : "Theme invalid or locked";
+      } else if (server_.hasArg("acc")) {
+        ok = parseStrictNonNegInt(server_.arg("acc"), v) && custom_->setAccessoryStrict(v, now);
+        msg = ok ? CustomMod::accessoryName(custom_->accessory()) : "Accessory invalid or locked";
+      } else if (server_.hasArg("eye")) {
+        ok = parseStrictNonNegInt(server_.arg("eye"), v) && custom_->setEyeStyleStrict(v, now);
+        msg = ok ? CustomMod::eyeStyleName(custom_->eyeStyle()) : "Eye style invalid or locked";
+      } else if (server_.hasArg("ani")) {
+        ok = parseStrictNonNegInt(server_.arg("ani"), v) && (v == 0 || v == 1) && custom_->setAnimalsEnabled(v == 1, now);
+        msg = ok ? (custom_->animalsEnabled() ? "Animals: ON" : "Animals: OFF") : "Invalid ani (0|1)";
+      } else if (server_.hasArg("sec")) {
+        ok = parseStrictNonNegInt(server_.arg("sec"), v) && (v == 0 || v == 1) && custom_->setSecretEventsEnabled(v == 1, now);
+        msg = ok ? (custom_->secretEventsEnabled() ? "Secrets: ON" : "Secrets: OFF") : "Invalid sec (0|1)";
+      } else if (server_.hasArg("cat")) {
+        ok = parseStrictNonNegInt(server_.arg("cat"), v) && custom_->setIdleCategoryStrict(v, now);
+        msg = ok ? CustomMod::idleCategoryName(custom_->idleCategory()) : "Invalid idle category";
+      } else if (server_.hasArg("frq")) {
+        ok = parseStrictNonNegInt(server_.arg("frq"), v) && custom_->setAnimFreqStrict(v, now);
+        msg = ok ? CustomMod::animFreqName(custom_->animFreq()) : "Invalid frequency";
+      } else {
+        server_.send(400, "text/plain", "Missing param");
+        return;
+      }
+      server_.send(ok ? 200 : 400, "text/plain", msg);
+    });
+
+    // Optional Arcade Championship, Modifiers & Secret Room endpoints (Device-First guarded!)
+    server_.on("/api/arcade", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      char buf[ARCADE_JSON_BUF_SIZE];
+      formatArcadeJson(buf, sizeof(buf));
+      server_.send(200, "application/json", buf);
+    });
+
+    server_.on("/api/arcade/mod", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
+      if (!arcade_) { server_.send(500, "text/plain", "ERR"); return; }
+      int32_t m = -1;
+      if (!parseStrictNonNegInt(server_.arg("m"), m) || !arcade_->setModifierStrict(m, millis())) {
+        server_.send(400, "text/plain", "Invalid modifier (valid: 0..6)");
+        return;
+      }
+      server_.send(200, "text/plain", String("Modifier -> ") + ArcadeMod::modifierName((ArcadeMod::GameModifier)m));
+    });
+
+    server_.on("/api/arcade/start", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
+      if (!arcade_) { server_.send(500, "text/plain", "ERR"); return; }
+      int32_t f = -1;
+      if (!parseStrictNonNegInt(server_.arg("f"), f) || f < 1 || f > 4) {
+        server_.send(400, "text/plain", "Invalid format (1=3R, 2=5R, 3=2P, 4=BossRush)");
+        return;
+      }
+      const char* msg = hooks_.onArcadeStart ? hooks_.onArcadeStart((uint8_t)f) : "Started";
+      server_.send(200, "text/plain", msg);
+    });
+
+    // Optional Living World & Personality AI read/visit endpoints (Device-First guarded!)
+    server_.on("/api/world", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      char buf[WORLD_JSON_BUF_SIZE];
+      formatWorldJson(buf, sizeof(buf));
+      server_.send(200, "application/json", buf);
+    });
+
+    server_.on("/api/world/visit", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
+      if (!world_) { server_.send(500, "text/plain", "ERR"); return; }
+      String raw = server_.arg("a");
+      raw.trim();
+      int32_t idx = -1;
+      if (!parseStrictNonNegInt(raw, idx) || !WorldMod::isValidAreaId(idx)) {
+        server_.send(400, "text/plain", "Invalid world area (valid: 0..4)");
+        return;
+      }
+      if (!world_->isAreaUnlocked((WorldMod::WorldAreaId)idx)) {
+        server_.send(400, "text/plain", "Area locked! Progress on device to unlock.");
+        return;
+      }
+      const char* msg = hooks_.onWorldVisit ? hooks_.onWorldVisit((uint8_t)idx) : WorldMod::areaName((WorldMod::WorldAreaId)idx);
+      server_.send(200, "text/plain", String("Living World -> ") + msg);
+    });
+
+    // Dedicated Boss Battles state & strict validated launch endpoints
+    server_.on("/api/boss", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      char buf[BOSS_JSON_BUF_SIZE];
+      formatBossJson(buf, sizeof(buf));
+      server_.send(200, "application/json", buf);
+    });
+
+    server_.on("/api/boss/start", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
+      if (!boss_) { server_.send(500, "text/plain", "ERR"); return; }
+      String raw = server_.arg("i");
+      raw.trim();
+      int32_t idx = -1;
+      if (!parseStrictNonNegInt(raw, idx) || !BossMod::isValidBossId(idx)) {
+        server_.send(400, "text/plain", "Invalid boss index (valid: 0..2)");
+        return;
+      }
+      if (!boss_->isBossUnlocked((BossMod::BossId)idx)) {
+        server_.send(400, "text/plain", "Boss locked! Defeat previous boss or evolve.");
+        return;
+      }
+      const char* msg = hooks_.onBossStart ? hooks_.onBossStart((uint8_t)idx) : BossMod::bossName((BossMod::BossId)idx);
+      server_.send(200, "text/plain", String("Boss Battle -> ") + msg);
+    });
+
+    // Optional companion in-game control (Pause / Resume / Restart / Exit) — respects physical input priority!
+    server_.on("/api/game/ctrl", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(true)) return;
+      String a = server_.arg("a");
+      a.trim(); a.toLowerCase();
+      bool ok = false;
+      const char* msg = hooks_.onGameCtrl ? hooks_.onGameCtrl(a.c_str(), ok) : "Unsupported";
+      server_.send(ok ? 200 : 409, "text/plain", msg);
+    });
+
+    server_.on("/api/animal", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
+      String raw = server_.arg("i");
+      raw.trim();
+      int32_t idx = -1;
+      if (!parseStrictNonNegInt(raw, idx) || !AnimalMod::isValidAnimalScene(idx)) {
+        server_.send(400, "text/plain", "Invalid animal index (valid: 0..7)");
+        return;
+      }
+      const char* name = hooks_.onAnimal ? hooks_.onAnimal((uint8_t)idx) : AnimalMod::animalSceneName((AnimalMod::AnimalSceneId)idx);
+      server_.send(200, "text/plain", String("Animal Scene -> ") + name);
+    });
+
+    // Strict 0..7 Playlist Selection & Safe Wrap-Around Navigation
     server_.on("/api/sample", HTTP_GET, [this]() {
-      uint8_t idx = (uint8_t)server_.arg("i").toInt();
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
       if (!lyrics_) { server_.send(500, "text/plain", "ERR"); return; }
-      bool hasLrc = lyrics_->loadSampleTrack(idx);
-      if (hasLrc) {
-        if (hooks_.onMode) hooks_.onMode("lyrics");
-        server_.send(200, "text/plain", String("DJ Preset: ") + lyrics_->metadata().title);
+
+      bool loaded = false;
+      if (server_.hasArg("nav")) {
+        String nav = server_.arg("nav");
+        nav.toLowerCase();
+        if      (nav == "next") loaded = lyrics_->nextSampleTrack();
+        else if (nav == "prev") loaded = lyrics_->prevSampleTrack();
+        else if (nav == "rand") loaded = lyrics_->randomSampleTrack();
+        else { server_.send(400, "text/plain", "Invalid nav (use next|prev|rand)"); return; }
+      } else {
+        String rawIdx = server_.arg("i");
+        rawIdx.trim();
+        int32_t parsed = -1;
+        if (!parseStrictNonNegInt(rawIdx, parsed) || !Lyrics::isValidPlaylistIndex(parsed)) {
+          server_.send(400, "text/plain", "Invalid track index (valid: 0..7)");
+          return;
+        }
+        loaded = lyrics_->loadSampleTrackStrict(parsed);
+      }
+
+      if (loaded) {
+        if (hooks_.onTempo) hooks_.onTempo(lyrics_->tempoBpm());
+        if (hooks_.onMode)  hooks_.onMode("lyrics");
+        server_.send(200, "text/plain", String("DJ Track: ") + lyrics_->metadata().title + " - " + lyrics_->metadata().artist);
       } else {
         if (hooks_.onMode) hooks_.onMode("pet");
-        server_.send(200, "text/plain", "Instrumental -> Standard Pet Mode");
+        server_.send(200, "text/plain", "Empty cue fallback -> Pet Mode");
       }
     });
 
-    // Transition & Sync Tuning for Built-in Lyrics DJ
     server_.on("/api/tune", HTTP_GET, [this]() {
       if (!lyrics_) { server_.send(500, "text/plain", "ERR"); return; }
       if (server_.hasArg("style"))  lyrics_->setTransitionStyle((Lyrics::TransitionStyle)server_.arg("style").toInt());
       if (server_.hasArg("speed"))  lyrics_->setTransitionDurationMs((uint16_t)server_.arg("speed").toInt());
       if (server_.hasArg("offset")) lyrics_->setSyncOffsetMs(lyrics_->config().syncOffsetMs + server_.arg("offset").toInt());
       server_.send(200, "text/plain", String("Style=") + lyrics_->transitionStyleName() +
-                   " Dur=" + String(lyrics_->config().transitionDurationMs) +
-                   "ms Off=" + String(lyrics_->config().syncOffsetMs) + "ms");
+                   " Dur=" + String(lyrics_->config().transitionDurationMs) + "ms");
     });
 
-    // Screen Modes: pet | lyrics | music | clock | battery
     server_.on("/api/mode", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
       String m = server_.arg("m");
       if (hooks_.onMode) hooks_.onMode(m.c_str());
       server_.send(200, "text/plain", "Mode -> " + m);
     });
 
-    // All 14 Faces / Expressions (e=0..13)
     server_.on("/api/emo", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
       uint8_t e = (uint8_t)server_.arg("e").toInt();
       if (hooks_.onEmo) hooks_.onEmo(e);
       server_.send(200, "text/plain", String("Face -> ") + emotionName((Emotion)(e % EMO_COUNT)));
     });
 
-    // All 18 Cute Activity Scenes (s=1..18)
     server_.on("/api/scene", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
       uint8_t s = (uint8_t)server_.arg("s").toInt();
       if (hooks_.onScene) hooks_.onScene(s);
       server_.send(200, "text/plain", String("Scene -> ") + sceneName((ActivityScene)(s % SCENE_COUNT)));
     });
 
-    // Visual Tools directly on Main Screen (starfield | matrix | breathe | jukebox)
     server_.on("/api/tool", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
       String t = server_.arg("t");
       if (hooks_.onTool) hooks_.onTool(t.c_str());
-      server_.send(200, "text/plain", "Visual -> " + t);
+      server_.send(200, "text/plain", "Tool -> " + t);
     });
 
-    // Showcase Cycle / Auto-Cycle Toggle (a=next | a=toggle)
+    server_.on("/api/game", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
+      bool is2P = (server_.arg("m") == "2p");
+      uint8_t id = (uint8_t)server_.arg("i").toInt();
+      const char* msg = hooks_.onGame ? hooks_.onGame(is2P, id) : "OK";
+      server_.send(200, "text/plain", msg);
+    });
+
     server_.on("/api/showcase", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
       String a = server_.arg("a");
       const char* msg = hooks_.onShowcase ? hooks_.onShowcase(a.c_str()) : "OK";
       server_.send(200, "text/plain", msg);
     });
 
-    // Local Battery UI Preview Controls (p=charge | full | low | normal | live)
+    server_.on("/api/tempo", HTTP_GET, [this]() {
+      uint16_t bpm = (uint16_t)server_.arg("bpm").toInt();
+      if (bpm < 70 || bpm > 190) bpm = 118;
+      if (hooks_.onTempo) hooks_.onTempo(bpm);
+      server_.send(200, "text/plain", String("Tempo -> ") + String(bpm) + " BPM");
+    });
+
+    server_.on("/api/fav", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
+      uint8_t idx = (uint8_t)server_.arg("i").toInt();
+      const char* msg = hooks_.onFav ? hooks_.onFav(idx) : "OK";
+      server_.send(200, "text/plain", msg);
+    });
+
+    server_.on("/api/power", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
+      String s = server_.arg("sleep");
+      const char* msg = hooks_.onSleep ? hooks_.onSleep(s.c_str()) : "OK";
+      server_.send(200, "text/plain", msg);
+    });
+
+    server_.on("/api/personality", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
+      if (!personality_) { server_.send(500, "text/plain", "ERR"); return; }
+      String raw = server_.arg("p");
+      raw.trim();
+      int32_t parsed = -1;
+      if (!parseStrictNonNegInt(raw, parsed) || !PersonalityMod::isValidPersonality(parsed)) {
+        server_.send(400, "text/plain", "Invalid personality (valid: 0..3)");
+        return;
+      }
+      personality_->setPersonalityStrict(parsed, millis());
+      PersonalityMod::PersonalityType act = personality_->active();
+      server_.send(200, "text/plain", String("Personality -> ") + PersonalityMod::personalityName(act));
+    });
+
+    server_.on("/api/wifi/retry", HTTP_GET, [this]() {
+      if (wifi_) wifi_->startPriorityScanAndConnect();
+      server_.send(200, "text/plain", "Wi-Fi priority failover scan started");
+    });
+
     server_.on("/api/battery", HTTP_GET, [this]() {
       if (!battery_) { server_.send(500, "text/plain", "ERR"); return; }
       String p = server_.arg("p");
@@ -331,26 +475,182 @@ public:
     started_ = true;
   }
 
-  // Non-blocking main loop poll (services local HTTP server & mDNS)
+  // Non-blocking main loop poll (services local HTTP server & clean mDNS recovery)
   void update() {
     if (!started_) return;
-    if (wifi_ && wifi_->isOnline() && !mdnsStarted_) {
-      if (MDNS.begin("miniagent")) {
-        MDNS.addService("http", "tcp", 80);
-        mdnsStarted_ = true;
-        Serial.printf("[WEB] Companion ready at http://miniagent.local (heap=%lu, maxBlk=%lu)\n",
-                      (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap());
-      }
+
+    bool online = (wifi_ && wifi_->isOnline());
+    IPAddress curIp = online ? WiFi.localIP() : IPAddress(0, 0, 0, 0);
+
+    // Pause mDNS cleanly on Wi-Fi disconnect or IP change (never recreate WebServer!)
+    if (mdnsStarted_ && (!online || curIp == IPAddress(0, 0, 0, 0) || curIp != lastMdnsIp_)) {
+      MDNS.end();
+      mdnsStarted_       = false;
+      lastMdnsIp_        = IPAddress(0, 0, 0, 0);
+      mdnsOnlineSinceMs_ = 0;
+      Serial.println(F("[WEB] Wi-Fi offline/IP changed -> mDNS paused (HTTP server preserved)"));
     }
+
+    // Start or recover mDNS smoothly after link-up stabilizes (400ms settle)
+    if (online && !mdnsStarted_ && curIp != IPAddress(0, 0, 0, 0)) {
+      uint32_t now = millis();
+      if (mdnsOnlineSinceMs_ == 0) {
+        mdnsOnlineSinceMs_ = now;
+      } else if (now - mdnsOnlineSinceMs_ >= 400UL) {
+        if (MDNS.begin("miniagent")) {
+          MDNS.addService("http", "tcp", 80);
+          mdnsStarted_ = true;
+          lastMdnsIp_  = curIp;
+          mdnsRecoveryCount_++;
+          Serial.printf("[WEB] Companion ready at http://miniagent.local (IP=%s, init=#%u, heap=%lu, maxBlk=%lu)\n",
+                        wifi_->cachedIp(), (unsigned)mdnsRecoveryCount_,
+                        (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap());
+        } else {
+          // Retry softly in 3 seconds if mDNS responder was temporarily busy
+          mdnsOnlineSinceMs_ = now + 2600UL;
+        }
+      }
+    } else if (!online) {
+      mdnsOnlineSinceMs_ = 0;
+    }
+
     server_.handleClient();
   }
 
+  bool     isMdnsRunning() const     { return mdnsStarted_; }
+  uint16_t mdnsRecoveryCount() const { return mdnsRecoveryCount_; }
+
+  // Deterministic fixed-buffer /api/status formatter (returns chars needed, tracks max observed)
+  int formatStatusJson(char* buf, size_t cap) {
+    const char* lTitle  = lyrics_ ? lyrics_->metadata().title : "";
+    const char* lArtist = lyrics_ ? lyrics_->metadata().artist : "";
+    const char* lStyle  = lyrics_ ? lyrics_->transitionStyleName() : "Morph";
+    uint8_t     lCues   = lyrics_ ? lyrics_->cueCount() : 0;
+    uint8_t     lIdx    = lyrics_ ? lyrics_->currentSampleIndex() : 0;
+    uint8_t     lCnt    = lyrics_ ? lyrics_->playlistCount() : Lyrics::SAMPLE_PLAYLIST_COUNT;
+    bool        lAct    = lyrics_ && lyrics_->shouldActivate();
+    const char* aAnim   = hooks_.getActiveAnim   ? hooks_.getActiveAnim()   : "Pet";
+    const char* gMode   = hooks_.getGameMode     ? hooks_.getGameMode()     : "NONE";
+    const char* ppMode  = hooks_.getPingPongMode ? hooks_.getPingPongMode() : "OFF";
+    bool        autoC   = hooks_.isAutoCycle     ? hooks_.isAutoCycle()     : true;
+    bool        locked  = hooks_.isLocked        ? hooks_.isLocked()        : false;
+    bool        qSleep  = hooks_.isQuickSleep    ? hooks_.isQuickSleep()    : false;
+    bool        gPaused = hooks_.isGamePaused    ? hooks_.isGamePaused()    : false;
+    bool        bleOn   = hooks_.isBleOnline     ? hooks_.isBleOnline()     : false;
+    uint16_t    bpm     = hooks_.getTempoBpm     ? hooks_.getTempoBpm()     : 118;
+
+    EvolutionMod::EvolutionSnapshot evo = evolution_ ? evolution_->snapshot() : EvolutionMod::EvolutionSnapshot{};
+    PersonalityMod::PersonalityType pAct = personality_ ? personality_->active() : PersonalityMod::PERS_PLAYFUL;
+    uint8_t achDone = progression_ ? progression_->unlockedCount() : 0;
+    uint8_t msnDone = progression_ ? progression_->missionsCompletedCount() : 0;
+    uint8_t bossClr = boss_ ? boss_->snapshot().clearedCount : 0;
+    uint8_t thmId   = custom_ ? (uint8_t)custom_->theme() : 0;
+    uint8_t accId   = custom_ ? (uint8_t)custom_->accessory() : 0;
+    uint8_t eyeId   = custom_ ? (uint8_t)custom_->eyeStyle() : 0;
+    uint8_t emoId   = hooks_.getEmo      ? hooks_.getEmo()      : 0;
+    uint8_t scId    = hooks_.getScene    ? hooks_.getScene()    : 0;
+    uint8_t aniId   = hooks_.getAnimal   ? hooks_.getAnimal()   : 0;
+    uint8_t mKind   = hooks_.getMainKind ? hooks_.getMainKind() : 0;
+    WifiMod::WifiStatusInfo wi = wifi_ ? wifi_->getInfo() : WifiMod::WifiStatusInfo{};
+    const BatteryMod::BatteryTelemetry bt = battery_ ? battery_->telemetry() : BatteryMod::BatteryTelemetry{};
+    const char* bSrc = bt.mockActive ? "PREVIEW" : (bt.sensorValid ? "LIVE" : "USB");
+
+    int n = snprintf(buf, cap,
+      "{\"activeAnim\":\"%s\",\"gameMode\":\"%s\",\"pingPongMode\":\"%s\",\"paused\":%s,"
+      "\"autoCycle\":%s,\"locked\":%s,\"quickSleep\":%s,\"tempoBpm\":%u,"
+      "\"presetIdx\":%u,\"playlistCount\":%u,\"title\":\"%s\",\"artist\":\"%s\",\"cues\":%u,\"lyricsActive\":%s,\"style\":\"%s\","
+      "\"evoStage\":\"%s\",\"evoStg\":%u,\"evoLvl\":%u,\"evoXp\":%lu,\"evoNext\":%lu,\"evoPct\":%u,"
+      "\"pers\":%u,\"persName\":\"%s\",\"ach\":%u,\"achTot\":%u,\"msn\":%u,\"boss\":%u,"
+      "\"thm\":%u,\"acc\":%u,\"eye\":%u,\"emo\":%u,\"scene\":%u,\"ani\":%u,\"mainKind\":%u,"
+      "\"wifiState\":\"%s\",\"wifiSsid\":\"%s\",\"wifiIp\":\"%s\",\"rssi\":%d,"
+      "\"bleConnected\":%s,"
+      "\"batteryState\":\"%s\",\"batteryVolts\":%.2f,\"batteryBars\":%u,\"batterySource\":\"%s\","
+      "\"freeHeap\":%lu,\"maxBlk\":%lu}",
+      aAnim, gMode, ppMode, gPaused ? "true" : "false",
+      autoC ? "true" : "false", locked ? "true" : "false", qSleep ? "true" : "false", (unsigned)bpm,
+      (unsigned)lIdx, (unsigned)lCnt, lTitle, lArtist, (unsigned)lCues, lAct ? "true" : "false", lStyle,
+      EvolutionMod::stageName(evo.stage), (unsigned)evo.stage, (unsigned)evo.level,
+      (unsigned long)evo.xpIntoLevel, (unsigned long)evo.xpForNextLevel, (unsigned)evo.progressPct,
+      (unsigned)pAct, PersonalityMod::personalityName(pAct), (unsigned)achDone, (unsigned)ProgressionMod::ACH_COUNT,
+      (unsigned)msnDone, (unsigned)bossClr,
+      (unsigned)thmId, (unsigned)accId, (unsigned)eyeId, (unsigned)emoId, (unsigned)scId, (unsigned)aniId, (unsigned)mKind,
+      WifiMod::stateName(wi.state), wi.activeSsid, wi.ipStr, (int)wi.rssi,
+      bleOn ? "true" : "false",
+      BatteryMod::stateName(bt.state), (double)bt.filteredVolts, (unsigned)bt.segments, bSrc,
+      (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap()
+    );
+    if (n > 0 && (size_t)n > maxJsonLen_) maxJsonLen_ = (size_t)n;
+    return n;
+  }
+
+  int formatProgressionJson(char* buf, size_t cap) const {
+    if (!progression_) {
+      return snprintf(buf, cap, "{\"day\":0,\"achDone\":0,\"msnDone\":0,\"ach\":[],\"msn\":[]}");
+    }
+    return progression_->formatProgressionJson(buf, cap);
+  }
+
+  int formatCustomJson(char* buf, size_t cap) const {
+    if (!custom_) return snprintf(buf, cap, "{}");
+    return custom_->formatCustomizationJson(buf, cap);
+  }
+
+  int formatBossJson(char* buf, size_t cap) const {
+    if (!boss_) return snprintf(buf, cap, "{}");
+    return boss_->formatBossJson(buf, cap);
+  }
+
+  int formatWorldJson(char* buf, size_t cap) const {
+    if (!world_) return snprintf(buf, cap, "{}");
+    return world_->formatWorldJson(buf, cap);
+  }
+
+  int formatArcadeJson(char* buf, size_t cap) const {
+    if (!arcade_) return snprintf(buf, cap, "{}");
+    return arcade_->formatArcadeJson(buf, cap, hooks_.getHighScore);
+  }
+
+  size_t maxObservedJsonLen() const { return maxJsonLen_; }
+
 private:
-  WebServer                  server_{80};
-  Lyrics::LyricsModule*      lyrics_      = nullptr;
-  WifiMod::WifiManager*      wifi_        = nullptr;
-  BatteryMod::BatteryModule* battery_     = nullptr;
-  Hooks                      hooks_;
-  bool                       started_     = false;
-  bool                       mdnsStarted_ = false;
+  bool rejectIfBusy(bool allowDuringGame) {
+    if (!hooks_.checkRemoteAllowed) return false;
+    const char* reason = hooks_.checkRemoteAllowed(allowDuringGame);
+    if (reason && reason[0]) {
+      server_.send(409, "text/plain", reason);
+      return true;
+    }
+    return false;
+  }
+
+  static bool parseStrictNonNegInt(const String& s, int32_t& out) {
+    if (s.length() == 0 || s.length() > 6) return false;
+    int32_t v = 0;
+    for (size_t i = 0; i < s.length(); i++) {
+      char c = s[i];
+      if (c < '0' || c > '9') return false;
+      v = v * 10 + (c - '0');
+    }
+    out = v;
+    return true;
+  }
+
+  WebServer                      server_{80};
+  Lyrics::LyricsModule*          lyrics_      = nullptr;
+  WifiMod::WifiManager*          wifi_        = nullptr;
+  BatteryMod::BatteryModule*     battery_     = nullptr;
+  EvolutionMod::EvolutionModule*     evolution_   = nullptr;
+  PersonalityMod::PersonalityModule* personality_ = nullptr;
+  ProgressionMod::ProgressionModule* progression_ = nullptr;
+  CustomMod::CustomizationModule*    custom_      = nullptr;
+  BossMod::BossModule*               boss_        = nullptr;
+  WorldMod::WorldModule*             world_       = nullptr;
+  ArcadeMod::ArcadeModule*           arcade_      = nullptr;
+  Hooks                              hooks_;
+  bool                           started_           = false;
+  bool                           mdnsStarted_       = false;
+  IPAddress                      lastMdnsIp_{0, 0, 0, 0};
+  uint32_t                       mdnsOnlineSinceMs_ = 0;
+  uint16_t                       mdnsRecoveryCount_ = 0;
+  size_t                         maxJsonLen_        = 0;
 };

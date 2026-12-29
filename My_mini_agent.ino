@@ -23,19 +23,30 @@
 #include "sound.h"
 #include "eyes.h"
 #include "games.h"
+#include "games_2p.h"
 #include "apps.h"
 #include "music.h"
 #include "lyrics/LyricsModule.h"
 #include "wifi/WifiModule.h"
 #include "battery/Battery.h"
+#include "evolution/Evolution.h"
+#include "personality/Personality.h"
+#include "progression/Progression.h"
+#include "animals/Animals.h"
+#include "customization/Customization.h"
+#include "boss/Boss.h"
+#include "world/World.h"
+#include "arcade/Arcade.h"
 #include "web_companion.h"
 
 Adafruit_SSD1306           oled(OLED_WIDTH, OLED_HEIGHT, &Wire, -1, 600000UL, 400000UL);
 Preferences                prefs;
 TouchManager               touch;
+ButtonManager              navBtn;
 SoundEngine                sound;
 EyeEngine                  eyes;
 GameSuite                  games;
+TwoPlayerSuite             games2P;
 PomodoroApp                pomodoro;
 StopwatchApp               stopwatch;
 QuotesApp                  quotes;
@@ -47,6 +58,19 @@ WifiMod::WifiManager       wifiMgr;
 WifiMod::WifiUI            wifiUI;
 BatteryMod::BatteryModule  battery;
 BatteryMod::BatteryUi      batteryUI;
+EvolutionMod::EvolutionModule     evolution;
+EvolutionMod::EvolutionUI         evolutionUI;
+PersonalityMod::PersonalityModule personality;
+PersonalityMod::PersonalityUI     personalityUI;
+ProgressionMod::ProgressionModule progression;
+ProgressionMod::ProgressionUI     progressionUI;
+AnimalMod::AnimalShow             animals;
+CustomMod::CustomizationModule    custom;
+CustomMod::CustomizationUI        customUI;
+BossMod::BossModule               boss;
+WorldMod::WorldModule             world;
+ArcadeMod::ArcadeModule           arcade;
+ArcadeMod::SecretRoomModule       secretRoom;
 WebCompanion               webUI;
 
 enum AppState : uint8_t {
@@ -56,8 +80,22 @@ enum AppState : uint8_t {
   STATE_MUSIC,
   STATE_WIFI,
   STATE_BATTERY,
+  STATE_EVOLUTION,
+  STATE_PERSONALITY,
+  STATE_ACHIEVEMENTS,
+  STATE_MISSIONS,
+  STATE_ANIMALS,
+  STATE_CUSTOMIZE,
+  STATE_BOSS,
+  STATE_WORLD,
+  STATE_CHAMPIONSHIP,
+  STATE_SECRET_ROOM,
+  STATE_GAMES_MODE,
   STATE_GAMES_MENU,
   STATE_GAME_PLAY,
+  STATE_GAMES_2P_MENU,
+  STATE_GAME_2P_PLAY,
+  STATE_RECORDS,
   STATE_SCENES_MENU,
   STATE_SCENE_PLAY,
   STATE_TOOLS_MENU,
@@ -76,21 +114,29 @@ float    menuAnimOffset = 0.0f; // smooth 60 FPS spring slide animation for Main
 
 bool     settingAutoMood = true;
 bool     settingDimMode  = false;
+bool     settingLocked   = false;
+bool     quickSleepMode  = false;
+uint16_t activeTempoBpm  = 118;
 uint8_t  petLove         = 80;
 uint8_t  petFun          = 65;
 uint32_t petCuddles      = 0;
 
-uint32_t nextAutoMoodMs = 0;
-uint8_t  showcaseIdx    = 0;
-uint32_t moodReturnMs   = 0;
-bool     wasCuddling    = false;
+uint32_t nextAutoMoodMs      = 0;
+uint8_t  showcaseIdx         = 0;
+uint32_t moodReturnMs        = 0;
+bool     wasCuddling         = false;
+uint32_t lastPhysicalInputMs = 0; // Device-First physical input priority timestamp
+bool     physicalHeldNow     = false;
+uint8_t  recordsPage         = 0;
 
 // Main-Screen Living Showcase: ONLY Home Screen Emotions (14) + Cute Scenes (18) = 32 total!
 // (Fun & Tools, Lyrics DJ, and Battery Deck stay inside their own sections.)
 enum MainAnimKind : uint8_t {
   ANIM_EMOTION = 0,
-  ANIM_SCENE
+  ANIM_SCENE,
+  ANIM_ANIMAL
 };
+uint8_t idleTickCounter = 0;
 
 struct MainShowcaseItem {
   MainAnimKind kind;
@@ -125,9 +171,19 @@ static const MainShowcaseItem MAIN_SHOWCASE[] = {
   {ANIM_EMOTION, EMO_SHY,           3400},
   {ANIM_SCENE,   SCENE_CHARGING,    4500},
   {ANIM_EMOTION, EMO_SAD,           3400},
-  {ANIM_SCENE,   SCENE_DJ_PARTY,    4800},
-  {ANIM_EMOTION, EMO_ANGRY,         3200},
-  {ANIM_SCENE,   SCENE_NIGHT_SLEEP, 4800},
+  {ANIM_SCENE,   SCENE_DJ_PARTY,      4800},
+  {ANIM_SCENE,   SCENE_VINYL_SPIN,    4600},
+  {ANIM_EMOTION, EMO_ANGRY,           3200},
+  {ANIM_SCENE,   SCENE_EQ_WAVE,       4600},
+  {ANIM_SCENE,   SCENE_LASER_PULSE,    4600},
+  {ANIM_SCENE,   SCENE_CASSETTE_SPIN,  4600},
+  {ANIM_SCENE,   SCENE_RETRO_SCOPE,    4600},
+  {ANIM_SCENE,   SCENE_DANCING_ROBOT,  4600},
+  {ANIM_SCENE,   SCENE_NEON_CITY,      4600},
+  {ANIM_SCENE,   SCENE_OCEAN_WAVE,     4600},
+  {ANIM_SCENE,   SCENE_SHOOTING_STARS, 4600},
+  {ANIM_SCENE,   SCENE_RETRO_GAME,     4600},
+  {ANIM_SCENE,   SCENE_NIGHT_SLEEP,    4800},
   {ANIM_EMOTION, EMO_SLEEPY,        3600},
   {ANIM_SCENE,   SCENE_MUSIC,       4500},
   {ANIM_EMOTION, EMO_DIZZY,         3400}
@@ -136,13 +192,19 @@ constexpr uint8_t MAIN_SHOWCASE_LEN = sizeof(MAIN_SHOWCASE) / sizeof(MainShowcas
 
 MainAnimKind activeMainAnim = ANIM_EMOTION;
 
-// Main Menu (Lyrics + Music + Wi-Fi + Battery + Games + Cute Scenes + Timers + Tools)
+// Main Menu (Lyrics + Music + Wi-Fi + Battery + Evo + Pers + Ach + Missions + Animals + Customize + Games + Scenes + Timers + Tools)
 static const char* const MAIN_MENU_ITEMS[] = {
   "Lyrics",
   "Music Control",
   "Wi-Fi Manager",
   "Battery Deck",
-  "Games (8)",
+  "Evolution",
+  "Personality",
+  "Achievements",
+  "Daily Missions",
+  "Winter & Animals",
+  "Customize",
+  "Games 1P/2P",
   "Cute Scenes",
   "Pomodoro",
   "Stopwatch",
@@ -150,23 +212,33 @@ static const char* const MAIN_MENU_ITEMS[] = {
   "Focus Quotes",
   "Fun & Tools",
   "Settings",
+  "Boss Battles",
+  "Living World",
   "Back to Pet"
 };
 constexpr uint8_t MAIN_MENU_COUNT = sizeof(MAIN_MENU_ITEMS) / sizeof(MAIN_MENU_ITEMS[0]);
 
 static const char* const MAIN_MENU_SUBS[] = {
-  "DJ Morph AR/EN",
+  "DJ Morph 8 Songs",
   "BLE Phone Remote",
   "Scan & AP Portal",
   "EQ Power & Charge",
-  "8 Retro Classics",
-  "18 Animations!",
+  "Stage, Lvl & XP",
+  "4 AI Modes + Mem",
+  "14 Milestone Badges",
+  "3 Daily XP Quests",
+  "Penguin Snow + 7!",
+  "Theme, Scarf & Eyes",
+  "11 Solo + 8 Versus",
+  "28 Animations!",
   "25m Deep Focus",
   "Timer & Laps",
   "Cairo Live NTP",
   "101 Daily Quotes",
-  "Starfield & More",
+  "9 Visual & Tools",
   "Sound & Display",
+  "3 Epic Boss Fights",
+  "5 Areas & Secrets",
   "Animated Eyes"
 };
 
@@ -198,6 +270,13 @@ void setRobotEmotion(Emotion emo, bool playSfx = true, uint32_t holdMs = 0) {
   Serial.printf("[MOOD] %s\n", emotionName(emo));
 }
 
+// Non-blocking check for late-night hours (22:00..05:59) via synced NTP clock
+bool isLateNightHour() {
+  struct tm ti;
+  if (!getLocalTime(&ti, 0)) return false;
+  return (ti.tm_hour >= 22 || ti.tm_hour < 6);
+}
+
 void enterState(AppState s, int8_t defaultSel = 0) {
   appState       = s;
   menuSel        = defaultSel;
@@ -207,20 +286,55 @@ void enterState(AppState s, int8_t defaultSel = 0) {
   if (s == STATE_PET) {
     activeMainAnim = ANIM_EMOTION;
     eyes.setScene(SCENE_NONE);
-    eyes.setEmotion(EMO_NORMAL);
-    moodReturnMs   = 0;
     wasCuddling    = false;
-    nextAutoMoodMs = millis() + 5000;
+    PersonalityMod::PersonalityReaction pr;
+    if (personality.consumeHomeReaction(pr)) {
+      eyes.setEmotion(pr.emotion);
+      moodReturnMs = (pr.holdMs > 0) ? (millis() + pr.holdMs) : 0;
+    } else {
+      pr = personality.react(PersonalityMod::PCTX_RETURN_HOME, millis(), isLateNightHour());
+      eyes.setEmotion(pr.emotion);
+      moodReturnMs = (pr.holdMs > 0) ? (millis() + pr.holdMs) : 0;
+    }
+    nextAutoMoodMs = millis() + personality.scaleIdleDurationMs(5000);
   } else if (s == STATE_MUSIC) {
     music.enter();
+    progression.onFeatureUsed(ProgressionMod::FEAT_MUSIC, millis());
   } else if (s == STATE_WIFI) {
     wifiUI.enter();
+    progression.onFeatureUsed(ProgressionMod::FEAT_WIFI, millis());
+  } else if (s == STATE_BATTERY) {
+    progression.onFeatureUsed(ProgressionMod::FEAT_BATTERY, millis());
+  } else if (s == STATE_EVOLUTION) {
+    progression.onFeatureUsed(ProgressionMod::FEAT_EVOLUTION, millis());
+  } else if (s == STATE_PERSONALITY) {
+    personalityUI.enter();
+    progression.onFeatureUsed(ProgressionMod::FEAT_PERSONALITY, millis());
+  } else if (s == STATE_ACHIEVEMENTS) {
+    progressionUI.enterAchievements();
+  } else if (s == STATE_MISSIONS) {
+    progressionUI.enterMissions();
+  } else if (s == STATE_ANIMALS) {
+    if (animals.activeScene() == AnimalMod::ANIMAL_PENGUIN_WINTER) {
+      progression.onWinterSceneDiscovered(millis());
+    }
+  } else if (s == STATE_CUSTOMIZE) {
+    customUI.enter();
+  } else if (s == STATE_SCENES_MENU || s == STATE_SCENE_PLAY) {
+    progression.onFeatureUsed(ProgressionMod::FEAT_SCENES, millis());
+  } else if (s == STATE_POMODORO) {
+    progression.onFeatureUsed(ProgressionMod::FEAT_POMODORO, millis());
+  } else if (s == STATE_STOPWATCH) {
+    progression.onFeatureUsed(ProgressionMod::FEAT_STOPWATCH, millis());
+  } else if (s == STATE_CLOCK) {
+    progression.onFeatureUsed(ProgressionMod::FEAT_CLOCK, millis());
+  } else if (s == STATE_QUOTES) {
+    progression.onFeatureUsed(ProgressionMod::FEAT_QUOTES, millis());
   } else if (s == STATE_LYRICS) {
-    // Conditional Activation: if current track has no lyrics (instrumental),
-    // load sample Arabic track when user explicitly opens Lyrics folder from menu;
-    // otherwise restart active lyrics cleanly!
+    progression.onFeatureUsed(ProgressionMod::FEAT_LYRICS, millis());
+    // If emergency fallback was active, resume the preserved valid 0..7 playlist track!
     if (!lyrics.shouldActivate()) {
-      lyrics.loadSampleTrack(0);
+      lyrics.loadSampleTrack(lyrics.currentSampleIndex());
     } else {
       lyrics.restartTrack();
     }
@@ -228,14 +342,46 @@ void enterState(AppState s, int8_t defaultSel = 0) {
   Serial.printf("[STATE] %d\n", (int)s);
 }
 
-// Zero-heap top-right status icons (Wi-Fi when WL_CONNECTED + BLE when connected)
-void drawTopRightStatusIcons(Adafruit_SSD1306& target, bool wifiConnected, bool bleConnected) {
+// Zero-heap transient connectivity toast (IP on connect / reconnecting / offline)
+static char     connToastText[24] = "";
+static uint32_t connToastUntilMs  = 0;
+
+void onWifiStateChanged(WifiMod::WifiState newState, const WifiMod::WifiStatusInfo& info) {
+  uint32_t now = millis();
+  if (newState == WifiMod::WIFI_STATE_CONNECTED && info.ipStr[0]) {
+    snprintf(connToastText, sizeof(connToastText), "IP:%s", info.ipStr);
+    connToastUntilMs = now + 3500UL;
+  } else if (newState == WifiMod::WIFI_STATE_RECONNECTING) {
+    snprintf(connToastText, sizeof(connToastText), "WiFi RECONNECT..");
+    connToastUntilMs = now + 2600UL;
+  } else if (newState == WifiMod::WIFI_STATE_FAILED) {
+    snprintf(connToastText, sizeof(connToastText), "WiFi OFFLINE");
+    connToastUntilMs = now + 2600UL;
+  } else if (newState == WifiMod::WIFI_STATE_AP_PORTAL) {
+    snprintf(connToastText, sizeof(connToastText), "AP 192.168.4.1");
+    connToastUntilMs = now + 3000UL;
+  }
+}
+
+void drawConnectivityToastIfActive(Adafruit_SSD1306& target, uint32_t nowMs) {
+  if (!connToastText[0] || (int32_t)(connToastUntilMs - nowMs) <= 0) return;
+  target.fillRect(0, 54, 128, 10, SSD1306_BLACK);
+  target.drawFastHLine(0, 54, 128, SSD1306_WHITE);
+  target.setTextSize(1);
+  target.setTextColor(SSD1306_WHITE);
+  target.setCursor(2, 56);
+  target.print(connToastText);
+}
+
+// Zero-heap top-right status icons (Wi-Fi state: connected/reconnecting/AP/offline + BLE)
+void drawTopRightStatusIcons(Adafruit_SSD1306& target, WifiMod::WifiState wifiState,
+                             bool bleConnected, uint32_t nowMs) {
   int16_t rightX = 127;
 
-  // 1. Crisp 7x7 Wi-Fi icon anchored at top-right when WL_CONNECTED
-  if (wifiConnected) {
-    const int16_t wx = rightX - 6; // x = 121..127
-    target.fillRect(wx - 1, 0, 9, 8, SSD1306_BLACK);
+  // 1. Crisp 7x7 Wi-Fi status icon anchored at top-right (zero heap!)
+  const int16_t wx = rightX - 6; // x = 121..127
+  target.fillRect(wx - 1, 0, 9, 8, SSD1306_BLACK);
+  if (wifiState == WifiMod::WIFI_STATE_CONNECTED) {
     // 3 concentric Wi-Fi wave arcs + dot
     target.drawFastHLine(wx + 1, 1, 5, SSD1306_WHITE);
     target.drawPixel(wx,     2, SSD1306_WHITE);
@@ -245,8 +391,29 @@ void drawTopRightStatusIcons(Adafruit_SSD1306& target, bool wifiConnected, bool 
     target.drawPixel(wx + 5, 4, SSD1306_WHITE);
     target.drawPixel(wx + 3, 5, SSD1306_WHITE);
     target.drawPixel(wx + 3, 6, SSD1306_WHITE);
-    rightX = wx - 2;
+  } else if (wifiState == WifiMod::WIFI_STATE_SCANNING ||
+             wifiState == WifiMod::WIFI_STATE_CONNECTING ||
+             wifiState == WifiMod::WIFI_STATE_RECONNECTING) {
+    // Animated pulsing reconnect wave (clearly distinguishes active reconnect!)
+    uint8_t step = (nowMs / 260) % 3;
+    target.drawPixel(wx + 3, 6, SSD1306_WHITE);
+    if (step >= 1) {
+      target.drawFastHLine(wx + 2, 4, 3, SSD1306_WHITE);
+    }
+    if (step >= 2) {
+      target.drawFastHLine(wx + 1, 2, 5, SSD1306_WHITE);
+    }
+  } else if (wifiState == WifiMod::WIFI_STATE_AP_PORTAL) {
+    // Crisp tiny AP dot-ring
+    target.drawRect(wx + 1, 1, 5, 6, SSD1306_WHITE);
+    target.drawPixel(wx + 3, 3, SSD1306_WHITE);
+    target.drawPixel(wx + 3, 5, SSD1306_WHITE);
+  } else {
+    // Clear compact disconnected / offline 'x' mark (5x5)
+    target.drawLine(wx + 1, 2, wx + 5, 6, SSD1306_WHITE);
+    target.drawLine(wx + 5, 2, wx + 1, 6, SSD1306_WHITE);
   }
+  rightX = wx - 2;
 
   // 2. Crisp 5x7 Bluetooth rune icon anchored beside Wi-Fi when BLE connected
   if (bleConnected) {
@@ -277,6 +444,14 @@ void onBatteryStateChange(BatteryMod::BatteryState newState,
   (void)prevState;
   (void)info;
   if (newState == BatteryMod::BATT_CRITICAL_SHUTDOWN) {
+    // Flush any pending Evolution, Personality, Progression & Customization data before power-off!
+    evolution.flushIfDirty(millis());
+    personality.flushIfDirty(millis());
+    progression.flushIfDirty(millis());
+    custom.flushIfDirty(millis());
+    boss.flushIfDirty(millis());
+    world.flushIfDirty(millis());
+    arcade.flushIfDirty(millis());
     // Pause heavy subsystems (Wi-Fi radio, visualizer playback, buzzer) before power-off
     wifiMgr.setPowerMode(WifiMod::WIFI_PWR_CRITICAL_SHUTDOWN);
     lyrics.setPlaying(false);
@@ -297,30 +472,303 @@ void onBatteryStateChange(BatteryMod::BatteryState newState,
   }
 }
 
+// Unified Tempo & Quick-Sleep helpers
+void applyTempoBpm(uint16_t bpm) {
+  activeTempoBpm = constrain(bpm, 70, 190);
+  lyrics.setTempoBpm(activeTempoBpm);
+  games.setTempoBpm(activeTempoBpm);
+  games2P.setTempoBpm(activeTempoBpm);
+  tools.setCurrentBpm(activeTempoBpm);
+  Serial.printf("[TEMPO] %u BPM\n", activeTempoBpm);
+}
+
+void setQuickSleep(bool enable) {
+  quickSleepMode = enable;
+  if (enable) {
+    enterState(STATE_PET);
+    activeMainAnim = ANIM_EMOTION;
+    eyes.setScene(SCENE_NONE);
+    eyes.setEmotion(EMO_SLEEPY);
+    oled.dim(true);
+    wifiMgr.setPowerMode(WifiMod::WIFI_PWR_LOW_WARNING);
+    sound.setMuted(true);
+    Serial.println(F("[POWER] Quick Sleep / Low-Power ON"));
+  } else {
+    wifiMgr.setPowerMode(WifiMod::WIFI_PWR_NORMAL);
+    sound.setMuted(prefs.getBool("muted", false));
+    applyContrast();
+    eyes.setEmotion(EMO_HAPPY);
+    moodReturnMs   = millis() + 1800;
+    nextAutoMoodMs = millis() + 5500;
+    sound.play(SFX_HAPPY);
+    Serial.println(F("[POWER] Quick Sleep OFF (Awake)"));
+  }
+}
+
+void onEvolutionLevelUp(uint16_t newLevel, EvolutionMod::EvolutionStage newStage, bool stageEvolved) {
+  personality.setEvolutionContext((uint8_t)newStage, newLevel);
+  sound.play(stageEvolved ? SFX_WIN : SFX_SCORE);
+  if (stageEvolved) {
+    progression.onEvolutionStageTransition(newStage, millis());
+    PersonalityMod::PersonalityReaction er = personality.react(PersonalityMod::PCTX_EVOLUTION_UP, millis(), isLateNightHour());
+    personality.queueHomeReaction(er);
+  }
+}
+
+void onProgressionToast(const char* title, const char* sub, uint16_t xp, bool isAchievement) {
+  (void)title; (void)sub; (void)xp;
+  // Personality affects audio/visual presentation ONLY (never XP or targets)
+  PersonalityMod::PersonalityType pt = personality.active();
+  if (pt == PersonalityMod::PERS_FOCUSED) {
+    sound.play(SFX_SCORE);
+  } else if (pt == PersonalityMod::PERS_SLEEPY) {
+    sound.play(SFX_HAPPY);
+  } else {
+    sound.play(isAchievement ? SFX_WIN : SFX_SCORE);
+  }
+}
+
+// Personality Event Integration Callbacks (zero XP awarded on switching!)
+void onPersonalityChanged(PersonalityMod::PersonalityType newType, PersonalityMod::PersonalityType prevType) {
+  (void)prevType;
+  if (appState == STATE_PET) {
+    activeMainAnim = ANIM_EMOTION;
+    eyes.setScene(SCENE_NONE);
+    eyes.setEmotion(personality.profile().defaultHomeEmotion);
+    moodReturnMs   = 0;
+    nextAutoMoodMs = millis() + personality.scaleIdleDurationMs(4500);
+  }
+  Serial.printf("[PERS-CB] Active=%s (%s)\n",
+                PersonalityMod::personalityName(newType),
+                PersonalityMod::personalityDesc(newType));
+}
+
+void onGame1PResult(bool won, bool newBest, int score) {
+  uint32_t now = millis();
+  ArcadeMod::GameModifier usedMod = (ArcadeMod::GameModifier)games.activeModifier();
+  personality.rememberGame(false, (uint8_t)games.activeGame(), won, now);
+  PersonalityMod::PersonalityContext ctx = newBest
+    ? PersonalityMod::PCTX_GAME_HIGHSCORE
+    : (won ? PersonalityMod::PCTX_GAME_WIN : PersonalityMod::PCTX_GAME_LOSE);
+  PersonalityMod::PersonalityReaction r = personality.react(ctx, now, isLateNightHour());
+  games.setReactionTag(personality.gameResultTag(won, newBest));
+  personality.queueHomeReaction(r);
+  bool perfReflex = (games.activeGame() == GAME_REACTION && won); // Verified <280ms Reaction win
+  progression.onGameCompleted(false, (uint8_t)games.activeGame(), won, newBest, perfReflex, now);
+  if (arcade.isTournamentActive() &&
+      (arcade.activeFormat() == ArcadeMod::TOURN_1P_3ROUND || arcade.activeFormat() == ArcadeMod::TOURN_1P_5ROUND)) {
+    arcade.onTournament1PRoundFinished(games.activeGame(), score, won, usedMod, now);
+    enterState(STATE_CHAMPIONSHIP);
+  } else if (usedMod != ArcadeMod::MOD_NONE) {
+    arcade.recordModifiedStandaloneScore(games.activeGame(), score, won, usedMod, now);
+  }
+  Serial.printf("[PERS-REACT] 1P %s (mod=%s) -> %s (%s)\n",
+                newBest ? "HIGHSCORE" : (won ? "WIN" : "LOSE"),
+                ArcadeMod::modifierName(usedMod),
+                emotionName(r.emotion), r.tag);
+}
+
+void onGame2PResult(uint8_t winner, int p1Score, int p2Score) {
+  uint32_t now = millis();
+  bool hasWinner = (winner == 1 || winner == 2);
+  personality.rememberGame(true, (uint8_t)games2P.activeGame(), hasWinner, now);
+  PersonalityMod::PersonalityContext ctx = hasWinner
+    ? PersonalityMod::PCTX_GAME_WIN
+    : PersonalityMod::PCTX_GAME_LOSE;
+  PersonalityMod::PersonalityReaction r = personality.react(ctx, now, isLateNightHour());
+  games2P.setReactionTag(personality.gameResultTag(hasWinner, false));
+  personality.queueHomeReaction(r);
+  // Verified 3-0 clean sweep in Reflex Duel (Best of 5, first to 3)
+  bool perfReflex = (games2P.activeGame() == GAME2P_REFLEX) &&
+                    ((winner == 1 && p2Score == 0) || (winner == 2 && p1Score == 0));
+  progression.onGameCompleted(true, (uint8_t)games2P.activeGame(), hasWinner, false, perfReflex, now);
+  if (arcade.isTournamentActive() && arcade.activeFormat() == ArcadeMod::TOURN_2P_3ROUND) {
+    arcade.onTournament2PRoundFinished(winner, now);
+    enterState(STATE_CHAMPIONSHIP);
+  }
+  Serial.printf("[PERS-REACT] 2P winner=%u -> %s (%s)\n",
+                (unsigned)winner, emotionName(r.emotion), r.tag);
+}
+
+void onBossResultForArcade(bool won) {
+  if (arcade.isTournamentActive() && arcade.activeFormat() == ArcadeMod::TOURN_BOSS_RUSH) {
+    arcade.onBossRushStageFinished(won, millis());
+    enterState(STATE_CHAMPIONSHIP);
+  }
+}
+
+void onPomodoroFocus(bool started, bool finished) {
+  uint32_t now = millis();
+  if (started) {
+    PersonalityMod::PersonalityReaction r =
+      personality.react(PersonalityMod::PCTX_FOCUS_START, now, isLateNightHour());
+    Serial.printf("[PERS-REACT] Focus START -> %s (%s)\n", emotionName(r.emotion), r.tag);
+  } else if (finished) {
+    personality.rememberFocus(now);
+    PersonalityMod::PersonalityReaction r =
+      personality.react(PersonalityMod::PCTX_FOCUS_DONE, now, isLateNightHour());
+    personality.queueHomeReaction(r);
+    progression.onFocusSessionCompleted(now);
+    Serial.printf("[PERS-REACT] Focus DONE -> %s (%s)\n", emotionName(r.emotion), r.tag);
+  }
+}
+
+void onSecretEventTriggered(CustomMod::SecretEventId id) {
+  (void)id;
+  progression.onSecretEventWitnessed(millis());
+  sound.play(SFX_SURPRISED);
+}
+
+const char* onWebAnimal(uint8_t idx) {
+  if (quickSleepMode) setQuickSleep(false);
+  AnimalMod::AnimalSceneId sc = (AnimalMod::AnimalSceneId)(idx % AnimalMod::ANIMAL_SCENE_COUNT);
+  animals.setScene(sc);
+  if (sc == AnimalMod::ANIMAL_PENGUIN_WINTER) {
+    progression.onWinterSceneDiscovered(millis());
+  }
+  enterState(STATE_ANIMALS);
+  sound.play(SFX_MENU_SELECT);
+  return AnimalMod::animalSceneName(sc);
+}
+
+const char* onWebBossStart(uint8_t idx) {
+  if (quickSleepMode) setQuickSleep(false);
+  if (boss.startBossStrict(idx, millis())) {
+    enterState(STATE_BOSS);
+    return BossMod::bossName((BossMod::BossId)idx);
+  }
+  return "Locked or invalid";
+}
+
+const char* onWebWorldVisit(uint8_t areaIdx) {
+  if (quickSleepMode) setQuickSleep(false);
+  if (world.visitAreaStrict(areaIdx, millis())) {
+    enterState(STATE_WORLD);
+    return WorldMod::areaName((WorldMod::WorldAreaId)areaIdx);
+  }
+  return "Locked or invalid";
+}
+
+const char* onWebArcadeStart(uint8_t fmt) {
+  if (quickSleepMode) setQuickSleep(false);
+  if (arcade.startTournament((ArcadeMod::TournamentFormat)fmt, millis())) {
+    enterState(STATE_CHAMPIONSHIP);
+    return "Tournament Started";
+  }
+  return "Invalid format";
+}
+
+// Deterministic Device-First Input-Priority & Conflict Arbitration Rules:
+//   Rule 1: Active physical press or within 1200ms of physical input -> 409 Conflict!
+//   Rule 2: Active gameplay (1P/2P/Boss combat) blocks disruptive remote switches -> 409 Conflict!
+//   Rule 3: Safe in-game controls (pause/resume/restart/exit) allowed only when physical input is idle.
+const char* checkWebRemoteAllowed(bool allowDuringGame) {
+  uint32_t now = millis();
+  if (physicalHeldNow || (lastPhysicalInputMs != 0 && (now - lastPhysicalInputMs) < 1200UL)) {
+    return "Device busy: physical input active";
+  }
+  bool inGame = (appState == STATE_GAME_PLAY) ||
+                (appState == STATE_GAME_2P_PLAY) ||
+                (appState == STATE_BOSS && boss.inCombat());
+  if (inGame && !allowDuringGame) {
+    return "Game active: pause or exit on device first";
+  }
+  return nullptr;
+}
+
+const char* onWebGameCtrl(const char* action, bool& okOut) {
+  okOut = false;
+  if (!action) return "Missing action";
+  bool isPause   = (strcmp(action, "pause")   == 0);
+  bool isResume  = (strcmp(action, "resume")  == 0);
+  bool isRestart = (strcmp(action, "restart") == 0);
+  bool isExit    = (strcmp(action, "exit")    == 0);
+  if (!isPause && !isResume && !isRestart && !isExit) return "Use pause|resume|restart|exit";
+
+  if (appState == STATE_GAME_PLAY) {
+    okOut = true;
+    if      (isPause)   { games.pause();         return "1P Game Paused"; }
+    else if (isResume)  { games.resume();        return "1P Game Resumed"; }
+    else if (isRestart) { games.restartActive(); return "1P Game Restarted"; }
+    else                { games.requestExit();   return "1P Game Exited"; }
+  }
+  if (appState == STATE_GAME_2P_PLAY) {
+    okOut = true;
+    if      (isPause)   { games2P.pause();         return "2P Duel Paused"; }
+    else if (isResume)  { games2P.resume();        return "2P Duel Resumed"; }
+    else if (isRestart) { games2P.restartActive(); return "2P Duel Restarted"; }
+    else                { games2P.requestExit();   return "2P Duel Exited"; }
+  }
+  if (appState == STATE_BOSS && boss.inCombat()) {
+    okOut = true;
+    if      (isPause)   { boss.pause();                  return "Boss Battle Paused"; }
+    else if (isResume)  { boss.resume();                 return "Boss Battle Resumed"; }
+    else if (isRestart) { boss.restartActive(millis());  return "Boss Battle Restarted"; }
+    else                { boss.exitToHub();              return "Boss Exited to Hub"; }
+  }
+  return "No active game to control";
+}
+
+bool isWebGamePaused() {
+  if (appState == STATE_GAME_PLAY)    return games.isPaused();
+  if (appState == STATE_GAME_2P_PLAY) return games2P.isPaused();
+  if (appState == STATE_BOSS)         return boss.isPaused();
+  return false;
+}
+
 // Callbacks for the Built-in Local Web Companion
 void onWebMode(const char* mode) {
+  if (quickSleepMode) setQuickSleep(false);
   if (strcmp(mode, "lyrics") == 0) {
-    // Conditional Activation guard: only enter Lyrics if active track has lyrics!
-    if (lyrics.shouldActivate()) { sound.play(SFX_MENU_OPEN); enterState(STATE_LYRICS); }
-    else                         { enterState(STATE_PET); }
+    if (lyrics.shouldActivate()) {
+      evolution.awardEvent(EvolutionMod::XP_EVT_LYRICS_TRACK, millis());
+      sound.play(SFX_MENU_OPEN);
+      enterState(STATE_LYRICS);
+    } else {
+      enterState(STATE_PET);
+    }
   }
   else if (strcmp(mode, "pet") == 0)     { enterState(STATE_PET); }
+  else if (strcmp(mode, "menu") == 0)    { sound.play(SFX_MENU_OPEN); enterState(STATE_MAIN_MENU); }
   else if (strcmp(mode, "clock") == 0)   { enterState(STATE_CLOCK); }
+  else if (strcmp(mode, "pomo") == 0)    { sound.play(SFX_MENU_OPEN); enterState(STATE_POMODORO); }
+  else if (strcmp(mode, "stopwatch") == 0){ sound.play(SFX_MENU_OPEN); enterState(STATE_STOPWATCH); }
+  else if (strcmp(mode, "quotes") == 0)  { sound.play(SFX_MENU_OPEN); enterState(STATE_QUOTES); }
+  else if (strcmp(mode, "records") == 0) { sound.play(SFX_MENU_OPEN); enterState(STATE_RECORDS); }
+  else if (strcmp(mode, "cup") == 0)     { arcade.enterHub(); sound.play(SFX_MENU_OPEN); enterState(STATE_CHAMPIONSHIP); }
   else if (strcmp(mode, "music") == 0)   { enterState(STATE_MUSIC); }
   else if (strcmp(mode, "battery") == 0) { enterState(STATE_BATTERY); }
+  else if (strcmp(mode, "evo") == 0)     { sound.play(SFX_MENU_OPEN); enterState(STATE_EVOLUTION); }
+  else if (strcmp(mode, "pers") == 0)    { sound.play(SFX_MENU_OPEN); enterState(STATE_PERSONALITY); }
+  else if (strcmp(mode, "ach") == 0)     { sound.play(SFX_MENU_OPEN); enterState(STATE_ACHIEVEMENTS); }
+  else if (strcmp(mode, "msn") == 0)     { sound.play(SFX_MENU_OPEN); enterState(STATE_MISSIONS); }
+  else if (strcmp(mode, "ani") == 0)     { animals.setScene(AnimalMod::ANIMAL_PENGUIN_WINTER); sound.play(SFX_MENU_OPEN); enterState(STATE_ANIMALS); }
+  else if (strcmp(mode, "cust") == 0)    { sound.play(SFX_MENU_OPEN); enterState(STATE_CUSTOMIZE); }
+  else if (strcmp(mode, "boss") == 0)    { boss.enterHub(); sound.play(SFX_MENU_OPEN); enterState(STATE_BOSS); }
+  else if (strcmp(mode, "world") == 0)   { world.enterMap(); sound.play(SFX_MENU_OPEN); enterState(STATE_WORLD); }
+  else if (strcmp(mode, "secret") == 0)  {
+    if (arcade.isSecretRoomUnlocked() || arcade.unlockSecretRoom(millis())) {
+      secretRoom.enter(millis());
+      sound.play(SFX_WIN);
+      enterState(STATE_SECRET_ROOM);
+    }
+  }
+  else if (strcmp(mode, "games") == 0)   { enterState(STATE_GAMES_MODE); }
 }
 
 void onWebEmo(uint8_t emo) {
+  if (quickSleepMode) setQuickSleep(false);
   if (emo < EMO_COUNT) {
     enterState(STATE_PET);
     activeMainAnim = ANIM_EMOTION;
     eyes.setScene(SCENE_NONE);
-    setRobotEmotion((Emotion)emo, true, 9000);
+    setRobotEmotion((Emotion)emo, true, settingLocked ? 0 : 9000);
     nextAutoMoodMs = millis() + 10000;
   }
 }
 
 void onWebScene(uint8_t sc) {
+  if (quickSleepMode) setQuickSleep(false);
   if (sc >= 1 && sc < SCENE_COUNT) {
     enterState(STATE_PET);
     activeMainAnim = ANIM_SCENE;
@@ -332,23 +780,59 @@ void onWebScene(uint8_t sc) {
 }
 
 void onWebTool(const char* tool) {
+  if (quickSleepMode) setQuickSleep(false);
   tools.setPetStats(petLove, petFun, petCuddles);
-  if (strcmp(tool, "starfield") == 0)    tools.start(TOOL_STARFIELD);
-  else if (strcmp(tool, "matrix") == 0)  tools.start(TOOL_MATRIX);
-  else if (strcmp(tool, "breathe") == 0) tools.start(TOOL_BREATHE);
-  else                                   tools.start(TOOL_JUKEBOX);
+  ToolId tid = TOOL_JUKEBOX;
+  if      (strcmp(tool, "starfield") == 0) tid = TOOL_STARFIELD;
+  else if (strcmp(tool, "matrix")    == 0) tid = TOOL_MATRIX;
+  else if (strcmp(tool, "breathe")   == 0) tid = TOOL_BREATHE;
+  else if (strcmp(tool, "pixelart")  == 0) tid = TOOL_PIXEL_ART;
+  else if (strcmp(tool, "taptempo")  == 0) tid = TOOL_TAP_TEMPO;
+  tools.start(tid);
+  evolution.awardEvent(EvolutionMod::XP_EVT_TOOL_USE, millis());
+  progression.onToolUsed((uint8_t)tid, millis());
   enterState(STATE_TOOL_PLAY);
   sound.play(SFX_MENU_SELECT);
+}
+
+const char* onWebGame(bool is2P, uint8_t id) {
+  if (quickSleepMode) setQuickSleep(false);
+  PersonalityMod::PersonalityReaction gr =
+    personality.react(PersonalityMod::PCTX_GAME_ENTER, millis(), isLateNightHour());
+  sound.play((gr.sfx != SFX_NONE) ? gr.sfx : SFX_MENU_SELECT);
+  petFun = min<uint8_t>(100, petFun + 8);
+  evolution.awardEvent(EvolutionMod::XP_EVT_GAME_PLAYED, millis());
+  if (is2P) {
+    Game2PId g = (Game2PId)(id % GAME2P_COUNT);
+    progression.onGameStarted(true, (uint8_t)g, millis());
+    games2P.setReactionTag("");
+    games2P.start(g);
+    enterState(STATE_GAME_2P_PLAY);
+    return game2PTitle(g);
+  } else {
+    GameId g = (GameId)(id % GAME_COUNT);
+    progression.onGameStarted(false, (uint8_t)g, millis());
+    games.setReactionTag("");
+    games.start(g);
+    enterState(STATE_GAME_PLAY);
+    return gameTitle(g);
+  }
 }
 
 void applyMainShowcaseItem(uint8_t idx, uint32_t nowMs);
 
 const char* onWebShowcase(const char* action) {
+  if (quickSleepMode) setQuickSleep(false);
   if (strcmp(action, "toggle") == 0) {
     settingAutoMood = !settingAutoMood;
     prefs.putBool("automood", settingAutoMood);
     sound.play(SFX_MENU_TICK);
     return settingAutoMood ? "Auto-Cycle: ON" : "Auto-Cycle: OFF";
+  }
+  if (strcmp(action, "lock") == 0) {
+    settingLocked = !settingLocked;
+    sound.play(SFX_MENU_TICK);
+    return settingLocked ? "Screen Locked" : "Screen Unlocked";
   }
   if (appState != STATE_PET) enterState(STATE_PET);
   showcaseIdx = (showcaseIdx + 1) % MAIN_SHOWCASE_LEN;
@@ -357,19 +841,106 @@ const char* onWebShowcase(const char* action) {
   return "Next Showcase Animation";
 }
 
-bool isWebBleConnected() { return music.isConnected(); }
-bool isWebAutoCycle()    { return settingAutoMood; }
+void onWebTempo(uint16_t bpm) {
+  applyTempoBpm(bpm);
+  sound.play(SFX_MENU_TICK);
+}
+
+const char* onWebFav(uint8_t idx) {
+  switch (idx) {
+    case 0: // Chill DJ
+      if (quickSleepMode) setQuickSleep(false);
+      applyTempoBpm(90);
+      onWebScene(SCENE_VINYL_SPIN);
+      return "Favorite: Chill DJ (90 BPM)";
+    case 1: { // Club Party (validates any persisted favorite track index strictly within 0..7)
+      if (quickSleepMode) setQuickSleep(false);
+      int32_t savedFavIdx = prefs.getInt("fav_track", (int32_t)Lyrics::DEFAULT_PLAYLIST_IDX);
+      uint8_t safeIdx     = Lyrics::sanitizePersistedIndex(savedFavIdx, Lyrics::DEFAULT_PLAYLIST_IDX);
+      if (!Lyrics::isValidPlaylistIndex(savedFavIdx)) {
+        prefs.putInt("fav_track", (int32_t)safeIdx);
+        Serial.printf("[FAV] Sanitized legacy track idx %ld -> %u\n", (long)savedFavIdx, (unsigned)safeIdx);
+      }
+      lyrics.loadSampleTrack(safeIdx);
+      applyTempoBpm(140);
+      evolution.awardEvent(EvolutionMod::XP_EVT_LYRICS_TRACK, millis());
+      enterState(STATE_LYRICS);
+      sound.play(SFX_HAPPY);
+      return "Favorite: Club Party (140 BPM)";
+    }
+    case 2: // Focus Desk
+      if (quickSleepMode) setQuickSleep(false);
+      enterState(STATE_CLOCK);
+      sound.play(SFX_MENU_SELECT);
+      return "Favorite: Focus Desk Clock";
+    default: // Cozy Sleep
+      setQuickSleep(true);
+      return "Favorite: Cozy Sleep";
+  }
+}
+
+const char* onWebSleep(const char* mode) {
+  if (strcmp(mode, "on") == 0)       setQuickSleep(true);
+  else if (strcmp(mode, "off") == 0) setQuickSleep(false);
+  else                               setQuickSleep(!quickSleepMode);
+  return quickSleepMode ? "Quick Sleep ON" : "Awake (Normal Power)";
+}
+
+bool     isWebBleConnected() { return music.isConnected(); }
+bool     isWebAutoCycle()    { return settingAutoMood; }
+bool     isWebLocked()       { return settingLocked; }
+bool     isWebQuickSleep()   { return quickSleepMode; }
+uint16_t getWebTempoBpm()    { return activeTempoBpm; }
+uint8_t  getWebEmo()         { return (uint8_t)eyes.getEmotion(); }
+uint8_t  getWebScene()       { return (uint8_t)eyes.getScene(); }
+uint8_t  getWebAnimal()      { return (uint8_t)animals.activeScene(); }
+uint8_t  getWebMainKind()    {
+  if (appState == STATE_ANIMALS) return 2;
+  if (appState == STATE_PET) {
+    if (activeMainAnim == ANIM_ANIMAL) return 2;
+    if (activeMainAnim == ANIM_SCENE)  return 1;
+  }
+  return 0;
+}
+int      getWebHighScore(uint8_t id) { return games.highScore((GameId)id); }
+
+const char* getWebGameMode() {
+  if (appState == STATE_GAME_PLAY)    return "1P";
+  if (appState == STATE_GAME_2P_PLAY) return "2P";
+  if (appState == STATE_BOSS && boss.inCombat()) return "BOSS";
+  return "NONE";
+}
+
+const char* getWebPingPongMode() {
+  if (appState == STATE_GAME_PLAY    && games.activeGame()   == GAME_PONG)   return "1P";
+  if (appState == STATE_GAME_2P_PLAY && games2P.activeGame() == GAME2P_PONG) return "2P";
+  return "OFF";
+}
 
 const char* getWebActiveAnimName() {
   switch (appState) {
-    case STATE_LYRICS:    return "Lyrics DJ";
-    case STATE_BATTERY:   return "Battery Deck";
-    case STATE_MUSIC:     return "Music Remote";
-    case STATE_CLOCK:     return "Desk Clock";
-    case STATE_WIFI:      return "Wi-Fi Setup";
-    case STATE_TOOL_PLAY: return "Fun & Tools";
-    case STATE_GAME_PLAY: return "Retro Game";
+    case STATE_LYRICS:       return "Lyrics DJ";
+    case STATE_BATTERY:      return "Battery Deck";
+    case STATE_EVOLUTION:    return "Evolution";
+    case STATE_PERSONALITY:  return "Personality";
+    case STATE_ACHIEVEMENTS: return "Achievements";
+    case STATE_MISSIONS:     return "Daily Missions";
+    case STATE_ANIMALS:      return AnimalMod::animalSceneName(animals.activeScene());
+    case STATE_CUSTOMIZE:    return "Customize";
+    case STATE_BOSS:         return boss.inCombat() ? BossMod::bossName(boss.activeBoss()) : "Boss Arena";
+    case STATE_WORLD:        return (world.activeView() == WorldMod::WVIEW_AREA) ? WorldMod::areaName(world.currentArea()) : "Living World";
+    case STATE_CHAMPIONSHIP: return "Arcade Cup";
+    case STATE_SECRET_ROOM:  return "Secret Vault";
+    case STATE_MUSIC:        return "Music Remote";
+    case STATE_CLOCK:        return "Desk Clock";
+    case STATE_WIFI:         return "Wi-Fi Setup";
+    case STATE_TOOL_PLAY:    return "Fun & Tools";
+    case STATE_GAMES_MODE:   return "Arcade Center";
+    case STATE_RECORDS:      return "Records & Stats";
+    case STATE_GAME_PLAY:    return gameTitle(games.activeGame());
+    case STATE_GAME_2P_PLAY: return game2PTitle(games2P.activeGame());
     case STATE_PET:
+      if (activeMainAnim == ANIM_ANIMAL) return AnimalMod::animalSceneName(animals.activeScene());
       return (activeMainAnim == ANIM_SCENE) ? sceneName(eyes.getScene()) : emotionName(eyes.getEmotion());
     default: return "Menu";
   }
@@ -426,7 +997,31 @@ void drawMainMenuIcon(uint8_t idx, int16_t cx, int16_t cy, uint32_t nowMs) {
       BatteryMod::BatteryUi::drawMainMenuIcon(oled, cx, cy, battery.telemetry(), nowMs);
       break;
     }
-    case 4: { // Games: Animated bouncing gamepad!
+    case 4: { // Evolution: Stage-adaptive animated bot icon!
+      EvolutionMod::EvolutionUI::drawMainMenuIcon(oled, cx, cy, evolution.stage(), nowMs);
+      break;
+    }
+    case 5: { // Personality: Adaptive icon for active personality!
+      PersonalityMod::PersonalityUI::drawMainMenuIcon(oled, cx, cy, personality.active(), nowMs);
+      break;
+    }
+    case 6: { // Achievements: Medal badge icon!
+      ProgressionMod::ProgressionUI::drawAchievementsIcon(oled, cx, cy, progression.unlockedCount(), nowMs);
+      break;
+    }
+    case 7: { // Daily Missions: 3-slot checklist icon!
+      ProgressionMod::ProgressionUI::drawMissionsIcon(oled, cx, cy, progression.missionsCompletedCount(), nowMs);
+      break;
+    }
+    case 8: { // Winter & Animals: Waving Pixel Penguin!
+      CustomMod::CustomizationUI::drawAnimalsIcon(oled, cx, cy, nowMs);
+      break;
+    }
+    case 9: { // Customize: Winter Beanie & Sparkles!
+      CustomMod::CustomizationUI::drawCustomizeIcon(oled, cx, cy, nowMs);
+      break;
+    }
+    case 10: { // Games: Animated bouncing gamepad!
       int16_t by = (int16_t)(sinf(t * 6.0f) * 2.5f);
       oled.drawRoundRect(cx - 12, cy - 7 + by, 24, 14, 5, SSD1306_WHITE);
       oled.fillRect(cx - 9, cy - 1 + by, 5, 2, SSD1306_WHITE);
@@ -436,14 +1031,14 @@ void drawMainMenuIcon(uint8_t idx, int16_t cx, int16_t cy, uint32_t nowMs) {
       else   oled.fillCircle(cx + 8, cy - 2 + by, 2, SSD1306_WHITE);
       break;
     }
-    case 5: { // Cute Scenes: Beating heart!
+    case 11: { // Cute Scenes: Beating heart!
       int16_t s = ((nowMs / 320) % 2 == 0) ? 7 : 5;
       oled.fillCircle(cx - s/2, cy - 2, s/2 + 1, SSD1306_WHITE);
       oled.fillCircle(cx + s/2, cy - 2, s/2 + 1, SSD1306_WHITE);
       oled.fillTriangle(cx - s - 1, cy - 1, cx + s + 1, cy - 1, cx, cy + s + 2, SSD1306_WHITE);
       break;
     }
-    case 6: { // Pomodoro: Animated ticking tomato clock!
+    case 12: { // Pomodoro: Animated ticking tomato clock!
       oled.drawCircle(cx, cy + 2, 10, SSD1306_WHITE);
       oled.drawLine(cx, cy - 8, cx - 3, cy - 11, SSD1306_WHITE);
       oled.drawLine(cx, cy - 8, cx + 3, cy - 11, SSD1306_WHITE);
@@ -451,28 +1046,28 @@ void drawMainMenuIcon(uint8_t idx, int16_t cx, int16_t cy, uint32_t nowMs) {
       oled.drawLine(cx, cy + 2, cx + (int16_t)(cosf(a)*6), cy + 2 + (int16_t)(sinf(a)*6), SSD1306_WHITE);
       break;
     }
-    case 7: { // Stopwatch: Fast sweeping hand!
+    case 13: { // Stopwatch: Fast sweeping hand!
       oled.drawCircle(cx, cy + 2, 10, SSD1306_WHITE);
       oled.fillRect(cx - 3, cy - 11, 7, 2, SSD1306_WHITE);
       float a = t * 6.5f;
       oled.drawLine(cx, cy + 2, cx + (int16_t)(cosf(a)*7), cy + 2 + (int16_t)(sinf(a)*7), SSD1306_WHITE);
       break;
     }
-    case 8: { // Desk Clock: Classic animated clock face!
+    case 14: { // Desk Clock: Classic animated clock face!
       oled.drawCircle(cx, cy, 11, SSD1306_WHITE);
       oled.drawLine(cx, cy, cx, cy - 7, SSD1306_WHITE);
       float a = t * 1.5f;
       oled.drawLine(cx, cy, cx + (int16_t)(cosf(a)*5), cy + (int16_t)(sinf(a)*5), SSD1306_WHITE);
       break;
     }
-    case 9: { // Focus Quotes: Sparkling 4-point star!
+    case 15: { // Focus Quotes: Sparkling 4-point star!
       int16_t r = 7 + (int16_t)(fabsf(sinf(t * 5.0f)) * 4.0f);
       oled.drawFastHLine(cx - r, cy, r * 2 + 1, SSD1306_WHITE);
       oled.drawFastVLine(cx, cy - r, r * 2 + 1, SSD1306_WHITE);
       oled.fillCircle(cx, cy, 3, SSD1306_WHITE);
       break;
     }
-    case 10: { // Fun & Tools: Orbiting magic atoms!
+    case 16: { // Fun & Tools: Orbiting magic atoms!
       oled.fillCircle(cx, cy, 3, SSD1306_WHITE);
       oled.drawCircle(cx, cy, 10, SSD1306_WHITE);
       float a = t * 3.8f;
@@ -480,7 +1075,7 @@ void drawMainMenuIcon(uint8_t idx, int16_t cx, int16_t cy, uint32_t nowMs) {
       oled.fillCircle(cx - (int16_t)(cosf(a)*10), cy - (int16_t)(sinf(a)*10), 2, SSD1306_WHITE);
       break;
     }
-    case 11: { // Settings: Rotating pixel gear!
+    case 17: { // Settings: Rotating pixel gear!
       oled.drawCircle(cx, cy, 7, SSD1306_WHITE);
       oled.drawCircle(cx, cy, 3, SSD1306_WHITE);
       float a0 = t * 1.8f;
@@ -488,6 +1083,14 @@ void drawMainMenuIcon(uint8_t idx, int16_t cx, int16_t cy, uint32_t nowMs) {
         float a = a0 + i * 1.047f;
         oled.fillCircle(cx + (int16_t)(cosf(a)*9), cy + (int16_t)(sinf(a)*9), 2, SSD1306_WHITE);
       }
+      break;
+    }
+    case 18: { // Boss Battles: Horned Pixel Boss & Victory Stars!
+      BossMod::BossModule::drawMainMenuIcon(oled, cx, cy, boss.snapshot().clearedCount, nowMs);
+      break;
+    }
+    case 19: { // Living World: Animated Globe + Discovery Star!
+      WorldMod::WorldModule::drawMainMenuIcon(oled, cx, cy, world.snapshot().discoveryCount, nowMs);
       break;
     }
     default: { // Back to Pet: Blinking mini eyes!
@@ -510,7 +1113,7 @@ void drawAnimatedMainMenu(const TouchEvents& ev, float dt, uint32_t nowMs) {
   oled.setCursor(2, 1); oled.print(F("MINI"));
   oled.setCursor(28, 1); oled.printf("%2u/%2u", menuSel + 1, MAIN_MENU_COUNT);
   BatteryMod::BatteryUi::drawMiniBar(oled, 88, 1, battery.telemetry(), nowMs);
-  drawTopRightStatusIcons(oled, WiFi.status() == WL_CONNECTED, music.isConnected());
+  drawTopRightStatusIcons(oled, wifiMgr.state(), music.isConnected(), nowMs);
   oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
 
   int16_t slideY = (int16_t)roundf(menuAnimOffset);
@@ -544,10 +1147,23 @@ void drawAnimatedMainMenu(const TouchEvents& ev, float dt, uint32_t nowMs) {
   oled.setCursor(45, 46 + slideY);
   oled.print(MAIN_MENU_ITEMS[nextIdx]);
 
-  // Clean footer
+  // Clean footer: alternates compact nav hint with live local IP / connectivity status (zero heap!)
   oled.fillRect(0, 55, 128, 9, SSD1306_BLACK);
   oled.setCursor(2, 56);
-  oled.print(F("TAP:Next  HOLD:Open"));
+  if (((nowMs / 3200) % 2) == 0) {
+    oled.print(F("TAP:Next  HOLD:Open"));
+  } else {
+    WifiMod::WifiState ws = wifiMgr.state();
+    if (ws == WifiMod::WIFI_STATE_CONNECTED && wifiMgr.cachedIp()[0]) {
+      oled.printf("IP:%s", wifiMgr.cachedIp());
+    } else if (ws == WifiMod::WIFI_STATE_RECONNECTING || ws == WifiMod::WIFI_STATE_CONNECTING || ws == WifiMod::WIFI_STATE_SCANNING) {
+      oled.print(F("WiFi:RECONNECTING.."));
+    } else if (ws == WifiMod::WIFI_STATE_AP_PORTAL) {
+      oled.print(F("AP:192.168.4.1"));
+    } else {
+      oled.print(F("WiFi:OFFLINE"));
+    }
+  }
   drawAppExitBar(oled, ev);
   oled.display();
 }
@@ -597,8 +1213,59 @@ void drawListMenu(const char* title, uint8_t count, const TouchEvents& ev,
   oled.display();
 }
 
-const char* gamesMenuLabel(uint8_t idx)  { return (idx < GAME_COUNT) ? gameTitle((GameId)idx) : "< Back"; }
-const char* scenesMenuLabel(uint8_t idx) { return (idx < SCENE_COUNT - 1) ? sceneName((ActivityScene)(idx + 1)) : "< Back"; }
+const char* gamesModeLabel(uint8_t idx) {
+  switch (idx) {
+    case 0: return "1P Solo Arcade (11)";
+    case 1: return "2P Versus Duel (8)";
+    case 2: return "Championship & Mods";
+    case 3: return "Boss Arena (3 Boss)";
+    case 4: return "Records & Stats";
+    default: return "< Back";
+  }
+}
+
+// Physical Zero-Heap OLED Records & Statistics Screen (3 Pages; 100% Offline!)
+void drawRecordsScreen(const TouchEvents& ev, uint32_t nowMs) {
+  oled.clearDisplay();
+  oled.setTextColor(SSD1306_WHITE);
+  oled.setTextSize(1);
+  oled.setCursor(2, 1);  oled.print(F("RECORDS & STATS"));
+  oled.setCursor(104, 1); oled.printf("%u/3", (unsigned)(recordsPage + 1));
+  oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
+
+  if (recordsPage == 0) {
+    EvolutionMod::EvolutionSnapshot es = evolution.snapshot();
+    ProgressionMod::ProgressionSnapshot pg = progression.snapshot();
+    const ProgressionMod::ProgressionBlob& raw = progression.rawData();
+    BossMod::BossSnapshot bs = boss.snapshot();
+    oled.setCursor(2, 13); oled.printf("%s L%u (%luXP)", EvolutionMod::stageName(es.stage), (unsigned)es.level, (unsigned long)es.totalXp);
+    oled.setCursor(2, 23); oled.printf("Games:%u  Wins:%u", (unsigned)raw.gamesCompleted, (unsigned)raw.gamesWon);
+    oled.setCursor(2, 33); oled.printf("Boss:%u/3 W:%u x%u", (unsigned)bs.clearedCount, (unsigned)bs.totalWins, (unsigned)bs.bestCombo);
+    oled.setCursor(2, 43); oled.printf("Ach:%u/%u Foc:%u", (unsigned)pg.unlockedCount, (unsigned)ProgressionMod::ACH_COUNT, (unsigned)raw.focusCompleted);
+  } else if (recordsPage == 1) {
+    oled.setCursor(2, 13); oled.printf("Flappy:%-4d Dino:%d", games.highScore(GAME_FLAPPY), games.highScore(GAME_DINO));
+    oled.setCursor(2, 23); oled.printf("Pong  :%-4d Snak:%d", games.highScore(GAME_PONG), games.highScore(GAME_SNAKE));
+    oled.setCursor(2, 33); oled.printf("Break :%-4d Spac:%d", games.highScore(GAME_BREAKOUT), games.highScore(GAME_SPACE));
+    oled.setCursor(2, 43); oled.printf("Cuddles: %lu", (unsigned long)petCuddles);
+  } else {
+    int rx = games.highScore(GAME_REACTION);
+    oled.setCursor(2, 13); oled.printf("Meteor:%-4d DJ  :%d", games.highScore(GAME_METEOR), games.highScore(GAME_DJ_BEAT));
+    oled.setCursor(2, 23); oled.printf("Tennis:%-4d Mem :%d", games.highScore(GAME_TENNIS_1P), games.highScore(GAME_MEMORY));
+    oled.setCursor(2, 33);
+    if (rx < 9999) oled.printf("Reflex Best: %d ms", rx);
+    else           oled.print(F("Reflex Best: --"));
+    oled.setCursor(2, 43); oled.printf("Title: %s", BossMod::rankTitleForMask(boss.snapshot().defeatedMask));
+  }
+
+  oled.drawFastHLine(0, 53, 128, SSD1306_WHITE);
+  oled.setCursor(2, 55); oled.print(F("G4:Page  G5:Back"));
+  drawAppExitBar(oled, ev);
+  oled.display();
+  (void)nowMs;
+}
+const char* gamesMenuLabel(uint8_t idx)   { return (idx < GAME_COUNT)   ? gameTitle((GameId)idx)     : "< Back"; }
+const char* games2PMenuLabel(uint8_t idx) { return (idx < GAME2P_COUNT) ? game2PTitle((Game2PId)idx) : "< Back"; }
+const char* scenesMenuLabel(uint8_t idx)  { return (idx < SCENE_COUNT - 1) ? sceneName((ActivityScene)(idx + 1)) : "< Back"; }
 const char* toolsMenuLabel(uint8_t idx)  { return (idx < TOOL_COUNT) ? toolTitle((ToolId)idx) : "< Back"; }
 
 const char* settingsMenuLabel(uint8_t idx) {
@@ -628,19 +1295,31 @@ void scanI2CAndInitOLED() {
 // ============================================================================
 void printStatus() {
   WifiMod::WifiStatusInfo wi = wifiMgr.getInfo();
-  Serial.println(F("=== SYSTEM STATUS v0.7 ==="));
-  Serial.printf("  Heap  : free=%lu maxBlk=%lu\n",
-                (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap());
-  Serial.printf("  WiFi  : %s SSID='%s' IP=%s RSSI=%d dBm (bars=%u, lastErr=%u)\n",
+  EvolutionMod::EvolutionSnapshot evo = evolution.snapshot();
+  PersonalityMod::PersonalitySnapshot ps = personality.snapshot();
+  ProgressionMod::ProgressionSnapshot pg = progression.snapshot();
+  CustomMod::CustomizationSnapshot cs = custom.snapshot();
+  BossMod::BossSnapshot bs = boss.snapshot();
+  WorldMod::WorldSnapshot ws = world.snapshot();
+  ArcadeMod::ArcadeSnapshot as = arcade.snapshot();
+  Serial.println(F("=== SYSTEM STATUS v2.0-P2 ==="));
+  Serial.printf("  Heap  : free=%lu maxBlk=%lu minFree=%lu\n",
+                (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap(),
+                (unsigned long)ESP.getMinFreeHeap());
+  Serial.printf("  Pins  : SDA=%u SCL=%u TOUCH=%u BUZ=%u BTN=%u(lvl=%d) ADC=%d\n",
+                PIN_OLED_SDA, PIN_OLED_SCL, PIN_TOUCH, PIN_BUZZER, PIN_NAV_BTN,
+                digitalRead(PIN_NAV_BTN), PIN_BATT_ADC);
+  Serial.printf("  WiFi  : %s SSID='%s' IP=%s RSSI=%d dBm (bars=%u, reconn=%u, lastErr=%u)\n",
                 WifiMod::stateName(wi.state), wi.activeSsid, wi.ipStr,
-                wi.rssi, wi.signalBars, wi.lastDisconnectReason);
+                wi.rssi, wi.signalBars, (unsigned)wi.reconnectCount, wi.lastDisconnectReason);
   Serial.print(F("  Saved : "));
   for (uint8_t i = 0; i < wifiMgr.savedCount(); i++) {
     Serial.printf("[%u]%s ", i + 1, wifiMgr.savedSlot(i)->ssid);
   }
   Serial.println();
-  Serial.printf("  WebUI : http://%s/ (or http://miniagent.local/) | /wifi\n", wi.ipStr);
-  Serial.printf("  Place : %s\n", deskClock.getPlace().c_str());
+  Serial.printf("  WebUI : http://%s/ (or http://miniagent.local/) | mDNS=%s(rec=%u) | /wifi\n",
+                wi.ipStr, webUI.isMdnsRunning() ? "UP" : "PAUSED", (unsigned)webUI.mdnsRecoveryCount());
+  Serial.printf("  Place : %s | Cuddles=%lu\n", deskClock.getPlace().c_str(), (unsigned long)petCuddles);
   struct tm ti;
   if (getLocalTime(&ti, 10)) {
     char buf[32]; strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &ti);
@@ -651,9 +1330,46 @@ void printStatus() {
   Serial.printf("  Batt  : %s %.2fV (raw=%.2fV, bars=%u/10, %s)\n",
                 BatteryMod::stateName(bt.state), bt.filteredVolts, bt.rawVolts, bt.segments,
                 bt.mockActive ? "MOCK" : (bt.sensorValid ? "LIVE" : "USB-FALLBACK"));
-  Serial.printf("  Lyrics: '%s' (cues=%u, active=%s, style=%s) | State=%d\n",
+  Serial.printf("  Evo   : %s Lvl=%u XP=%lu (%lu/%lu %u%%) dirty=%d writes=%lu\n",
+                EvolutionMod::stageName(evo.stage), (unsigned)evo.level,
+                (unsigned long)evo.totalXp, (unsigned long)evo.xpIntoLevel,
+                (unsigned long)evo.xpForNextLevel, (unsigned)evo.progressPct,
+                evo.dirty ? 1 : 0, (unsigned long)evo.nvsWriteCount);
+  Serial.printf("  Pers  : %s | Trait=%s LastG=%s LastB=%s Rare=%u Ret=%u dirty=%d writes=%lu\n",
+                PersonalityMod::personalityName(ps.active),
+                PersonalityMod::patternName(ps.pattern),
+                PersonalityMod::PersonalityModule::shortGameLabel(ps.lastGameId, (personality.memory().lastGameFlags & 1U) != 0),
+                PersonalityMod::PersonalityModule::shortBossLabel(ps.lastBossId),
+                (unsigned)ps.rareCount, (unsigned)ps.returnCount,
+                ps.dirty ? 1 : 0, (unsigned long)ps.nvsWriteCount);
+  Serial.printf("  Prog  : Ach=%u/%u Msn=%u/3 day=%lu dirty=%d writes=%lu\n",
+                (unsigned)pg.unlockedCount, (unsigned)ProgressionMod::ACH_COUNT, (unsigned)pg.missionsDone,
+                (unsigned long)pg.missionDayKey, pg.dirty ? 1 : 0, (unsigned long)pg.nvsWriteCount);
+  Serial.printf("  Cust  : Thm=%s Acc=%s Eye=%s Ani=%d Sec=%d Cat=%s Frq=%s dirty=%d writes=%lu\n",
+                CustomMod::themeName(cs.theme), CustomMod::accessoryName(cs.accessory),
+                CustomMod::eyeStyleName(cs.eyeStyle), cs.animalsEnabled ? 1 : 0,
+                cs.secretEventsEnabled ? 1 : 0, CustomMod::idleCategoryName(cs.idleCategory),
+                CustomMod::animFreqName(cs.animFreq), cs.dirty ? 1 : 0, (unsigned long)cs.nvsWriteCount);
+  Serial.printf("  Boss  : %s cleared=%u/3 wins=%u att=%u combo=x%u ending=%d dirty=%d writes=%lu\n",
+                BossMod::rankTitleForMask(bs.defeatedMask), (unsigned)bs.clearedCount,
+                (unsigned)bs.totalWins, (unsigned)bs.totalAttempts, (unsigned)bs.bestCombo,
+                bs.endingUnlocked ? 1 : 0, bs.dirty ? 1 : 0, (unsigned long)bs.nvsWriteCount);
+  Serial.printf("  World : '%s' unl=%u/5 vis=%u/5 sec=%u/5 visits=%u inter=%u dirty=%d writes=%lu\n",
+                WorldMod::areaName(ws.currentArea), (unsigned)ws.unlockedCount,
+                (unsigned)WorldMod::countAreaBits(ws.visitedMask), (unsigned)ws.discoveryCount,
+                (unsigned)ws.totalVisits, (unsigned)ws.totalInteractions,
+                ws.dirty ? 1 : 0, (unsigned long)ws.nvsWriteCount);
+  Serial.printf("  Arcade: Rank='%s' 3R=%u 5R=%u cups=%u mod=%s secret=%d(m=%u) chal=%d dirty=%d writes=%lu\n",
+                ArcadeMod::tournamentRankTitle(max(as.bestScore3R, as.bestScore5R)),
+                (unsigned)as.bestScore3R, (unsigned)as.bestScore5R, (unsigned)as.cupsCompleted,
+                ArcadeMod::modifierName(as.selectedMod), as.secretUnlocked ? 1 : 0,
+                (unsigned)as.secretDiscoverMask, as.challengeDone ? 1 : 0,
+                as.dirty ? 1 : 0, (unsigned long)as.nvsWriteCount);
+  Serial.printf("  Lyrics: [%u/%u] '%s' (cues=%u, active=%s, fb=%d, style=%s) | State=%d\n",
+                (unsigned)lyrics.currentSampleIndex(), (unsigned)lyrics.playlistCount(),
                 lyrics.metadata().title, lyrics.cueCount(),
                 lyrics.shouldActivate() ? "YES" : "NO",
+                lyrics.isEmergencyFallback() ? 1 : 0,
                 lyrics.transitionStyleName(), (int)appState);
 }
 
@@ -673,6 +1389,16 @@ void applyMainShowcaseItem(uint8_t idx, uint32_t nowMs) {
 }
 
 void processSerialLine(const String& cmd) {
+  if (cmd == "btn")      { navBtn.injectShortPress(); return; }
+  if (cmd == "btnhold")  { navBtn.injectHold800();    return; }
+  if (cmd == "hold800")  { touch.injectHold800();     return; }
+  if (cmd == "sleep")    { setQuickSleep(!quickSleepMode); return; }
+  if (cmd == "lock")     { settingLocked = !settingLocked; Serial.printf("[LOCK] %d\n", settingLocked ? 1 : 0); return; }
+  if (cmd.startsWith("tempo ")) { applyTempoBpm((uint16_t)cmd.substring(6).toInt()); return; }
+  if (cmd.startsWith("fav "))   { Serial.println(onWebFav((uint8_t)cmd.substring(4).toInt())); return; }
+  if (cmd.startsWith("game1p ")) { Serial.println(onWebGame(false, (uint8_t)cmd.substring(7).toInt())); return; }
+  if (cmd.startsWith("game2p ")) { Serial.println(onWebGame(true,  (uint8_t)cmd.substring(7).toInt())); return; }
+  if (cmd.startsWith("tool "))   { onWebTool(cmd.substring(5).c_str()); return; }
   if (cmd == "next" || cmd == "n") {
     if (appState != STATE_PET) enterState(STATE_PET);
     showcaseIdx = (showcaseIdx + 1) % MAIN_SHOWCASE_LEN;
@@ -692,14 +1418,515 @@ void processSerialLine(const String& cmd) {
     return;
   }
   if (cmd.startsWith("lyric ")) {
-    lyrics.pushLiveLine("Live", cmd.substring(6).c_str());
-    if (lyrics.shouldActivate()) enterState(STATE_LYRICS);
+    if (lyrics.pushLiveLine("Live", cmd.substring(6).c_str())) {
+      if (appState != STATE_LYRICS) enterState(STATE_LYRICS);
+    } else if (appState == STATE_LYRICS) {
+      enterState(STATE_PET);
+    }
     return;
   }
   if (cmd.startsWith("sample ")) {
-    uint8_t idx = (uint8_t)cmd.substring(7).toInt();
-    if (lyrics.loadSampleTrack(idx)) enterState(STATE_LYRICS);
-    else                             enterState(STATE_PET);
+    String arg = cmd.substring(7);
+    arg.trim();
+    bool okDigits = (arg.length() > 0);
+    for (size_t i = 0; i < arg.length(); i++) {
+      if (arg[i] < '0' || arg[i] > '9') { okDigits = false; break; }
+    }
+    int32_t idx = okDigits ? arg.toInt() : -1;
+    if (!okDigits || !Lyrics::isValidPlaylistIndex(idx)) {
+      Serial.printf("[LYRICS] Rejected invalid sample '%s' (valid: 0..%u) | kept idx=%u state=%d\n",
+                    arg.c_str(), (unsigned)(Lyrics::SAMPLE_PLAYLIST_COUNT - 1),
+                    (unsigned)lyrics.currentSampleIndex(), (int)appState);
+      return;
+    }
+    if (lyrics.loadSampleTrackStrict(idx)) {
+      applyTempoBpm(lyrics.tempoBpm());
+      evolution.awardEvent(EvolutionMod::XP_EVT_LYRICS_TRACK, millis());
+      if (appState != STATE_LYRICS) enterState(STATE_LYRICS);
+    }
+    return;
+  }
+  if (cmd.startsWith("lrc ")) {
+    String sub = cmd.substring(4);
+    sub.trim(); sub.toLowerCase();
+    if (sub == "next") {
+      lyrics.nextSampleTrack();
+      applyTempoBpm(lyrics.tempoBpm());
+      if (appState != STATE_LYRICS) enterState(STATE_LYRICS);
+      Serial.printf("[LRC-CLI] next -> idx=%u '%s' state=%d\n",
+                    (unsigned)lyrics.currentSampleIndex(), lyrics.metadata().title, (int)appState);
+    } else if (sub == "prev") {
+      lyrics.prevSampleTrack();
+      applyTempoBpm(lyrics.tempoBpm());
+      if (appState != STATE_LYRICS) enterState(STATE_LYRICS);
+      Serial.printf("[LRC-CLI] prev -> idx=%u '%s' state=%d\n",
+                    (unsigned)lyrics.currentSampleIndex(), lyrics.metadata().title, (int)appState);
+    } else if (sub == "rand") {
+      lyrics.randomSampleTrack();
+      applyTempoBpm(lyrics.tempoBpm());
+      if (appState != STATE_LYRICS) enterState(STATE_LYRICS);
+      Serial.printf("[LRC-CLI] rand -> idx=%u '%s' state=%d\n",
+                    (unsigned)lyrics.currentSampleIndex(), lyrics.metadata().title, (int)appState);
+    } else if (sub == "testnull") {
+      bool ok = lyrics.loadTrackLrc("NullTest", "Diag", nullptr, 0);
+      if (!ok && appState == STATE_LYRICS) enterState(STATE_PET);
+      Serial.printf("[LRC-CLI] testnull -> ok=%d fb=%d keptIdx=%u count=%u state=%d\n",
+                    ok ? 1 : 0, lyrics.isEmergencyFallback() ? 1 : 0,
+                    (unsigned)lyrics.currentSampleIndex(), (unsigned)lyrics.playlistCount(), (int)appState);
+    } else if (sub == "testempty") {
+      bool ok = lyrics.loadTrackLrc("EmptyTest", "Diag", "", 0);
+      if (!ok && appState == STATE_LYRICS) enterState(STATE_PET);
+      Serial.printf("[LRC-CLI] testempty -> ok=%d fb=%d keptIdx=%u count=%u state=%d\n",
+                    ok ? 1 : 0, lyrics.isEmergencyFallback() ? 1 : 0,
+                    (unsigned)lyrics.currentSampleIndex(), (unsigned)lyrics.playlistCount(), (int)appState);
+    } else {
+      Serial.println(F("[LRC-CLI] Use: lrc next|prev|rand|testnull|testempty"));
+    }
+    return;
+  }
+  if (cmd == "evo" || cmd.startsWith("evo ")) {
+    String arg = (cmd.length() > 4) ? cmd.substring(4) : "status";
+    arg.trim(); arg.toLowerCase();
+    if (arg == "ui") {
+      enterState(STATE_EVOLUTION);
+    } else if (arg == "save") {
+      bool wrote = evolution.flushIfDirty(millis());
+      EvolutionMod::EvolutionSnapshot s = evolution.snapshot();
+      Serial.printf("[EVO-CLI] save -> %s (dirty=%d writes=%lu)\n",
+                    wrote ? "WROTE" : "SKIPPED (clean)", s.dirty ? 1 : 0, (unsigned long)s.nvsWriteCount);
+    } else if (arg.startsWith("xp ")) {
+      long amt = arg.substring(3).toInt();
+      if (amt > 0) evolution.awardXp((uint32_t)amt, "SerialTest", millis());
+      else Serial.println(F("[EVO-CLI] Invalid XP amount"));
+    } else if (arg.startsWith("evt ")) {
+      String ek = arg.substring(4); ek.trim();
+      if      (ek == "tap")    evolution.awardEvent(EvolutionMod::XP_EVT_PET_TAP, millis());
+      else if (ek == "cuddle") evolution.awardEvent(EvolutionMod::XP_EVT_CUDDLE, millis());
+      else if (ek == "game")   evolution.awardEvent(EvolutionMod::XP_EVT_GAME_PLAYED, millis());
+      else if (ek == "lyrics") evolution.awardEvent(EvolutionMod::XP_EVT_LYRICS_TRACK, millis());
+      else if (ek == "tool")   evolution.awardEvent(EvolutionMod::XP_EVT_TOOL_USE, millis());
+      else Serial.println(F("[EVO-CLI] Use: evo evt tap|cuddle|game|lyrics|tool"));
+    } else {
+      EvolutionMod::EvolutionSnapshot s = evolution.snapshot();
+      Serial.printf("[EVO-CLI] stage=%s lvl=%u totalXp=%lu into=%lu/%lu (%u%%) dirty=%d writes=%lu\n",
+                    EvolutionMod::stageName(s.stage), (unsigned)s.level, (unsigned long)s.totalXp,
+                    (unsigned long)s.xpIntoLevel, (unsigned long)s.xpForNextLevel,
+                    (unsigned)s.progressPct, s.dirty ? 1 : 0, (unsigned long)s.nvsWriteCount);
+    }
+    return;
+  }
+  if (cmd == "pers" || cmd.startsWith("pers ")) {
+    String arg = (cmd.length() > 5) ? cmd.substring(5) : "status";
+    arg.trim(); arg.toLowerCase();
+    if (arg == "ui") {
+      enterState(STATE_PERSONALITY);
+    } else if (arg == "save") {
+      bool wrote = personality.flushIfDirty(millis());
+      PersonalityMod::PersonalitySnapshot ps = personality.snapshot();
+      Serial.printf("[PERS-CLI] save -> %s (active=%s dirty=%d writes=%lu)\n",
+                    wrote ? "WROTE" : "SKIPPED (clean)",
+                    PersonalityMod::personalityName(ps.active),
+                    ps.dirty ? 1 : 0, (unsigned long)ps.nvsWriteCount);
+    } else if (arg.startsWith("set ")) {
+      String v = arg.substring(4); v.trim();
+      int32_t idx = -1;
+      if      (v == "0" || v == "playful")     idx = (int32_t)PersonalityMod::PERS_PLAYFUL;
+      else if (v == "1" || v == "focused")     idx = (int32_t)PersonalityMod::PERS_FOCUSED;
+      else if (v == "2" || v == "sleepy")      idx = (int32_t)PersonalityMod::PERS_SLEEPY;
+      else if (v == "3" || v == "competitive") idx = (int32_t)PersonalityMod::PERS_COMPETITIVE;
+      if (!personality.setPersonalityStrict(idx, millis())) {
+        Serial.printf("[PERS-CLI] Rejected invalid '%s' (valid: 0..3 or playful|focused|sleepy|competitive)\n", v.c_str());
+      }
+    } else if (arg == "ai") {
+      PersonalityMod::PersonalitySnapshot ps = personality.snapshot();
+      const PersonalityMod::PersonalityMemoryBlob& m = personality.memory();
+      Serial.printf("[PERS-AI] %s trait=%s lastG=%s(w=%d) lastB=%s streak=%u rare=%u ret=%u dirty=%d writes=%lu\n",
+                    PersonalityMod::personalityName(ps.active),
+                    PersonalityMod::patternName(ps.pattern),
+                    PersonalityMod::PersonalityModule::shortGameLabel(m.lastGameId, (m.lastGameFlags & 1U) != 0),
+                    (m.lastGameFlags & 2U) ? 1 : 0,
+                    PersonalityMod::PersonalityModule::shortBossLabel(m.lastBossId),
+                    (unsigned)m.winStreak, (unsigned)m.rareCount, (unsigned)m.returnCount,
+                    ps.dirty ? 1 : 0, (unsigned long)ps.nvsWriteCount);
+    } else if (arg == "return") {
+      PersonalityMod::PersonalityReaction r = personality.testTriggerReturn(3600UL, millis());
+      Serial.printf("[PERS-AI] return -> emo=%s rarity=%s line='%s'\n",
+                    emotionName(r.emotion), PersonalityMod::rarityName(r.rarity), r.line);
+    } else if (arg == "rare") {
+      PersonalityMod::PersonalityReaction r = personality.testTriggerRare(millis());
+      personality.setCaption(r.line, millis(), 3000UL);
+      Serial.printf("[PERS-AI] rare -> emo=%s rarity=%s line='%s'\n",
+                    emotionName(r.emotion), PersonalityMod::rarityName(r.rarity), r.line);
+    } else if (arg.startsWith("react ")) {
+      String rk = arg.substring(6); rk.trim();
+      PersonalityMod::PersonalityContext ctx = PersonalityMod::PCTX_IDLE_TICK;
+      if      (rk == "win")         ctx = PersonalityMod::PCTX_GAME_WIN;
+      else if (rk == "lose")        ctx = PersonalityMod::PCTX_GAME_LOSE;
+      else if (rk == "highscore")   ctx = PersonalityMod::PCTX_GAME_HIGHSCORE;
+      else if (rk == "enter")       ctx = PersonalityMod::PCTX_GAME_ENTER;
+      else if (rk == "focus_start") ctx = PersonalityMod::PCTX_FOCUS_START;
+      else if (rk == "focus_done")  ctx = PersonalityMod::PCTX_FOCUS_DONE;
+      else if (rk == "home")        ctx = PersonalityMod::PCTX_RETURN_HOME;
+      else if (rk == "tap")         ctx = PersonalityMod::PCTX_USER_TAP;
+      PersonalityMod::PersonalityReaction r = personality.react(ctx, millis(), isLateNightHour());
+      Serial.printf("[PERS-CLI] react(%s) [%s] -> emo=%s scene=%s preferScene=%d hold=%u tag='%s'\n",
+                    rk.c_str(), PersonalityMod::personalityName(personality.active()),
+                    emotionName(r.emotion), sceneName(r.scene),
+                    r.preferScene ? 1 : 0, (unsigned)r.holdMs, r.tag);
+    } else {
+      PersonalityMod::PersonalitySnapshot ps = personality.snapshot();
+      PersonalityMod::PersonalityProfile pf  = personality.profile();
+      Serial.printf("[PERS-CLI] active=%s (%s) cadence=%u%% subtle=%d dirty=%d writes=%lu\n",
+                    PersonalityMod::personalityName(ps.active),
+                    PersonalityMod::personalityDesc(ps.active),
+                    (unsigned)pf.idleCadenceScalePct, pf.subtleFeedback ? 1 : 0,
+                    ps.dirty ? 1 : 0, (unsigned long)ps.nvsWriteCount);
+    }
+    return;
+  }
+  if (cmd == "prog" || cmd.startsWith("prog ")) {
+    String arg = (cmd.length() > 5) ? cmd.substring(5) : "status";
+    arg.trim(); arg.toLowerCase();
+    if (arg == "ach") {
+      enterState(STATE_ACHIEVEMENTS);
+    } else if (arg == "msn") {
+      enterState(STATE_MISSIONS);
+    } else if (arg == "save") {
+      bool wrote = progression.flushIfDirty(millis());
+      ProgressionMod::ProgressionSnapshot pg = progression.snapshot();
+      Serial.printf("[PROG-CLI] save -> %s (ach=%u/%u msn=%u/3 dirty=%d writes=%lu)\n",
+                    wrote ? "WROTE" : "SKIPPED (clean)",
+                    (unsigned)pg.unlockedCount, (unsigned)ProgressionMod::ACH_COUNT,
+                    (unsigned)pg.missionsDone,
+                    pg.dirty ? 1 : 0, (unsigned long)pg.nvsWriteCount);
+    } else if (arg == "json") {
+      char buf[WebCompanion::PROGRESSION_JSON_BUF_SIZE];
+      int len = webUI.formatProgressionJson(buf, sizeof(buf));
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[PROG-JSON] buf=%u len=%d truncated=%s\n%s\n",
+                    (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+    } else if (arg.startsWith("sim ")) {
+      String sk = arg.substring(4); sk.trim();
+      uint32_t now = millis();
+      if      (sk == "win")       progression.onGameCompleted(false, 0, true, false, false, now);
+      else if (sk == "highscore") progression.onGameCompleted(false, 1, true, true, false, now);
+      else if (sk == "lose")      progression.onGameCompleted(false, 2, false, false, false, now);
+      else if (sk == "reflex")    progression.onGameCompleted(false, (uint8_t)GAME_REACTION, true, false, true, now);
+      else if (sk == "focus")     progression.onFocusSessionCompleted(now);
+      else if (sk == "tap")       progression.onPetInteraction(now);
+      else if (sk == "evo")       progression.onEvolutionStageTransition(EvolutionMod::EVO_BUDDY, now);
+      else if (sk == "badtime")   progression.testApplyCalendarDay(19700101UL, false, now);
+      else if (sk.startsWith("tool "))  progression.onToolUsed((uint8_t)sk.substring(5).toInt(), now);
+      else if (sk.startsWith("feat "))  progression.onFeatureUsed((ProgressionMod::FeatureCat)sk.substring(5).toInt(), now);
+      else if (sk.startsWith("day "))   progression.testApplyCalendarDay((uint32_t)sk.substring(4).toInt(), true, now);
+      else if (sk.startsWith("night ")) {
+        uint32_t dk = (uint32_t)sk.substring(6).toInt();
+        progression.testNightOwlAt(dk, 23, true, now);
+      } else {
+        Serial.println(F("[PROG-CLI] sim: win|highscore|lose|reflex|focus|tap|evo|badtime|tool <id>|feat <id>|day <YYYYMMDD>|night <YYYYMMDD>"));
+      }
+    } else {
+      ProgressionMod::ProgressionSnapshot pg = progression.snapshot();
+      const ProgressionMod::ProgressionBlob& raw = progression.rawData();
+      Serial.printf("[PROG-CLI] ach=%u/%u msn=%u/3 day=%lu games=%u wins=%u focus=%u night=%u feat=%u exp=%u dirty=%d writes=%lu\n",
+                    (unsigned)pg.unlockedCount, (unsigned)ProgressionMod::ACH_COUNT,
+                    (unsigned)pg.missionsDone,
+                    (unsigned long)pg.missionDayKey,
+                    (unsigned)raw.gamesCompleted, (unsigned)raw.gamesWon,
+                    (unsigned)raw.focusCompleted, (unsigned)raw.nightOwlDays,
+                    (unsigned)ProgressionMod::popcount32(raw.featuresMask),
+                    (unsigned)ProgressionMod::popcount32(raw.explorerMask),
+                    pg.dirty ? 1 : 0, (unsigned long)pg.nvsWriteCount);
+    }
+    return;
+  }
+  if (cmd == "cust" || cmd.startsWith("cust ")) {
+    String arg = (cmd.length() > 5) ? cmd.substring(5) : "status";
+    arg.trim(); arg.toLowerCase();
+    uint32_t now = millis();
+    if (arg == "ui") {
+      enterState(STATE_CUSTOMIZE);
+    } else if (arg == "save") {
+      bool wrote = custom.flushIfDirty(now);
+      CustomMod::CustomizationSnapshot cs = custom.snapshot();
+      Serial.printf("[CUST-CLI] save -> %s (dirty=%d writes=%lu)\n",
+                    wrote ? "WROTE" : "SKIPPED (clean)", cs.dirty ? 1 : 0, (unsigned long)cs.nvsWriteCount);
+    } else if (arg == "json") {
+      char buf[WebCompanion::CUSTOM_JSON_BUF_SIZE];
+      int len = webUI.formatCustomJson(buf, sizeof(buf));
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[CUST-JSON] buf=%u len=%d truncated=%s\n%s\n",
+                    (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+    } else if (arg.startsWith("thm ")) {
+      bool ok = custom.setThemeStrict(arg.substring(4).toInt(), now);
+      Serial.printf("[CUST-CLI] thm -> %s (%s)\n", ok ? "OK" : "REJECTED/LOCKED", CustomMod::themeName(custom.theme()));
+    } else if (arg.startsWith("acc ")) {
+      bool ok = custom.setAccessoryStrict(arg.substring(4).toInt(), now);
+      Serial.printf("[CUST-CLI] acc -> %s (%s)\n", ok ? "OK" : "REJECTED/LOCKED", CustomMod::accessoryName(custom.accessory()));
+    } else if (arg.startsWith("eye ")) {
+      bool ok = custom.setEyeStyleStrict(arg.substring(4).toInt(), now);
+      Serial.printf("[CUST-CLI] eye -> %s (%s)\n", ok ? "OK" : "REJECTED/LOCKED", CustomMod::eyeStyleName(custom.eyeStyle()));
+    } else if (arg.startsWith("ani ")) {
+      custom.setAnimalsEnabled(arg.substring(4).toInt() != 0, now);
+      Serial.printf("[CUST-CLI] ani -> %d\n", custom.animalsEnabled() ? 1 : 0);
+    } else if (arg.startsWith("sec ")) {
+      custom.setSecretEventsEnabled(arg.substring(4).toInt() != 0, now);
+      Serial.printf("[CUST-CLI] sec -> %d\n", custom.secretEventsEnabled() ? 1 : 0);
+    } else if (arg.startsWith("cat ")) {
+      bool ok = custom.setIdleCategoryStrict(arg.substring(4).toInt(), now);
+      Serial.printf("[CUST-CLI] cat -> %s (%s)\n", ok ? "OK" : "REJECTED", CustomMod::idleCategoryName(custom.idleCategory()));
+    } else if (arg.startsWith("frq ")) {
+      bool ok = custom.setAnimFreqStrict(arg.substring(4).toInt(), now);
+      Serial.printf("[CUST-CLI] frq -> %s (%s)\n", ok ? "OK" : "REJECTED", CustomMod::animFreqName(custom.animFreq()));
+    } else {
+      CustomMod::CustomizationSnapshot cs = custom.snapshot();
+      Serial.printf("[CUST-CLI] thm=%s acc=%s eye=%s ani=%d sec=%d cat=%s frq=%s dirty=%d writes=%lu\n",
+                    CustomMod::themeName(cs.theme), CustomMod::accessoryName(cs.accessory),
+                    CustomMod::eyeStyleName(cs.eyeStyle), cs.animalsEnabled ? 1 : 0,
+                    cs.secretEventsEnabled ? 1 : 0, CustomMod::idleCategoryName(cs.idleCategory),
+                    CustomMod::animFreqName(cs.animFreq), cs.dirty ? 1 : 0, (unsigned long)cs.nvsWriteCount);
+    }
+    return;
+  }
+  if (cmd == "animal" || cmd.startsWith("animal ")) {
+    String arg = (cmd.length() > 7) ? cmd.substring(7) : "0";
+    arg.trim();
+    int32_t idx = arg.toInt();
+    if (!AnimalMod::isValidAnimalScene(idx)) {
+      Serial.printf("[ANIMAL-CLI] Rejected invalid index '%s' (valid: 0..7)\n", arg.c_str());
+      return;
+    }
+    Serial.printf("[ANIMAL-CLI] Playing #%ld '%s'\n", (long)idx, onWebAnimal((uint8_t)idx));
+    return;
+  }
+  if (cmd.startsWith("secret ")) {
+    String arg = cmd.substring(7); arg.trim(); arg.toLowerCase();
+    bool safe = (appState == STATE_PET && !quickSleepMode && !wasCuddling);
+    if (arg == "dismiss") {
+      custom.dismissSecret(millis());
+      return;
+    }
+    bool force = arg.startsWith("force ");
+    int id = force ? arg.substring(6).toInt() : arg.toInt();
+    bool ok = custom.triggerSecretTest((CustomMod::SecretEventId)id, millis(), safe, force);
+    Serial.printf("[SECRET-CLI] trigger(%d, force=%d, safe=%d) -> %s (active=%s cdMs=%lu)\n",
+                  id, force ? 1 : 0, safe ? 1 : 0, ok ? "STARTED" : "BLOCKED",
+                  CustomMod::secretEventName(custom.activeSecret()),
+                  (unsigned long)custom.secretCooldownRemainingMs(millis()));
+    return;
+  }
+  if (cmd == "cup" || cmd.startsWith("cup ")) {
+    String arg = (cmd.length() > 4) ? cmd.substring(4) : "status";
+    arg.trim(); arg.toLowerCase();
+    uint32_t now = millis();
+    if (arg == "ui") {
+      arcade.enterHub(); enterState(STATE_CHAMPIONSHIP);
+    } else if (arg == "save") {
+      bool wrote = arcade.flushIfDirty(now);
+      ArcadeMod::ArcadeSnapshot as = arcade.snapshot();
+      Serial.printf("[CUP-CLI] save -> %s (3R=%u 5R=%u cups=%u sec=%d dirty=%d writes=%lu)\n",
+                    wrote ? "WROTE" : "SKIPPED (clean)", (unsigned)as.bestScore3R,
+                    (unsigned)as.bestScore5R, (unsigned)as.cupsCompleted,
+                    as.secretUnlocked ? 1 : 0, as.dirty ? 1 : 0, (unsigned long)as.nvsWriteCount);
+    } else if (arg == "json") {
+      char buf[WebCompanion::ARCADE_JSON_BUF_SIZE];
+      int len = webUI.formatArcadeJson(buf, sizeof(buf));
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[ARC-JSON] buf=%u len=%d truncated=%s\n%s\n",
+                    (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+    } else if (arg.startsWith("mod ")) {
+      int32_t m = arg.substring(4).toInt();
+      bool ok = arcade.setModifierStrict(m, now);
+      Serial.printf("[CUP-CLI] mod(%ld) -> %s (%s)\n", (long)m, ok ? "OK" : "REJECTED",
+                    ArcadeMod::modifierName(arcade.selectedModifier()));
+    } else if (arg.startsWith("start ")) {
+      int32_t f = arg.substring(6).toInt();
+      bool ok = (f >= 1 && f <= 4) && arcade.startTournament((ArcadeMod::TournamentFormat)f, now);
+      if (ok) enterState(STATE_CHAMPIONSHIP);
+      Serial.printf("[CUP-CLI] start(%ld) -> %s\n", (long)f, ok ? "STARTED" : "REJECTED");
+    } else if (arg.startsWith("sim ")) {
+      int raw = arg.substring(4).toInt();
+      if (arcade.isTournamentActive()) {
+        if (arcade.activeFormat() == ArcadeMod::TOURN_1P_3ROUND || arcade.activeFormat() == ArcadeMod::TOURN_1P_5ROUND) {
+          GameId g = arcade.currentRoundGame1P();
+          ArcadeMod::GameModifier em = arcade.effectiveModifierForRound(g);
+          arcade.onTournament1PRoundFinished(g, raw, raw >= 10, em, now);
+        } else if (arcade.activeFormat() == ArcadeMod::TOURN_2P_3ROUND) {
+          arcade.onTournament2PRoundFinished((raw >= 1) ? 1 : 2, now);
+        } else {
+          arcade.onBossRushStageFinished(raw >= 1, now);
+        }
+      } else {
+        Serial.println(F("[CUP-CLI] No active tournament to simulate"));
+      }
+    } else if (arg == "secret") {
+      bool ok = arcade.unlockSecretRoom(now);
+      if (ok) { secretRoom.enter(now); enterState(STATE_SECRET_ROOM); }
+      Serial.printf("[CUP-CLI] secret -> %s (discMask=%u)\n", ok ? "OPENED" : "LOCKED",
+                    (unsigned)arcade.snapshot().secretDiscoverMask);
+    } else if (arg == "claim") {
+      bool ok = arcade.claimHiddenModChallenge(now);
+      Serial.printf("[CUP-CLI] challenge claim -> %s\n", ok ? "CLAIMED +75XP" : "SKIPPED/LOCKED");
+    } else if (arg == "compat") {
+      Serial.printf("[CUP-COMPAT] Flappy+Rev=%d Pong+Rev=%d React+Spd=%d Pong+OneLife=%d\n",
+                    ArcadeMod::isModifierCompatibleWithGame(GAME_FLAPPY, ArcadeMod::MOD_REVERSE) ? 1 : 0,
+                    ArcadeMod::isModifierCompatibleWithGame(GAME_PONG, ArcadeMod::MOD_REVERSE) ? 1 : 0,
+                    ArcadeMod::isModifierCompatibleWithGame(GAME_REACTION, ArcadeMod::MOD_SPEED) ? 1 : 0,
+                    ArcadeMod::isModifierCompatibleWithGame(GAME_PONG, ArcadeMod::MOD_ONE_LIFE) ? 1 : 0);
+    } else {
+      ArcadeMod::ArcadeSnapshot as = arcade.snapshot();
+      Serial.printf("[CUP-CLI] rank=%s 3R=%u 5R=%u brSec=%u cups=%u mod=%s sec=%d(m=%u) chal=%d\n",
+                    ArcadeMod::tournamentRankTitle(max(as.bestScore3R, as.bestScore5R)),
+                    (unsigned)as.bestScore3R, (unsigned)as.bestScore5R, (unsigned)as.bestBossRushSec,
+                    (unsigned)as.cupsCompleted, ArcadeMod::modifierName(as.selectedMod),
+                    as.secretUnlocked ? 1 : 0, (unsigned)as.secretDiscoverMask, as.challengeDone ? 1 : 0);
+    }
+    return;
+  }
+  if (cmd == "world" || cmd.startsWith("world ")) {
+    String arg = (cmd.length() > 6) ? cmd.substring(6) : "status";
+    arg.trim(); arg.toLowerCase();
+    uint32_t now = millis();
+    if (arg == "map") {
+      world.enterMap();
+      enterState(STATE_WORLD);
+    } else if (arg == "interact") {
+      bool disc = world.interactCurrentArea(now);
+      Serial.printf("[WORLD-CLI] interact area='%s' discovered=%d secrets=%u/5\n",
+                    WorldMod::areaName(world.currentArea()), disc ? 1 : 0,
+                    (unsigned)world.snapshot().discoveryCount);
+    } else if (arg == "save") {
+      bool wrote = world.flushIfDirty(now);
+      WorldMod::WorldSnapshot ws = world.snapshot();
+      Serial.printf("[WORLD-CLI] save -> %s (area='%s' sec=%u/5 dirty=%d writes=%lu)\n",
+                    wrote ? "WROTE" : "SKIPPED (clean)", WorldMod::areaName(ws.currentArea),
+                    (unsigned)ws.discoveryCount, ws.dirty ? 1 : 0, (unsigned long)ws.nvsWriteCount);
+    } else if (arg == "json") {
+      char buf[WebCompanion::WORLD_JSON_BUF_SIZE];
+      int len = webUI.formatWorldJson(buf, sizeof(buf));
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[WORLD-JSON] buf=%u len=%d truncated=%s\n%s\n",
+                    (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+    } else if (arg.startsWith("visit ")) {
+      int32_t id = arg.substring(6).toInt();
+      bool ok = world.visitAreaStrict(id, now);
+      if (ok) enterState(STATE_WORLD);
+      Serial.printf("[WORLD-CLI] visit(%ld) -> %s\n", (long)id, ok ? "VISITING" : "REJECTED/LOCKED");
+    } else {
+      WorldMod::WorldSnapshot ws = world.snapshot();
+      Serial.printf("[WORLD-CLI] area='%s' unl=%u/5 vis=%u/5 sec=%u/5 visits=%u inter=%u dirty=%d writes=%lu\n",
+                    WorldMod::areaName(ws.currentArea), (unsigned)ws.unlockedCount,
+                    (unsigned)WorldMod::countAreaBits(ws.visitedMask), (unsigned)ws.discoveryCount,
+                    (unsigned)ws.totalVisits, (unsigned)ws.totalInteractions,
+                    ws.dirty ? 1 : 0, (unsigned long)ws.nvsWriteCount);
+    }
+    return;
+  }
+  if (cmd == "boss" || cmd.startsWith("boss ")) {
+    String arg = (cmd.length() > 5) ? cmd.substring(5) : "status";
+    arg.trim(); arg.toLowerCase();
+    uint32_t now = millis();
+    if (arg == "ui") {
+      boss.enterHub();
+      enterState(STATE_BOSS);
+    } else if (arg == "save") {
+      bool wrote = boss.flushIfDirty(now);
+      BossMod::BossSnapshot bs = boss.snapshot();
+      Serial.printf("[BOSS-CLI] save -> %s (cleared=%u/3 wins=%u dirty=%d writes=%lu)\n",
+                    wrote ? "WROTE" : "SKIPPED (clean)", (unsigned)bs.clearedCount,
+                    (unsigned)bs.totalWins, bs.dirty ? 1 : 0, (unsigned long)bs.nvsWriteCount);
+    } else if (arg == "json") {
+      char buf[WebCompanion::BOSS_JSON_BUF_SIZE];
+      int len = webUI.formatBossJson(buf, sizeof(buf));
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[BOSS-JSON] buf=%u len=%d truncated=%s\n%s\n",
+                    (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+    } else if (arg.startsWith("start ")) {
+      int32_t id = arg.substring(6).toInt();
+      bool ok = boss.startBossStrict(id, now);
+      if (ok) enterState(STATE_BOSS);
+      Serial.printf("[BOSS-CLI] start(%ld) -> %s\n", (long)id, ok ? "STARTED" : "REJECTED/LOCKED");
+    } else if (arg.startsWith("win ")) {
+      int32_t id = arg.substring(4).toInt();
+      bool ok = boss.debugForceVictory(id, now);
+      if (ok) enterState(STATE_BOSS);
+      Serial.printf("[BOSS-CLI] win(%ld) -> %s\n", (long)id, ok ? "OK" : "REJECTED/LOCKED");
+    } else if (arg == "lose") {
+      boss.debugForceDefeat(now);
+      enterState(STATE_BOSS);
+    } else {
+      BossMod::BossSnapshot bs = boss.snapshot();
+      Serial.printf("[BOSS-CLI] title=%s cleared=%u/3 defMask=%u unlMask=%u wins=%u att=%u combo=x%u dirty=%d writes=%lu\n",
+                    BossMod::rankTitleForMask(bs.defeatedMask), (unsigned)bs.clearedCount,
+                    (unsigned)bs.defeatedMask, (unsigned)bs.unlockedMask,
+                    (unsigned)bs.totalWins, (unsigned)bs.totalAttempts,
+                    (unsigned)bs.bestCombo, bs.dirty ? 1 : 0, (unsigned long)bs.nvsWriteCount);
+    }
+    return;
+  }
+  if (cmd == "net" || cmd.startsWith("net ")) {
+    String arg = (cmd.length() > 4) ? cmd.substring(4) : "status";
+    arg.trim(); arg.toLowerCase();
+    if (arg == "disc") {
+      wifiMgr.forceDisconnectForTest();
+    } else if (arg == "off") {
+      wifiMgr.setOfflineMode(true);
+    } else if (arg == "on") {
+      wifiMgr.setOfflineMode(false);
+    } else if (arg == "recon") {
+      wifiMgr.startPriorityScanAndConnect();
+    } else if (arg == "ap") {
+      if (wifiMgr.isPortalOpen()) wifiMgr.stopPortal();
+      else                        wifiMgr.startPortal(true);
+    } else if (arg == "ble") {
+      Serial.printf("[NET-BLE] %s ('%s')\n", music.isConnected() ? "CONNECTED" : "ADVERTISING", BLE_DEVICE_NAME);
+    } else {
+      WifiMod::WifiStatusInfo wi = wifiMgr.getInfo();
+      Serial.printf("[NET] WiFi=%s SSID='%s' IP=%s RSSI=%d reconn=%u err=%u | mDNS=%s(rec=%u) | BLE=%s | heap=%lu maxBlk=%lu minFree=%lu\n",
+                    WifiMod::stateName(wi.state), wi.activeSsid, wi.ipStr, (int)wi.rssi,
+                    (unsigned)wi.reconnectCount, (unsigned)wi.lastDisconnectReason,
+                    webUI.isMdnsRunning() ? "UP" : "PAUSED", (unsigned)webUI.mdnsRecoveryCount(),
+                    music.isConnected() ? "CONNECTED" : "ADVERTISING",
+                    (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap(),
+                    (unsigned long)ESP.getMinFreeHeap());
+    }
+    return;
+  }
+  if (cmd.startsWith("gctrl ")) {
+    String a = cmd.substring(6); a.trim(); a.toLowerCase();
+    bool ok = false;
+    const char* msg = onWebGameCtrl(a.c_str(), ok);
+    Serial.printf("[GCTRL] %s -> %s (%s)\n", a.c_str(), ok ? "OK" : "REJECTED", msg);
+    return;
+  }
+  if (cmd == "conflict") {
+    const char* rDisrupt = checkWebRemoteAllowed(false);
+    const char* rInGame  = checkWebRemoteAllowed(true);
+    Serial.printf("[CONFLICT] disrupt=%s | inGameCtrl=%s | paused=%d | state=%d\n",
+                  rDisrupt ? rDisrupt : "ALLOW(200)",
+                  rInGame  ? rInGame  : "ALLOW(200)",
+                  isWebGamePaused() ? 1 : 0, (int)appState);
+    return;
+  }
+  if (cmd == "records") {
+    recordsPage = 0;
+    enterState(STATE_RECORDS);
+    return;
+  }
+  if (cmd == "jsoncheck") {
+    char buf[WebCompanion::STATUS_JSON_BUF_SIZE];
+    int len = webUI.formatStatusJson(buf, sizeof(buf));
+    bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+    Serial.printf("[JSON] buf=%u len=%d maxSeen=%u truncated=%s\n%s\n",
+                  (unsigned)sizeof(buf), len, (unsigned)webUI.maxObservedJsonLen(),
+                  trunc ? "YES" : "NO", buf);
+    return;
+  }
+  if (cmd == "reboot") {
+    Serial.println(F("[SYS] Rebooting ESP32-C3..."));
+    Serial.flush();
+    delay(80);
+    ESP.restart();
     return;
   }
   if (cmd.length() == 1) {
@@ -736,7 +1963,27 @@ void handleSerial() {
 // ============================================================================
 // Pet Mode (4-tap Music shortcut REMOVED -> restores classic playful reactions!)
 // ============================================================================
-void updatePetMode(const TouchEvents& ev, float dt, uint32_t nowMs) {
+void updatePetMode(const TouchEvents& ev, const ButtonEvents& btn, float dt, uint32_t nowMs) {
+  // Wake from Quick Sleep on any touch or GPIO5 button press!
+  if (quickSleepMode) {
+    if (ev.tap || ev.pressed || btn.shortPress || btn.pressed) {
+      setQuickSleep(false);
+    }
+    eyes.update(dt, nowMs);
+    eyes.draw(oled, nowMs, 0.0f, false);
+    BatteryMod::BatteryUi::drawMiniBar(oled, 1, 1, battery.telemetry(), nowMs);
+    drawTopRightStatusIcons(oled, wifiMgr.state(), music.isConnected(), nowMs);
+    oled.display();
+    return;
+  }
+
+  // GPIO5 short press on Home Screen -> opens existing Media Control screen!
+  if (btn.shortPress) {
+    sound.play(SFX_MENU_OPEN);
+    enterState(STATE_MUSIC);
+    return;
+  }
+
   if (ev.exitHold) {
     wasCuddling = false;
     sound.play(SFX_MENU_OPEN);
@@ -751,6 +1998,9 @@ void updatePetMode(const TouchEvents& ev, float dt, uint32_t nowMs) {
     petCuddles++;
     petLove = min<uint8_t>(100, petLove + 5);
     prefs.putUInt("cuddles", petCuddles);
+    evolution.awardEvent(EvolutionMod::XP_EVT_CUDDLE, nowMs);
+    progression.onPetInteraction(nowMs);
+    personality.rememberCuddle(nowMs);
     setRobotEmotion(EMO_LOVE, true, 0);
     nextAutoMoodMs = nowMs + 10000;
   }
@@ -764,6 +2014,9 @@ void updatePetMode(const TouchEvents& ev, float dt, uint32_t nowMs) {
   }
 
   if (ev.tap) {
+    if (custom.isSecretActive()) {
+      custom.dismissSecret(nowMs);
+    }
     activeMainAnim = ANIM_EMOTION;
     eyes.setScene(SCENE_NONE);
     if (ev.rapidTapCount >= 5) {
@@ -775,36 +2028,82 @@ void updatePetMode(const TouchEvents& ev, float dt, uint32_t nowMs) {
       setRobotEmotion(EMO_WINK, true, 1800);
     } else {
       petLove = min<uint8_t>(100, petLove + 1);
-      if (eyes.getEmotion() == EMO_SLEEPY) setRobotEmotion(EMO_SURPRISED, true, 1500);
-      else                                 setRobotEmotion(EMO_HAPPY, true, 2600);
+      evolution.awardEvent(EvolutionMod::XP_EVT_PET_TAP, nowMs);
+      progression.onPetInteraction(nowMs);
+      PersonalityMod::PersonalityReaction pr =
+        personality.react(PersonalityMod::PCTX_USER_TAP, nowMs, isLateNightHour());
+      setRobotEmotion(pr.emotion, false, pr.holdMs);
+      if (pr.sfx != SFX_NONE) sound.play(pr.sfx);
     }
-    nextAutoMoodMs = nowMs + 9000;
+    nextAutoMoodMs = nowMs + personality.scaleIdleDurationMs(9000);
   }
 
   if (moodReturnMs != 0 && nowMs >= moodReturnMs && !ev.down) {
     moodReturnMs = 0;
     activeMainAnim = ANIM_EMOTION;
     eyes.setScene(SCENE_NONE);
-    setRobotEmotion(EMO_NORMAL, false);
+    setRobotEmotion(personality.profile().defaultHomeEmotion, false);
   }
 
-  if (settingAutoMood && !ev.down && moodReturnMs == 0 && nowMs >= nextAutoMoodMs) {
-    showcaseIdx = (showcaseIdx + 1) % MAIN_SHOWCASE_LEN;
-    applyMainShowcaseItem(showcaseIdx, nowMs);
+  if (settingAutoMood && !settingLocked && !ev.down && moodReturnMs == 0 && nowMs >= nextAutoMoodMs) {
+    idleTickCounter++;
+    PersonalityMod::PersonalityType pType = personality.active();
+    if (custom.shouldPickAnimalIdle(idleTickCounter, pType)) {
+      AnimalMod::AnimalSceneId ani = custom.chooseIdleAnimalScene(idleTickCounter, pType);
+      animals.setScene(ani);
+      activeMainAnim = ANIM_ANIMAL;
+      nextAutoMoodMs = nowMs + personality.scaleIdleDurationMs(7500);
+      if (ani == AnimalMod::ANIMAL_PENGUIN_WINTER) {
+        progression.onWinterSceneDiscovered(nowMs);
+      }
+    } else {
+      PersonalityMod::PersonalityReaction ir =
+        personality.react(PersonalityMod::PCTX_IDLE_TICK, nowMs, isLateNightHour());
+      nextAutoMoodMs = nowMs + personality.scaleIdleDurationMs(ir.holdMs ? ir.holdMs : 4500);
+      if (ir.preferScene && ir.scene != SCENE_NONE) {
+        activeMainAnim = ANIM_SCENE;
+        eyes.setScene(ir.scene);
+      } else {
+        activeMainAnim = ANIM_EMOTION;
+        eyes.setScene(SCENE_NONE);
+        setRobotEmotion(ir.emotion, !personality.profile().subtleFeedback);
+      }
+    }
   }
+
+  // Evaluate local Secret Surprise Events strictly on Home Pet Mode when safe!
+  bool safeForSecrets = (!quickSleepMode && !wasCuddling && activeMainAnim != ANIM_ANIMAL);
+  custom.updateSecrets(nowMs, safeForSecrets);
 
   float menuProg = (ev.down && ev.heldMs > 850)
     ? constrain((float)(ev.heldMs - 850) / (float)(TOUCH_EXIT_HOLD_MS - 850), 0.0f, 1.0f)
     : 0.0f;
 
-  // Render ONLY Home Screen Emotions & Cute Scenes on the Main Screen (zero heap!)
-  eyes.update(dt, nowMs);
-  eyes.draw(oled, nowMs, menuProg, false);
+  // Render Home Screen (Emotions, Cute Scenes, or Animal Idle) + Customization Overlays (zero heap!)
+  if (activeMainAnim == ANIM_ANIMAL) {
+    animals.update(dt, nowMs);
+    animals.render(oled, nowMs, false);
+    if (menuProg > 0.02f) {
+      int16_t barW = (int16_t)roundf(menuProg * 84.0f);
+      oled.fillRect(20, 0, 88, 9, SSD1306_BLACK);
+      oled.drawRect(21, 1, 86, 7, SSD1306_WHITE);
+      if (barW > 0) oled.fillRect(22, 2, barW, 5, SSD1306_WHITE);
+    }
+  } else {
+    eyes.update(dt, nowMs);
+    eyes.draw(oled, nowMs, menuProg, false);
+    custom.renderHomeOverlays(oled, activeMainAnim == ANIM_EMOTION, nowMs);
+  }
 
   // Keep compact Battery mini-bar & top-right Wi-Fi + BLE icons anchored cleanly!
   BatteryMod::BatteryUi::drawMiniBar(oled, 1, 1, battery.telemetry(), nowMs);
-  drawTopRightStatusIcons(oled, WiFi.status() == WL_CONNECTED, music.isConnected());
+  drawTopRightStatusIcons(oled, wifiMgr.state(), music.isConnected(), nowMs);
   BatteryMod::BatteryUi::drawLowOverlayIfNeeded(oled, battery.telemetry(), nowMs);
+  drawConnectivityToastIfActive(oled, nowMs);
+  if (!progression.hasActiveToast(nowMs)) {
+    personality.drawCaptionIfActive(oled, nowMs);
+  }
+  progressionUI.drawToastIfActive(oled, nowMs);
   oled.display();
 }
 
@@ -819,8 +2118,17 @@ void setup() {
   settingAutoMood = prefs.getBool("automood", true);
   settingDimMode  = prefs.getBool("dim", false);
   petCuddles      = prefs.getUInt("cuddles", 0);
+  if (prefs.isKey("fav_track")) {
+    int32_t savedFav = prefs.getInt("fav_track", (int32_t)Lyrics::DEFAULT_PLAYLIST_IDX);
+    if (!Lyrics::isValidPlaylistIndex(savedFav)) {
+      uint8_t safeIdx = Lyrics::sanitizePersistedIndex(savedFav, Lyrics::DEFAULT_PLAYLIST_IDX);
+      prefs.putInt("fav_track", (int32_t)safeIdx);
+      Serial.printf("[FAV] Boot sanitized invalid fav_track %ld -> %u\n", (long)savedFav, (unsigned)safeIdx);
+    }
+  }
 
   touch.begin();
+  navBtn.begin();
   sound.begin();
   sound.setMuted(prefs.getBool("muted", false));
 
@@ -829,10 +2137,15 @@ void setup() {
   Serial.printf("[HEAP] Post-OLED   : free=%lu maxBlk=%lu\n", (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap());
 
   games.begin(&prefs, &sound);
+  games.setResultCallback(onGame1PResult);
+  games2P.begin(&sound);
+  games2P.setResultCallback(onGame2PResult);
   pomodoro.begin(&sound);
+  pomodoro.setFocusCallback(onPomodoroFocus);
   stopwatch.begin(&sound);
   quotes.begin(&sound);
   tools.begin(&sound);
+  tools.setTempoCallback(applyTempoBpm, activeTempoBpm);
 
   // Initialize BLE first, then Wi-Fi + LwIP, then WebUI so heap packs cleanly!
   music.begin(&sound);
@@ -845,6 +2158,7 @@ void setup() {
   lcfg.maxWordsPerChunk     = 4;
   lyrics.begin(lcfg);
 
+  wifiMgr.setStateCallback(onWifiStateChanged);
   wifiMgr.begin(DEFAULT_UTC_OFFSET_SEC);
   wifiUI.begin(&wifiMgr, &sound);
   deskClock.begin(&prefs, &sound, &wifiMgr);
@@ -860,27 +2174,73 @@ void setup() {
   battery.setStateCallback(onBatteryStateChange);
   batteryUI.begin(&battery, &sound);
 
+  evolution.begin();
+  evolution.setLevelUpCallback(onEvolutionLevelUp);
+  evolutionUI.begin(&evolution, &sound);
+
+  personality.begin();
+  personality.setEvolutionContext((uint8_t)evolution.stage(), evolution.level());
+  personality.setChangeCallback(onPersonalityChanged);
+  personalityUI.begin(&personality, &sound);
+  eyes.setEmotion(personality.profile().defaultHomeEmotion);
+
+  progression.begin(&evolution, &personality);
+  progression.setToastCallback(onProgressionToast);
+  progressionUI.begin(&progression, &sound);
+
+  animals.begin();
+  custom.begin(&evolution, &personality);
+  custom.setSecretTriggerCallback(onSecretEventTriggered);
+  customUI.begin(&custom, &sound);
+
+  boss.begin(&sound, &evolution, &personality, &progression);
+  boss.setResultCallback(onBossResultForArcade);
+  world.begin(&sound, &evolution, &personality, &progression, &boss);
+  arcade.begin(&sound, &evolution, &personality, &progression, &boss, &world);
+  secretRoom.begin(&arcade, &sound, &evolution, &personality, &progression, &boss, &world);
+
   WebCompanion::Hooks webHooks;
   webHooks.onMode        = onWebMode;
   webHooks.onEmo         = onWebEmo;
   webHooks.onScene       = onWebScene;
-  webHooks.onTool        = onWebTool;
+  webHooks.onAnimal           = onWebAnimal;
+  webHooks.onBossStart        = onWebBossStart;
+  webHooks.onWorldVisit       = onWebWorldVisit;
+  webHooks.onArcadeStart      = onWebArcadeStart;
+  webHooks.onGameCtrl         = onWebGameCtrl;
+  webHooks.checkRemoteAllowed = checkWebRemoteAllowed;
+  webHooks.onTool             = onWebTool;
+  webHooks.onGame        = onWebGame;
   webHooks.onShowcase    = onWebShowcase;
-  webHooks.isBleOnline   = isWebBleConnected;
-  webHooks.getActiveAnim = getWebActiveAnimName;
-  webHooks.isAutoCycle   = isWebAutoCycle;
-  webUI.begin(&lyrics, &wifiMgr, &battery, webHooks);
+  webHooks.onTempo       = onWebTempo;
+  webHooks.onFav         = onWebFav;
+  webHooks.onSleep       = onWebSleep;
+  webHooks.isBleOnline     = isWebBleConnected;
+  webHooks.getActiveAnim   = getWebActiveAnimName;
+  webHooks.getGameMode     = getWebGameMode;
+  webHooks.getPingPongMode = getWebPingPongMode;
+  webHooks.isAutoCycle     = isWebAutoCycle;
+  webHooks.isLocked      = isWebLocked;
+  webHooks.isQuickSleep  = isWebQuickSleep;
+  webHooks.isGamePaused  = isWebGamePaused;
+  webHooks.getTempoBpm   = getWebTempoBpm;
+  webHooks.getEmo        = getWebEmo;
+  webHooks.getScene      = getWebScene;
+  webHooks.getAnimal     = getWebAnimal;
+  webHooks.getMainKind   = getWebMainKind;
+  webHooks.getHighScore  = getWebHighScore;
+  webUI.begin(&lyrics, &wifiMgr, &battery, &evolution, &personality, &progression, &custom, &boss, &world, &arcade, webHooks);
   Serial.printf("[HEAP] Post-WebUI  : free=%lu maxBlk=%lu\n", (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap());
 
   eyes.draw(oled, millis(), 0.0f, true);
   sound.play(SFX_BOOT);
 
-  nextAutoMoodMs = millis() + 5500;
+  nextAutoMoodMs = millis() + personality.scaleIdleDurationMs(5500);
   lastFrameUs    = micros();
 
   Serial.println(F("\n========================================"));
-  Serial.println(F("  My_mini_agent v0.6 - Ready! (60 FPS)"));
-  Serial.println(F("  Modular wifi/ + lyrics/ + BLE Remote"));
+  Serial.println(F("  DeskBuddy v2.0-P3 - Ready! (60 FPS)"));
+  Serial.println(F("  Visual WebUI Companion + Arcade Cup"));
   Serial.println(F("========================================"));
 }
 
@@ -891,6 +2251,14 @@ void loop() {
   sound.update(nowMs);
   handleSerial();
   battery.update(nowMs);
+  // Safe, rate-limited NVS persistence strictly OUTSIDE 60 FPS render paths!
+  evolution.service(nowMs);
+  personality.service(nowMs);
+  progression.service(nowMs);
+  custom.service(nowMs);
+  boss.service(nowMs);
+  world.service(nowMs);
+  arcade.service(nowMs);
   if (!battery.shouldShutdownHeavyTasks()) {
     wifiMgr.update(nowMs);
     webUI.update();
@@ -901,15 +2269,24 @@ void loop() {
   lastFrameUs = nowUs;
   float dtSec = min(dtUs * 1e-6f, 0.08f);
 
-  TouchEvents ev = touch.update(nowMs);
+  TouchEvents  ev  = touch.update(nowMs);
+  ButtonEvents btn = navBtn.update(nowMs);
+
+  // Device-First Physical Input Priority Tracking (always overrides incoming remote commands!)
+  physicalHeldNow = (ev.down || btn.down);
+  if (physicalHeldNow || ev.tap || ev.selectHold || ev.exitHold || ev.hold800 ||
+      btn.shortPress || btn.hold800) {
+    lastPhysicalInputMs = nowMs;
+    personality.noteUserActivity(nowMs, appState == STATE_PET);
+  }
 
   switch (appState) {
     case STATE_PET:
-      updatePetMode(ev, dtSec, nowMs);
+      updatePetMode(ev, btn, dtSec, nowMs);
       break;
 
     case STATE_MAIN_MENU:
-      if (ev.exitHold) { sound.play(SFX_MENU_BACK); enterState(STATE_PET); break; }
+      if (ev.exitHold || btn.shortPress) { sound.play(SFX_MENU_BACK); enterState(STATE_PET); break; }
       if (ev.tap) {
         menuSel = (menuSel + 1) % MAIN_MENU_COUNT;
         menuAnimOffset = 12.0f;
@@ -922,14 +2299,22 @@ void loop() {
           case 1: enterState(STATE_MUSIC); break;
           case 2: enterState(STATE_WIFI); break;
           case 3: enterState(STATE_BATTERY); break;
-          case 4: enterState(STATE_GAMES_MENU); break;
-          case 5: enterState(STATE_SCENES_MENU); break;
-          case 6: enterState(STATE_POMODORO); break;
-          case 7: enterState(STATE_STOPWATCH); break;
-          case 8: enterState(STATE_CLOCK); break;
-          case 9: enterState(STATE_QUOTES); break;
-          case 10: enterState(STATE_TOOLS_MENU); break;
-          case 11: enterState(STATE_SETTINGS_MENU); break;
+          case 4: enterState(STATE_EVOLUTION); break;
+          case 5: enterState(STATE_PERSONALITY); break;
+          case 6: enterState(STATE_ACHIEVEMENTS); break;
+          case 7: enterState(STATE_MISSIONS); break;
+          case 8: animals.setScene(AnimalMod::ANIMAL_PENGUIN_WINTER); enterState(STATE_ANIMALS); break;
+          case 9: enterState(STATE_CUSTOMIZE); break;
+          case 10: enterState(STATE_GAMES_MODE); break;
+          case 11: enterState(STATE_SCENES_MENU); break;
+          case 12: enterState(STATE_POMODORO); break;
+          case 13: enterState(STATE_STOPWATCH); break;
+          case 14: enterState(STATE_CLOCK); break;
+          case 15: enterState(STATE_QUOTES); break;
+          case 16: enterState(STATE_TOOLS_MENU); break;
+          case 17: enterState(STATE_SETTINGS_MENU); break;
+          case 18: boss.enterHub(); enterState(STATE_BOSS); break;
+          case 19: world.enterMap(); enterState(STATE_WORLD); break;
           default: enterState(STATE_PET); break;
         }
         break;
@@ -938,15 +2323,122 @@ void loop() {
       break;
 
     case STATE_WIFI:
-      if (wifiUI.updateAndDraw(oled, ev, nowMs)) enterState(STATE_MAIN_MENU, 2);
+      if (btn.shortPress || wifiUI.updateAndDraw(oled, ev, nowMs, music.isConnected())) {
+        if (btn.shortPress) sound.play(SFX_MENU_BACK);
+        enterState(STATE_MAIN_MENU, 2);
+      }
       break;
 
     case STATE_BATTERY:
-      if (batteryUI.updateAndDraw(oled, ev, nowMs)) enterState(STATE_MAIN_MENU, 3);
+      if (btn.shortPress || batteryUI.updateAndDraw(oled, ev, nowMs)) {
+        if (btn.shortPress) {
+          if (battery.isMock() && battery.state() == BatteryMod::BATT_CRITICAL_SHUTDOWN) battery.clearMock();
+          sound.play(SFX_MENU_BACK);
+        }
+        enterState(STATE_MAIN_MENU, 3);
+      }
+      break;
+
+    case STATE_EVOLUTION:
+      if (btn.shortPress || evolutionUI.updateAndDraw(oled, ev, nowMs)) {
+        if (btn.shortPress) sound.play(SFX_MENU_BACK);
+        enterState(STATE_MAIN_MENU, 4);
+      }
+      break;
+
+    case STATE_PERSONALITY:
+      if (btn.shortPress || personalityUI.updateAndDraw(oled, ev, nowMs)) {
+        if (btn.shortPress) sound.play(SFX_MENU_BACK);
+        enterState(STATE_MAIN_MENU, 5);
+      }
+      break;
+
+    case STATE_ACHIEVEMENTS:
+      if (btn.shortPress || progressionUI.updateAndDrawAchievements(oled, ev, nowMs)) {
+        if (btn.shortPress) sound.play(SFX_MENU_BACK);
+        enterState(STATE_MAIN_MENU, 6);
+      }
+      break;
+
+    case STATE_MISSIONS:
+      if (btn.shortPress || progressionUI.updateAndDrawMissions(oled, ev, nowMs)) {
+        if (btn.shortPress) sound.play(SFX_MENU_BACK);
+        enterState(STATE_MAIN_MENU, 7);
+      }
+      break;
+
+    case STATE_ANIMALS:
+      if (ev.exitHold || btn.shortPress) { sound.play(SFX_MENU_BACK); enterState(STATE_MAIN_MENU, 8); break; }
+      if (ev.tap) {
+        animals.nextScene();
+        if (animals.activeScene() == AnimalMod::ANIMAL_PENGUIN_WINTER) {
+          progression.onWinterSceneDiscovered(nowMs);
+        }
+        sound.play(SFX_MENU_TICK);
+      }
+      animals.update(dtSec, nowMs);
+      animals.render(oled, nowMs, true);
+      drawTopRightStatusIcons(oled, wifiMgr.state(), music.isConnected(), nowMs);
+      BatteryMod::BatteryUi::drawLowOverlayIfNeeded(oled, battery.telemetry(), nowMs);
+      progressionUI.drawToastIfActive(oled, nowMs);
+      drawAppExitBar(oled, ev);
+      oled.display();
+      break;
+
+    case STATE_CUSTOMIZE:
+      if (btn.shortPress || customUI.updateAndDraw(oled, ev, nowMs)) {
+        if (btn.shortPress) sound.play(SFX_MENU_BACK);
+        enterState(STATE_MAIN_MENU, 9);
+      }
+      break;
+
+    case STATE_BOSS:
+      if (boss.updateAndDraw(oled, ev, btn, dtSec, nowMs)) {
+        enterState(STATE_MAIN_MENU, 18);
+      }
+      break;
+
+    case STATE_WORLD:
+      if (world.updateAndDraw(oled, ev, btn, dtSec, nowMs)) {
+        enterState(STATE_MAIN_MENU, 19);
+      }
+      break;
+
+    case STATE_CHAMPIONSHIP: {
+      uint8_t act = arcade.updateAndDraw(oled, ev, btn, nowMs);
+      if (act == 1) {
+        enterState(STATE_GAMES_MODE, 2);
+      } else if (act == 2) {
+        GameId g = arcade.currentRoundGame1P();
+        ArcadeMod::GameModifier em = arcade.effectiveModifierForRound(g);
+        games.setModifier((uint8_t)em);
+        games.setReactionTag("");
+        games.start(g);
+        enterState(STATE_GAME_PLAY);
+      } else if (act == 3) {
+        Game2PId g2 = arcade.currentRoundGame2P();
+        games2P.setReactionTag("");
+        games2P.start(g2);
+        enterState(STATE_GAME_2P_PLAY);
+      } else if (act == 4) {
+        boss.startBossStrict((int32_t)arcade.currentBossRushStage(), nowMs);
+        enterState(STATE_BOSS);
+      } else if (act == 5) {
+        secretRoom.enter(nowMs);
+        enterState(STATE_SECRET_ROOM);
+      }
+      break;
+    }
+
+    case STATE_SECRET_ROOM:
+      if (secretRoom.updateAndDraw(oled, ev, btn, petCuddles, nowMs)) {
+        arcade.enterHub();
+        enterState(STATE_CHAMPIONSHIP);
+      }
       break;
 
     case STATE_LYRICS:
-      if (ev.exitHold) { sound.play(SFX_MENU_BACK); enterState(STATE_MAIN_MENU, 0); break; }
+      if (ev.exitHold || btn.shortPress) { sound.play(SFX_MENU_BACK); enterState(STATE_MAIN_MENU, 0); break; }
       if (ev.tripleTap) {
         lyrics.cycleTransitionStyle();
         sound.play(SFX_SCORE);
@@ -955,56 +2447,135 @@ void loop() {
         sound.play(SFX_MENU_TICK);
       }
       if (ev.selectHold) {
-        // Cycle built-in sample playlist: Arabic -> English -> Instrumental (Conditional fallback!)
-        bool hasLrc = lyrics.nextSampleTrack();
-        if (!hasLrc) {
-          sound.play(SFX_MENU_BACK);
-          enterState(STATE_PET); // Instrumental track -> Conditional Activation returns to Pet Mode!
-          break;
-        }
+        lyrics.nextSampleTrack();
+        applyTempoBpm(lyrics.tempoBpm());
+        evolution.awardEvent(EvolutionMod::XP_EVT_LYRICS_TRACK, nowMs);
         sound.play(SFX_MENU_SELECT);
       }
-      // Conditional Activation guard: if track no longer has lyrics, return to standard mode!
       if (!lyrics.shouldActivate()) { enterState(STATE_PET); break; }
       lyrics.update(dtSec, nowMs);
       lyrics.render(oled, nowMs, false);
-      drawTopRightStatusIcons(oled, WiFi.status() == WL_CONNECTED, music.isConnected());
+      drawTopRightStatusIcons(oled, wifiMgr.state(), music.isConnected(), nowMs);
       BatteryMod::BatteryUi::drawLowOverlayIfNeeded(oled, battery.telemetry(), nowMs);
       drawAppExitBar(oled, ev);
       oled.display();
       break;
 
     case STATE_MUSIC:
+      if (btn.shortPress) { sound.play(SFX_MENU_BACK); enterState(STATE_PET); break; }
       if (music.updateAndDraw(oled, ev, nowMs)) enterState(STATE_MAIN_MENU, 1);
+      break;
+
+    case STATE_GAMES_MODE: {
+      const uint8_t cnt = 6;
+      if (ev.exitHold || ev.hold800 || btn.shortPress || btn.hold800) {
+        sound.play(SFX_MENU_BACK);
+        enterState(STATE_MAIN_MENU, 10);
+        break;
+      }
+      if (ev.tap) { menuSel = (menuSel + 1) % cnt; sound.play(SFX_MENU_TICK); }
+      if (ev.selectHold) {
+        if (menuSel == 0)      { sound.play(SFX_MENU_SELECT); enterState(STATE_GAMES_MENU, 0); }
+        else if (menuSel == 1) { sound.play(SFX_MENU_SELECT); enterState(STATE_GAMES_2P_MENU, 0); }
+        else if (menuSel == 2) { sound.play(SFX_MENU_SELECT); arcade.enterHub(); enterState(STATE_CHAMPIONSHIP); }
+        else if (menuSel == 3) { sound.play(SFX_MENU_SELECT); boss.enterHub(); enterState(STATE_BOSS); }
+        else if (menuSel == 4) { sound.play(SFX_MENU_SELECT); recordsPage = 0; enterState(STATE_RECORDS); }
+        else                   { sound.play(SFX_MENU_BACK);   enterState(STATE_MAIN_MENU, 10); }
+        break;
+      }
+      drawListMenu("ARCADE CENTER", cnt, ev, gamesModeLabel);
+      break;
+    }
+
+    case STATE_RECORDS:
+      if (ev.exitHold || btn.shortPress) { sound.play(SFX_MENU_BACK); enterState(STATE_GAMES_MODE, 4); break; }
+      // Hidden Physical Easter Egg: triple-tap G4 on Records Page 3 to discover Secret Vault!
+      if (recordsPage == 2 && ev.tripleTap && arcade.canUnlockSecretRoom()) {
+        arcade.unlockSecretRoom(nowMs);
+        secretRoom.enter(nowMs);
+        enterState(STATE_SECRET_ROOM);
+        break;
+      }
+      if (ev.tap) { recordsPage = (recordsPage + 1) % 3; sound.play(SFX_MENU_TICK); }
+      drawRecordsScreen(ev, nowMs);
       break;
 
     case STATE_GAMES_MENU: {
       const uint8_t cnt = GAME_COUNT + 1;
-      if (ev.exitHold) { sound.play(SFX_MENU_BACK); enterState(STATE_MAIN_MENU, 4); break; }
+      if (ev.exitHold || btn.shortPress) { sound.play(SFX_MENU_BACK); enterState(STATE_GAMES_MODE, 0); break; }
       if (ev.tap)      { menuSel = (menuSel + 1) % cnt; sound.play(SFX_MENU_TICK); }
       if (ev.selectHold) {
         if (menuSel < GAME_COUNT) {
-          sound.play(SFX_MENU_SELECT);
+          PersonalityMod::PersonalityReaction gr =
+            personality.react(PersonalityMod::PCTX_GAME_ENTER, nowMs, isLateNightHour());
+          sound.play((gr.sfx != SFX_NONE) ? gr.sfx : SFX_MENU_SELECT);
           petFun = min<uint8_t>(100, petFun + 8);
+          evolution.awardEvent(EvolutionMod::XP_EVT_GAME_PLAYED, nowMs);
+          progression.onGameStarted(false, (uint8_t)menuSel, nowMs);
+          games.setModifier((uint8_t)arcade.effectiveModifierForRound((GameId)menuSel));
+          games.setReactionTag("");
           games.start((GameId)menuSel);
           enterState(STATE_GAME_PLAY);
         } else {
           sound.play(SFX_MENU_BACK);
-          enterState(STATE_MAIN_MENU, 4);
+          enterState(STATE_GAMES_MODE, 0);
         }
         break;
       }
-      drawListMenu("GAMES ARCADE", cnt, ev, gamesMenuLabel);
+      drawListMenu("1P SOLO ARCADE", cnt, ev, gamesMenuLabel);
       break;
     }
 
     case STATE_GAME_PLAY:
-      if (games.updateAndDraw(oled, ev, dtSec, nowMs)) enterState(STATE_GAMES_MENU, 0);
+      if (games.updateAndDraw(oled, ev, btn, dtSec, nowMs)) {
+        if (arcade.isTournamentActive()) {
+          arcade.cancelTournament();
+          enterState(STATE_CHAMPIONSHIP);
+        } else {
+          enterState(STATE_GAMES_MENU, 0);
+        }
+      }
+      break;
+
+    case STATE_GAMES_2P_MENU: {
+      const uint8_t cnt = GAME2P_COUNT + 1;
+      if (ev.exitHold || btn.shortPress) { sound.play(SFX_MENU_BACK); enterState(STATE_GAMES_MODE, 1); break; }
+      if (ev.tap)      { menuSel = (menuSel + 1) % cnt; sound.play(SFX_MENU_TICK); }
+      if (ev.selectHold) {
+        if (menuSel < GAME2P_COUNT) {
+          PersonalityMod::PersonalityReaction gr =
+            personality.react(PersonalityMod::PCTX_GAME_ENTER, nowMs, isLateNightHour());
+          sound.play((gr.sfx != SFX_NONE) ? gr.sfx : SFX_MENU_SELECT);
+          petFun = min<uint8_t>(100, petFun + 10);
+          evolution.awardEvent(EvolutionMod::XP_EVT_GAME_PLAYED, nowMs);
+          progression.onGameStarted(true, (uint8_t)menuSel, nowMs);
+          games2P.setReactionTag("");
+          games2P.start((Game2PId)menuSel);
+          enterState(STATE_GAME_2P_PLAY);
+        } else {
+          sound.play(SFX_MENU_BACK);
+          enterState(STATE_GAMES_MODE, 1);
+        }
+        break;
+      }
+      drawListMenu("2P VERSUS DUEL", cnt, ev, games2PMenuLabel);
+      break;
+    }
+
+    case STATE_GAME_2P_PLAY:
+      if (games2P.updateAndDraw(oled, ev, btn, dtSec, nowMs)) {
+        if (arcade.isTournamentActive()) {
+          arcade.cancelTournament();
+          enterState(STATE_CHAMPIONSHIP);
+        } else {
+          enterState(STATE_GAMES_2P_MENU, 0);
+        }
+      }
       break;
 
     case STATE_SCENES_MENU: {
-      const uint8_t cnt = SCENE_COUNT; // 18 scenes + "< Back"
-      if (ev.exitHold) { sound.play(SFX_MENU_BACK); enterState(STATE_MAIN_MENU, 5); break; }
+      const uint8_t cnt = SCENE_COUNT;
+      if (ev.exitHold || btn.shortPress) { sound.play(SFX_MENU_BACK); enterState(STATE_MAIN_MENU, 11); break; }
       if (ev.tap)      { menuSel = (menuSel + 1) % cnt; sound.play(SFX_MENU_TICK); }
       if (ev.selectHold) {
         if (menuSel < SCENE_COUNT - 1) {
@@ -1013,7 +2584,7 @@ void loop() {
           enterState(STATE_SCENE_PLAY);
         } else {
           sound.play(SFX_MENU_BACK);
-          enterState(STATE_MAIN_MENU, 5);
+          enterState(STATE_MAIN_MENU, 11);
         }
         break;
       }
@@ -1022,7 +2593,7 @@ void loop() {
     }
 
     case STATE_SCENE_PLAY: {
-      if (ev.exitHold) { sound.play(SFX_MENU_BACK); enterState(STATE_SCENES_MENU, 0); break; }
+      if (ev.exitHold || btn.shortPress) { sound.play(SFX_MENU_BACK); enterState(STATE_SCENES_MENU, 0); break; }
       if (ev.tap) {
         uint8_t nextS = ((uint8_t)eyes.getScene() % (SCENE_COUNT - 1)) + 1;
         eyes.setScene((ActivityScene)nextS);
@@ -1033,7 +2604,7 @@ void loop() {
         : 0.0f;
       eyes.update(dtSec, nowMs);
       eyes.draw(oled, nowMs, prog, false);
-      drawTopRightStatusIcons(oled, WiFi.status() == WL_CONNECTED, music.isConnected());
+      drawTopRightStatusIcons(oled, wifiMgr.state(), music.isConnected(), nowMs);
       BatteryMod::BatteryUi::drawLowOverlayIfNeeded(oled, battery.telemetry(), nowMs);
       oled.display();
       break;
@@ -1041,17 +2612,19 @@ void loop() {
 
     case STATE_TOOLS_MENU: {
       const uint8_t cnt = TOOL_COUNT + 1;
-      if (ev.exitHold) { sound.play(SFX_MENU_BACK); enterState(STATE_MAIN_MENU, 10); break; }
+      if (ev.exitHold || btn.shortPress) { sound.play(SFX_MENU_BACK); enterState(STATE_MAIN_MENU, 16); break; }
       if (ev.tap)      { menuSel = (menuSel + 1) % cnt; sound.play(SFX_MENU_TICK); }
       if (ev.selectHold) {
         if (menuSel < TOOL_COUNT) {
           sound.play(SFX_MENU_SELECT);
+          evolution.awardEvent(EvolutionMod::XP_EVT_TOOL_USE, nowMs);
+          progression.onToolUsed((uint8_t)menuSel, nowMs);
           tools.setPetStats(petLove, petFun, petCuddles);
           tools.start((ToolId)menuSel);
           enterState(STATE_TOOL_PLAY);
         } else {
           sound.play(SFX_MENU_BACK);
-          enterState(STATE_MAIN_MENU, 10);
+          enterState(STATE_MAIN_MENU, 16);
         }
         break;
       }
@@ -1060,12 +2633,15 @@ void loop() {
     }
 
     case STATE_TOOL_PLAY:
-      if (tools.updateAndDraw(oled, ev, nowMs)) enterState(STATE_TOOLS_MENU, 0);
+      if (btn.shortPress || tools.updateAndDraw(oled, ev, nowMs)) {
+        if (btn.shortPress) { sound.stop(); sound.play(SFX_MENU_BACK); }
+        enterState(STATE_TOOLS_MENU, 0);
+      }
       break;
 
     case STATE_SETTINGS_MENU: {
       const uint8_t cnt = 5;
-      if (ev.exitHold) { sound.play(SFX_MENU_BACK); enterState(STATE_MAIN_MENU, 11); break; }
+      if (ev.exitHold || btn.shortPress) { sound.play(SFX_MENU_BACK); enterState(STATE_MAIN_MENU, 17); break; }
       if (ev.tap)      { menuSel = (menuSel + 1) % cnt; sound.play(SFX_MENU_TICK); }
       if (ev.selectHold) {
         if (menuSel == 0) {
@@ -1086,7 +2662,7 @@ void loop() {
           sound.play(SFX_WIN);
         } else {
           sound.play(SFX_MENU_BACK);
-          enterState(STATE_MAIN_MENU, 11);
+          enterState(STATE_MAIN_MENU, 17);
           break;
         }
       }
@@ -1095,19 +2671,31 @@ void loop() {
     }
 
     case STATE_POMODORO:
-      if (pomodoro.updateAndDraw(oled, ev, nowMs)) enterState(STATE_MAIN_MENU, 6);
+      if (btn.shortPress || pomodoro.updateAndDraw(oled, ev, nowMs)) {
+        if (btn.shortPress) sound.play(SFX_MENU_BACK);
+        enterState(STATE_MAIN_MENU, 12);
+      }
       break;
 
     case STATE_STOPWATCH:
-      if (stopwatch.updateAndDraw(oled, ev, nowMs)) enterState(STATE_MAIN_MENU, 7);
+      if (btn.shortPress || stopwatch.updateAndDraw(oled, ev, nowMs)) {
+        if (btn.shortPress) sound.play(SFX_MENU_BACK);
+        enterState(STATE_MAIN_MENU, 13);
+      }
       break;
 
     case STATE_CLOCK:
-      if (deskClock.updateAndDraw(oled, ev, nowMs)) enterState(STATE_MAIN_MENU, 8);
+      if (btn.shortPress || deskClock.updateAndDraw(oled, ev, nowMs)) {
+        if (btn.shortPress) sound.play(SFX_MENU_BACK);
+        enterState(STATE_MAIN_MENU, 14);
+      }
       break;
 
     case STATE_QUOTES:
-      if (quotes.updateAndDraw(oled, ev, nowMs)) enterState(STATE_MAIN_MENU, 9);
+      if (btn.shortPress || quotes.updateAndDraw(oled, ev, nowMs)) {
+        if (btn.shortPress) sound.play(SFX_MENU_BACK);
+        enterState(STATE_MAIN_MENU, 15);
+      }
       break;
   }
 }

@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DeskBuddy Companion</title>
+<style>/*__INLINE_CSS__*/</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- ==================== 1. DEVICE INFORMATION (TOP) ==================== -->
+  <header class="topbar" id="sec-device">
+    <div class="top-row">
+      <div class="brand">
+        <span id="connDot" class="brand-dot"></span>
+        <span>DeskBuddy</span>
+        <span id="evoBadge" class="brand-sub">Baby Bot &middot; Lvl 1</span>
+      </div>
+      <div class="chips">
+        <span id="chipConn" class="chip ok">Synced</span>
+        <span id="chipMode" class="chip cy">Pet</span>
+        <span id="chipPers" class="chip">Playful</span>
+        <span id="chipWifi" class="chip"><span id="sigBars" class="sig"><i></i><i></i><i></i><i></i></span><span id="wifiTxt">Wi-Fi</span></span>
+        <span id="chipBle" class="chip">BLE</span>
+        <span id="chipIp" class="chip mono hidden">--</span>
+        <span id="chipBatt" class="chip hidden">Batt</span>
+        <a class="btn btn-sm" href="/wifi">Wi-Fi Portal</a>
+      </div>
+    </div>
+    <nav class="nav-pills" aria-label="Companion Sections">
+      <a href="#sec-character" class="act">Character</a>
+      <a href="#sec-animations">Animations</a>
+      <a href="#sec-arcade">Arcade</a>
+      <a href="#sec-studio">Studio</a>
+      <a href="#sec-world">World &amp; AI</a>
+      <a href="#sec-progress">Progress</a>
+      <a href="#sec-dj">Lyrics DJ &amp; Tools</a>
+    </nav>
+  </header>
+
+  <!-- ==================== 2. LIVE CHARACTER SHOWCASE ==================== -->
+  <section class="sec" id="sec-character">
+    <div class="hero">
+      <div class="oled-shell">
+        <div class="oled-bar">
+          <span class="mono">SSD1306 128&times;64 LIVE MIRROR</span>
+          <span id="liveModeTag" class="badge mint">LIVE DEVICE</span>
+        </div>
+        <div class="oled-frame">
+          <canvas id="heroCanvas" width="128" height="64"></canvas>
+          <div class="oled-scan"></div>
+        </div>
+        <div id="previewBanner" class="preview-bar hidden">
+          <span id="previewMsg">Previewing changes locally (not yet applied)</span>
+          <div class="actions-row">
+            <button id="btnApplyPreview" class="btn-pri btn-sm" onclick="applyPreview()">Apply to DeskBuddy</button>
+            <button class="btn-sm" onclick="clearPreview()">Reset to Live</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="hero-info">
+        <div>
+          <h1 class="hero-name">
+            <span id="heroTitle">Normal</span>
+            <span id="heroStateBadge" class="badge">Pet Mode</span>
+          </h1>
+          <p class="sec-sub" id="heroSub">Physical controls (GPIO4 Touch &amp; GPIO5 Button) always have priority.</p>
+        </div>
+
+        <div class="meta-grid">
+          <div class="meta-box"><div class="meta-k">Eye Style</div><div id="mEye" class="meta-v">Classic</div></div>
+          <div class="meta-box"><div class="meta-k">Accessory</div><div id="mAcc" class="meta-v">None</div></div>
+          <div class="meta-box"><div class="meta-k">Theme</div><div id="mThm" class="meta-v">Classic</div></div>
+          <div class="meta-box"><div class="meta-k">Personality</div><div id="mPers" class="meta-v">Playful</div></div>
+        </div>
+
+        <div class="xp-wrap">
+          <div class="xp-top">
+            <span id="xpStage">Baby Bot &middot; Level 1</span>
+            <span id="xpVals" class="mono">0 / 50 XP</span>
+          </div>
+          <div class="bar-track"><div id="xpFill" class="bar-fill" style="width:0%"></div></div>
+        </div>
+
+        <!-- Quick Device Actions (genuinely supported firmware actions only) -->
+        <div>
+          <div class="meta-k" style="margin-bottom:6px">Quick Device Actions</div>
+          <div class="actions-row">
+            <button class="btn-pri btn-sm" onclick="cmd('/api/mode?m=pet')">Home Face</button>
+            <button class="btn-sm" onclick="cmd('/api/mode?m=menu')">Main Menu</button>
+            <button class="btn-sm" onclick="cmd('/api/showcase?a=next')">Next Anim &raquo;</button>
+            <button id="btnAutoCycle" class="btn-sm" onclick="cmd('/api/showcase?a=toggle')">Auto-Cycle</button>
+            <button id="btnLock" class="btn-sm" onclick="cmd('/api/showcase?a=lock')">Lock</button>
+            <button id="btnSleep" class="btn-amber btn-sm" onclick="cmd('/api/power?sleep=toggle')">Quick Sleep</button>
+          </div>
+          <div id="gameCtrlBar" class="actions-row hidden" style="margin-top:6px">
+            <button class="btn-sm" onclick="cmd('/api/game/ctrl?a=pause')">Pause</button>
+            <button class="btn-mint btn-sm" onclick="cmd('/api/game/ctrl?a=resume')">Resume</button>
+            <button class="btn-sm" onclick="cmd('/api/game/ctrl?a=restart')">Restart</button>
+            <button class="btn-coral btn-sm" onclick="cmd('/api/game/ctrl?a=exit')">Exit Game</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 3. ANIMATIONS & EXPRESSIONS GALLERY ==================== -->
+  <section class="sec" id="sec-animations">
+    <div class="sec-head">
+      <div>
+        <h2 class="sec-title">Animations &amp; Expressions Gallery <span id="animCount" class="badge">50 Visuals</span></h2>
+        <p class="sec-sub">Real OLED pixel previews from DeskBuddy's eye engine, cute scenes, and PROGMEM animal sprites.</p>
+      </div>
+    </div>
+    <div id="animTabs" class="tabs"></div>
+    <div id="animGrid" class="grid-cards"></div>
+  </section>
+
+  <!-- ==================== 4. VISUAL ARCADE & GAMES GALLERY ==================== -->
+  <section class="sec" id="sec-arcade">
+    <div class="sec-head">
+      <div>
+        <h2 class="sec-title">Visual Arcade Center <span id="arcRankBadge" class="badge mint">Unranked</span></h2>
+        <p class="sec-sub" id="arcSub">11 Solo Classics &middot; 8 Versus 2P &middot; 3 Bosses &middot; Championships &amp; Modifiers</p>
+      </div>
+      <div class="actions-row">
+        <button class="btn-sm" onclick="cmd('/api/mode?m=games')">Open OLED Arcade</button>
+        <button id="btnSecretVault" class="btn-amber btn-sm" onclick="cmd('/api/mode?m=secret')">Secret Vault</button>
+      </div>
+    </div>
+    <div id="arcadeTabs" class="tabs">
+      <button class="tab act" data-atab="1p" onclick="setArcadeTab('1p')">1P Solo (11)</button>
+      <button class="tab" data-atab="2p" onclick="setArcadeTab('2p')">2P Versus (8)</button>
+      <button class="tab" data-atab="boss" onclick="setArcadeTab('boss')">Boss Arena (3)</button>
+      <button class="tab" data-atab="cup" onclick="setArcadeTab('cup')">Tournaments (4)</button>
+      <button class="tab" data-atab="mod" onclick="setArcadeTab('mod')">Modifiers (7)</button>
+    </div>
+    <div id="arcadeGrid" class="grid-games"></div>
+  </section>
+
+  <!-- ==================== 5. THEMES & CUSTOMIZATION STUDIO ==================== -->
+  <section class="sec" id="sec-studio">
+    <div class="sec-head">
+      <div>
+        <h2 class="sec-title">Themes &amp; Customization Studio <span id="studioSyncBadge" class="badge">Synced</span></h2>
+        <p class="sec-sub">Preview themes, accessories, eye styles, and scenes live on DeskBuddy's face before applying.</p>
+      </div>
+    </div>
+    <div class="studio-box">
+      <div id="studioTabs" class="tabs">
+        <button class="tab act" data-stab="thm" onclick="setStudioTab('thm')">Themes (5)</button>
+        <button class="tab" data-stab="acc" onclick="setStudioTab('acc')">Accessories (6)</button>
+        <button class="tab" data-stab="eye" onclick="setStudioTab('eye')">Eye Styles (5)</button>
+        <button class="tab" data-stab="ani" onclick="setStudioTab('ani')">Animals &amp; Winter (8)</button>
+        <button class="tab" data-stab="idle" onclick="setStudioTab('idle')">Idle &amp; Secrets</button>
+      </div>
+      <div id="studioContent"></div>
+    </div>
+  </section>
+
+  <!-- ==================== 6. REMAINING COMPANION FEATURES ==================== -->
+
+  <!-- 6A. Personality & Living World -->
+  <section class="sec" id="sec-world">
+    <div class="sec-head">
+      <div>
+        <h2 class="sec-title">Personality &amp; Living World <span id="worldSecBadge" class="badge vio">0/5 Secrets</span></h2>
+        <p class="sec-sub">100% local on-device AI memory, behavioral traits, and 5 discoverable world areas.</p>
+      </div>
+      <button class="btn-sm" onclick="cmd('/api/mode?m=world')">Open World Map</button>
+    </div>
+
+    <div class="cols2" style="margin-bottom:12px">
+      <div class="panel">
+        <h3>Local Personality <span id="persActiveBadge" class="badge">Playful</span></h3>
+        <div id="persCards" class="grid-studio" style="grid-template-columns:repeat(2,minmax(0,1fr))"></div>
+      </div>
+      <div class="panel">
+        <h3>Real On-Device Memory <span id="traitBadge" class="badge mint">Balanced</span></h3>
+        <div id="memStats" class="stat-grid"></div>
+        <div id="memRecent" class="sec-sub" style="margin-top:8px"></div>
+      </div>
+    </div>
+
+    <div id="worldGrid" class="grid-games"></div>
+  </section>
+
+  <!-- 6B. Progression & Statistics -->
+  <section class="sec" id="sec-progress">
+    <div class="sec-head">
+      <div>
+        <h2 class="sec-title">Progression &amp; Statistics <span id="achCountBadge" class="badge mint">0/14 Achievements</span></h2>
+        <p class="sec-sub">Evolution path, daily missions, trophies, and real tournament &amp; boss records.</p>
+      </div>
+      <button class="btn-sm" onclick="cmd('/api/mode?m=records')">OLED Records</button>
+    </div>
+
+    <div class="cols2" style="margin-bottom:12px">
+      <div class="panel">
+        <h3>Daily Missions <span id="msnCountBadge" class="badge">0/3</span></h3>
+        <div id="msnList">Loading missions...</div>
+      </div>
+      <div class="panel">
+        <h3>Championship &amp; Boss Records <span id="bossRankBadge" class="badge amber">Rookie</span></h3>
+        <div id="recStats" class="stat-grid"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3>Achievements <span class="sec-sub" style="margin:0">Unlocked permanently in NVS</span></h3>
+      <div id="achGrid" class="ach-grid"></div>
+    </div>
+  </section>
+
+  <!-- 6C. Lyrics DJ, Fun Tools & System Health -->
+  <section class="sec" id="sec-dj">
+    <div class="sec-head">
+      <div>
+        <h2 class="sec-title">Lyrics DJ, Fun Tools &amp; System</h2>
+        <p class="sec-sub">Local PROGMEM 8-song pack, BPM presets, visual utilities, battery preview, and live ESP32-C3 diagnostics.</p>
+      </div>
+    </div>
+
+    <div class="cols2">
+      <div class="panel">
+        <h3>Lyrics DJ (8 PROGMEM Songs) <span id="lrcNowBadge" class="badge cy">118 BPM</span></h3>
+        <div id="lrcGrid" class="actions-row" style="margin-bottom:8px"></div>
+        <div class="actions-row" style="margin-bottom:8px">
+          <button class="btn-mint btn-sm" onclick="cmd('/api/sample?nav=prev')">&laquo; Prev</button>
+          <button class="btn-mint btn-sm" onclick="cmd('/api/sample?nav=next')">Next &raquo;</button>
+          <button class="btn-mint btn-sm" onclick="cmd('/api/sample?nav=rand')">Random</button>
+          <button class="btn-sm" onclick="cmd('/api/tune?style=0')">Morph</button>
+          <button class="btn-sm" onclick="cmd('/api/tune?style=1')">Slide</button>
+          <button class="btn-sm" onclick="cmd('/api/tune?style=2')">Fade</button>
+        </div>
+        <div class="actions-row">
+          <button class="btn-sm" onclick="cmd('/api/fav?i=0')">Chill DJ</button>
+          <button class="btn-sm" onclick="cmd('/api/fav?i=1')">Club Party</button>
+          <button class="btn-sm" onclick="cmd('/api/fav?i=2')">Focus Desk</button>
+          <button class="btn-sm" onclick="cmd('/api/fav?i=3')">Cozy Sleep</button>
+          <button class="btn-sm" onclick="cmd('/api/tempo?bpm=90')">90 BPM</button>
+          <button class="btn-sm" onclick="cmd('/api/tempo?bpm=118')">118</button>
+          <button class="btn-sm" onclick="cmd('/api/tempo?bpm=140')">140</button>
+          <button class="btn-sm" onclick="cmd('/api/tempo?bpm=165')">165</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>Fun Tools, Desk Modes &amp; System</h3>
+        <div class="actions-row" style="margin-bottom:8px">
+          <button class="btn-sm" onclick="cmd('/api/tool?t=starfield')">3D Starfield</button>
+          <button class="btn-sm" onclick="cmd('/api/tool?t=matrix')">Matrix Rain</button>
+          <button class="btn-sm" onclick="cmd('/api/tool?t=breathe')">Breathing Zen</button>
+          <button class="btn-sm" onclick="cmd('/api/tool?t=jukebox')">Jukebox EQ</button>
+          <button class="btn-mint btn-sm" onclick="cmd('/api/tool?t=pixelart')">Pixel Art</button>
+          <button class="btn-mint btn-sm" onclick="cmd('/api/tool?t=taptempo')">Tap Tempo</button>
+        </div>
+        <div class="actions-row" style="margin-bottom:8px">
+          <button class="btn-sm" onclick="cmd('/api/mode?m=music')">BLE Media</button>
+          <button class="btn-sm" onclick="cmd('/api/mode?m=clock')">Desk Clock</button>
+          <button class="btn-sm" onclick="cmd('/api/mode?m=pomo')">Pomodoro</button>
+          <button class="btn-sm" onclick="cmd('/api/mode?m=stopwatch')">Stopwatch</button>
+          <button class="btn-sm" onclick="cmd('/api/mode?m=quotes')">Quotes</button>
+          <button class="btn-sm" onclick="cmd('/api/mode?m=battery')">Battery Deck</button>
+          <button class="btn-sm" onclick="cmd('/api/wifi/retry')">Retry Wi-Fi</button>
+        </div>
+        <div class="meta-k" style="margin-bottom:4px">Battery OLED Animation Preview (Local Visual Only)</div>
+        <div class="actions-row" style="margin-bottom:8px">
+          <button class="btn-mint btn-sm" onclick="cmd('/api/battery?p=charge')">Charge</button>
+          <button class="btn-mint btn-sm" onclick="cmd('/api/battery?p=full')">Full</button>
+          <button class="btn-coral btn-sm" onclick="cmd('/api/battery?p=low')">Low Warn</button>
+          <button class="btn-sm" onclick="cmd('/api/battery?p=live')">Live ADC</button>
+        </div>
+        <div id="sysDiag" class="mono muted" style="font-size:11px">Waiting for telemetry...</div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- ==================== GAME / BOSS DETAIL MODAL ==================== -->
+<div id="gameModal" class="modal-bg hidden" onclick="if(event.target===this)closeModal()">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="gmTitle">Game</h3>
+      <button class="btn-sm" onclick="closeModal()">&times;</button>
+    </div>
+    <div class="oled-frame"><canvas id="gmCanvas" width="128" height="64"></canvas><div class="oled-scan"></div></div>
+    <div id="gmBadges" class="actions-row"></div>
+    <p id="gmDesc" class="sec-sub" style="margin:0;color:var(--txt)"></p>
+    <div id="gmMeta" class="stat-grid"></div>
+    <div id="gmCompat" class="sec-sub"></div>
+    <div class="actions-row" style="justify-content:flex-end">
+      <button class="btn-sm" onclick="closeModal()">Close</button>
+      <button id="gmLaunchBtn" class="btn-pri">Launch on DeskBuddy</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>/*__INLINE_SPRITES__*/</script>
+<script>/*__INLINE_JS__*/</script>
+</body>
+</html>

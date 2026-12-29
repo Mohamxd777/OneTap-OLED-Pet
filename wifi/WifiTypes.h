@@ -21,7 +21,9 @@ enum WifiState : uint8_t {
   WIFI_STATE_CONNECTING,
   WIFI_STATE_CONNECTED,
   WIFI_STATE_AP_PORTAL,
-  WIFI_STATE_DISABLED_BATT
+  WIFI_STATE_DISABLED_BATT,
+  WIFI_STATE_RECONNECTING,
+  WIFI_STATE_FAILED
 };
 
 // Power modes controlled by battery/ module (LOW_WARNING / CRITICAL_SHUTDOWN)
@@ -39,6 +41,8 @@ inline const char* stateName(WifiState s) {
     case WIFI_STATE_CONNECTED:     return "CONNECTED";
     case WIFI_STATE_AP_PORTAL:     return "AP_PORTAL";
     case WIFI_STATE_DISABLED_BATT: return "LOW_BATT_OFF";
+    case WIFI_STATE_RECONNECTING:  return "RECONNECTING";
+    case WIFI_STATE_FAILED:        return "FAILED";
     default:                       return "UNKNOWN";
   }
 }
@@ -68,6 +72,7 @@ struct WifiStatusInfo {
   uint8_t       savedCount;
   uint8_t       scanCount;
   uint32_t      nextRetryInMs;
+  uint16_t      reconnectCount;
 };
 
 inline uint8_t rssiToBars(int8_t rssi) {

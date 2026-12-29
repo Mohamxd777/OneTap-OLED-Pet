@@ -1,0 +1,7 @@
+# Python requirements for optional WebUI asset rebuild (`python webui/build_webui.py`)
+# Uses Python 3.8+ standard library only (gzip, json, os, re) — no external pip packages needed.
+#
+# Firmware dependencies (install via Arduino IDE / arduino-cli):
+#   - Platform: esp32:esp32 (v4.0.0)
+#   - Board FQBN: esp32:esp32:nologo_esp32c3_super_mini:CDCOnBoot=cdc,PartitionScheme=huge_app
+#   - Libraries: Adafruit GFX Library, Adafruit SSD1306

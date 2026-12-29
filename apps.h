@@ -159,7 +159,10 @@ inline void drawAppExitBar(Adafruit_SSD1306& oled, const TouchEvents& ev) {
 // ============================================================================
 class PomodoroApp {
 public:
+  using FocusEventCb = void (*)(bool started, bool finished);
+
   void begin(SoundEngine* sfx) { sfx_ = sfx; resetMode(0); }
+  void setFocusCallback(FocusEventCb cb) { focusCb_ = cb; }
 
   void resetMode(uint8_t mode) {
     mode_ = mode % 3; // 0=25m Focus, 1=5m Short, 2=15m Long
@@ -185,6 +188,7 @@ public:
         running_ = !running_;
         lastTickMs_ = nowMs;
         sfx_->play(running_ ? SFX_MENU_SELECT : SFX_MENU_TICK);
+        if (running_ && mode_ == 0 && focusCb_) focusCb_(true, false);
       }
     }
     if (ev.selectHold) {
@@ -200,7 +204,10 @@ public:
         remainMs_ = 0;
         running_  = false;
         done_     = true;
-        if (mode_ == 0) sessions_++;
+        if (mode_ == 0) {
+          sessions_++;
+          if (focusCb_) focusCb_(false, true);
+        }
         sfx_->play(SFX_POMO_DONE);
       } else {
         remainMs_ -= delta;
@@ -252,6 +259,7 @@ private:
   uint32_t remainMs_ = 1500000;
   uint32_t lastTickMs_ = 0;
   uint16_t sessions_ = 0;
+  FocusEventCb focusCb_ = nullptr;
 };
 
 // ============================================================================
@@ -505,6 +513,8 @@ enum ToolId : uint8_t {
   TOOL_STARFIELD,
   TOOL_MATRIX,
   TOOL_PET_STATS,
+  TOOL_PIXEL_ART,
+  TOOL_TAP_TEMPO,
   TOOL_COUNT
 };
 
@@ -517,13 +527,42 @@ inline const char* toolTitle(ToolId t) {
     case TOOL_STARFIELD: return "3D Starfield";
     case TOOL_MATRIX:    return "Matrix Rain";
     case TOOL_PET_STATS: return "Pet Mood Stats";
+    case TOOL_PIXEL_ART: return "Pixel Art";
+    case TOOL_TAP_TEMPO: return "Tap Tempo BPM";
     default:             return "Tool";
   }
 }
 
+// 6 Compact 16x16 PROGMEM Pixel Art Sprites (Zero RAM!)
+static const uint16_t PIXEL_ART_SPRITES[6][16] PROGMEM = {
+  // 0: DeskBuddy Bot
+  {0x0180,0x0180,0x3FFC,0x4002,0x5FF5,0x5815,0x5BD5,0x5815,0x5FF5,0x4002,0x3FFC,0x0FF0,0x1FF8,0x1818,0x1818,0x3C3C},
+  // 1: Space Invader
+  {0x0000,0x0820,0x0440,0x0FE0,0x1DB0,0x3FF8,0x2FF8,0x2828,0x2828,0x06C0,0x0000,0x0000,0x0820,0x1010,0x0000,0x0000},
+  // 2: Pixel Heart
+  {0x0000,0x1C38,0x3E7C,0x7FFE,0x7FFE,0x7FFE,0x7FFE,0x3FFC,0x1FF8,0x0FF0,0x07E0,0x03C0,0x0180,0x0000,0x0000,0x0000},
+  // 3: Vinyl Record
+  {0x07E0,0x1FF8,0x3C3C,0x700E,0x63C6,0xC7E3,0xCE73,0xCC33,0xCC33,0xCE73,0xC7E3,0x63C6,0x700E,0x3C3C,0x1FF8,0x07E0},
+  // 4: Rocket Ship
+  {0x0180,0x03C0,0x07E0,0x0FF0,0x0DB0,0x0FF0,0x0FF0,0x1FF8,0x3FFC,0x3FFC,0x2FF4,0x27E4,0x03C0,0x05A0,0x0990,0x0180},
+  // 5: Crown Trophy
+  {0x0000,0x8181,0xC3C3,0xE7E7,0xFFFF,0xFFFF,0x7FFE,0x3FFC,0x3FFC,0x0FF0,0x03C0,0x03C0,0x0FF0,0x1FF8,0x3FFC,0x0000}
+};
+
+static const char* const PIXEL_ART_NAMES[6] = {
+  "DeskBuddy", "Invader", "Pixel Heart", "DJ Vinyl", "Rocket", "Crown"
+};
+
 class ToolsSuite {
 public:
+  using TempoApplyCb = void (*)(uint16_t bpm);
+
   void begin(SoundEngine* sfx) { sfx_ = sfx; }
+  void setTempoCallback(TempoApplyCb cb, uint16_t initialBpm = 118) {
+    tempoCb_ = cb;
+    tapBpm_  = constrain(initialBpm, 70, 190);
+  }
+  void setCurrentBpm(uint16_t bpm) { tapBpm_ = constrain(bpm, 70, 190); }
 
   void start(ToolId t) {
     active_   = t;
@@ -533,9 +572,11 @@ public:
     diceVal_  = 6;
     isCoin_   = false;
     songIdx_  = 0;
-    if (t == TOOL_JUKEBOX) playSong(0);
+    if (t == TOOL_JUKEBOX)   playSong(0);
     if (t == TOOL_STARFIELD) initStars();
     if (t == TOOL_MATRIX)    initMatrix();
+    if (t == TOOL_PIXEL_ART) { artIdx_ = 0; artInvert_ = false; }
+    if (t == TOOL_TAP_TEMPO) { tapLastMs_ = 0; tapCount_ = 0; tapAppliedMs_ = 0; }
   }
 
   void setPetStats(uint8_t love, uint8_t fun, uint32_t cuddles) {
@@ -625,6 +666,8 @@ public:
       case TOOL_STARFIELD: runStarfield(oled, ev, nowMs); break;
       case TOOL_MATRIX:    runMatrix(oled, ev, nowMs);    break;
       case TOOL_PET_STATS: runPetStats(oled, ev, nowMs);  break;
+      case TOOL_PIXEL_ART: runPixelArt(oled, ev, nowMs);  break;
+      case TOOL_TAP_TEMPO: runTapTempo(oled, ev, nowMs);  break;
       default: break;
     }
     return false;
@@ -848,6 +891,110 @@ private:
     if (WiFi.status() == WL_CONNECTED) oled.print(WiFi.localIP());
     else oled.print(F("WiFi Connecting..."));
 
+    drawAppExitBar(oled, ev);
+    oled.display();
+  }
+
+  // PROGMEM Pixel Art Gallery (Tap=Next sprite, Hold 0.45s=Invert frame, G5/LongHold=Exit)
+  uint8_t artIdx_    = 0;
+  bool    artInvert_ = false;
+
+  void runPixelArt(Adafruit_SSD1306& oled, const TouchEvents& ev, uint32_t nowMs) {
+    if (ev.tap) {
+      artIdx_ = (artIdx_ + 1) % 6;
+      sfx_->play(SFX_MENU_TICK);
+    }
+    if (ev.selectHold) {
+      artInvert_ = !artInvert_;
+      sfx_->play(SFX_SCORE);
+    }
+
+    oled.clearDisplay();
+    oled.setTextColor(SSD1306_WHITE); oled.setTextSize(1);
+    oled.setCursor(2, 1);  oled.print(PIXEL_ART_NAMES[artIdx_]);
+    oled.setCursor(98, 1); oled.printf("%u/6", artIdx_ + 1);
+    oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
+
+    int16_t bob = (int16_t)roundf(sinf(nowMs * 0.006f) * 2.0f);
+    int16_t ox = 48, oy = 16 + bob;
+    if (artInvert_) oled.fillRoundRect(ox - 4, oy - 3, 40, 38, 4, SSD1306_WHITE);
+    else            oled.drawRoundRect(ox - 4, oy - 3, 40, 38, 4, SSD1306_WHITE);
+
+    uint16_t fg = artInvert_ ? SSD1306_BLACK : SSD1306_WHITE;
+    for (uint8_t r = 0; r < 16; r++) {
+      uint16_t row = pgm_read_word(&PIXEL_ART_SPRITES[artIdx_][r]);
+      for (uint8_t c = 0; c < 16; c++) {
+        if (row & (0x8000 >> c)) {
+          oled.fillRect(ox + c * 2, oy + r * 2, 2, 2, fg);
+        }
+      }
+    }
+
+    oled.setCursor(2, 56); oled.print(F("TAP:Next HOLD:Inv"));
+    drawAppExitBar(oled, ev);
+    oled.display();
+  }
+
+  // Interactive Tap Tempo BPM Calculator (integrated into DJ / Visualizer / Rhythm Games!)
+  // Uses GPIO4 tap to calculate rolling BPM; Hold 0.45s applies & flashes confirmation;
+  // GPIO5 short press or 1.45s hold exits cleanly without colliding with rapid taps!
+  TempoApplyCb tempoCb_        = nullptr;
+  uint16_t     tapBpm_         = 118;
+  uint32_t     tapLastMs_      = 0;
+  uint32_t     tapIntervals_[4]= {};
+  uint8_t      tapCount_       = 0;
+  uint32_t     tapFlashMs_     = 0;
+  uint32_t     tapAppliedMs_   = 0;
+
+  void runTapTempo(Adafruit_SSD1306& oled, const TouchEvents& ev, uint32_t nowMs) {
+    if (ev.pressed) {
+      tapFlashMs_ = nowMs;
+      sfx_->play(SFX_TAP);
+      if (tapLastMs_ > 0) {
+        uint32_t dt = nowMs - tapLastMs_;
+        if (dt >= 250 && dt <= 1500) {
+          tapIntervals_[tapCount_ % 4] = dt;
+          tapCount_++;
+          uint8_t n = min<uint8_t>(tapCount_, 4);
+          uint32_t sum = 0;
+          for (uint8_t i = 0; i < n; i++) sum += tapIntervals_[i];
+          uint32_t avg = sum / n;
+          if (avg > 0) {
+            tapBpm_ = (uint16_t)constrain((int)(60000UL / avg), 70, 190);
+            if (tempoCb_) tempoCb_(tapBpm_);
+          }
+        } else if (dt > 1500) {
+          tapCount_ = 0;
+        }
+      }
+      tapLastMs_ = nowMs;
+    }
+
+    if (ev.selectHold) {
+      if (tempoCb_) tempoCb_(tapBpm_);
+      tapAppliedMs_ = nowMs;
+      sfx_->play(SFX_WIN);
+    }
+
+    oled.clearDisplay();
+    oled.setTextColor(SSD1306_WHITE); oled.setTextSize(1);
+    oled.setCursor(2, 1);  oled.print(F("TAP TEMPO DJ"));
+    oled.setCursor(86, 1); oled.print((nowMs - tapAppliedMs_ < 900) ? F("SAVED!") : F("LIVE"));
+    oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
+
+    float beatPeriodMs = 60000.0f / (float)tapBpm_;
+    float phase = fmodf((float)nowMs, beatPeriodMs) / beatPeriodMs;
+    int16_t r = (nowMs - tapFlashMs_ < 110) ? 16 : (8 + (int16_t)((1.0f - phase) * 7.0f));
+    oled.drawCircle(24, 33, r, SSD1306_WHITE);
+    oled.fillCircle(24, 33, 3, SSD1306_WHITE);
+
+    oled.setTextSize(3);
+    oled.setCursor(52, 20);
+    oled.printf("%3u", tapBpm_);
+    oled.setTextSize(1);
+    oled.setCursor(108, 34); oled.print(F("BPM"));
+
+    oled.setCursor(2, 55); oled.print(F("TAP:Beat  G5:Back"));
     drawAppExitBar(oled, ev);
     oled.display();
   }

@@ -11,10 +11,10 @@
 
 namespace Lyrics {
 
-static constexpr uint8_t  MAX_CUES          = 40;
-static constexpr uint8_t  CUE_TEXT_MAX      = 48;  // UTF-8 bytes per chunk/line
-static constexpr uint8_t  TITLE_MAX         = 32;
-static constexpr uint8_t  ARTIST_MAX        = 28;
+static constexpr uint8_t  MAX_CUES          = 24;  // Compact fixed active cue buffer (PROGMEM safe!)
+static constexpr uint8_t  CUE_TEXT_MAX      = 44;  // UTF-8 bytes per chunk/line
+static constexpr uint8_t  TITLE_MAX         = 28;
+static constexpr uint8_t  ARTIST_MAX        = 24;
 static constexpr uint8_t  AUDIO_BAND_COUNT  = 16;
 
 // Offscreen 1-bit lyric canvas dimensions (right stage of 128x64 OLED)
@@ -59,6 +59,7 @@ struct LyricsConfig {
   uint8_t         maxWordsPerChunk     = 4;         // auto-chunk long lines into 2-4 words
   float           audioDecayPerSec     = 4.8f;      // safe decay rate when silent
   uint32_t        djMoveIntervalMs     = 3200;      // how often DJ bot switches groove move
+  uint16_t        tempoBpm             = 118;       // Beat/Tempo preset (90 / 118 / 140 / 165 BPM)
   bool            simulateAudioIfIdle  = true;      // subtle groove beat when no external FFT
 };
 
