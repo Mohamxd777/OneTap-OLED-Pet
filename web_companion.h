@@ -215,8 +215,17 @@ public:
       if (wifi_ && wifi_->isPortalOpen() && !wifi_->isOnline()) {
         server_.send_P(200, "text/html; charset=utf-8", WifiMod::WIFI_PORTAL_HTML);
       } else {
+        char etag[24];
+        snprintf(etag, sizeof(etag), "\"db-%u\"", (unsigned)WEB_UI_GZ_LEN);
+        if (server_.hasHeader("If-None-Match") && server_.header("If-None-Match") == etag) {
+          server_.sendHeader("ETag", etag);
+          server_.sendHeader("Cache-Control", "public, max-age=300");
+          server_.send(304, "text/plain", "");
+          return;
+        }
         server_.sendHeader("Content-Encoding", "gzip");
-        server_.sendHeader("Cache-Control", "no-cache");
+        server_.sendHeader("ETag", etag);
+        server_.sendHeader("Cache-Control", "public, max-age=300");
         server_.send_P(200, "text/html; charset=utf-8",
                        reinterpret_cast<const char*>(WEB_UI_GZ), WEB_UI_GZ_LEN);
       }
@@ -603,6 +612,15 @@ public:
         return;
       }
       const char* name = hooks_.onAnimal ? hooks_.onAnimal((uint8_t)idx) : AnimalMod::animalSceneName((AnimalMod::AnimalSceneId)idx);
+      if (server_.hasArg("j")) {
+        char jb[160];
+        snprintf(jb, sizeof(jb),
+                 "{\"ok\":true,\"msg\":\"Animal Scene -> %s\",\"mainKind\":2,\"emo\":%u,\"scene\":%u,\"ani\":%u,\"activeAnim\":\"%s\"}",
+                 name, (unsigned)(hooks_.getEmo ? hooks_.getEmo() : 0),
+                 (unsigned)(hooks_.getScene ? hooks_.getScene() : 0), (unsigned)idx, name);
+        server_.send(200, "application/json", jb);
+        return;
+      }
       server_.send(200, "text/plain", String("Animal Scene -> ") + name);
     });
 
@@ -663,7 +681,16 @@ public:
       if (rejectIfBusy(false)) return;
       uint8_t e = (uint8_t)server_.arg("e").toInt();
       if (hooks_.onEmo) hooks_.onEmo(e);
-      server_.send(200, "text/plain", String("Face -> ") + emotionName((Emotion)(e % EMO_COUNT)));
+      const char* nm = emotionName((Emotion)(e % EMO_COUNT));
+      if (server_.hasArg("j")) {
+        char jb[160];
+        snprintf(jb, sizeof(jb),
+                 "{\"ok\":true,\"msg\":\"Face -> %s\",\"mainKind\":0,\"emo\":%u,\"scene\":0,\"ani\":%u,\"activeAnim\":\"%s\"}",
+                 nm, (unsigned)(e % EMO_COUNT), (unsigned)(hooks_.getAnimal ? hooks_.getAnimal() : 0), nm);
+        server_.send(200, "application/json", jb);
+        return;
+      }
+      server_.send(200, "text/plain", String("Face -> ") + nm);
     });
 
     server_.on("/api/scene", HTTP_GET, [this]() {
@@ -671,7 +698,17 @@ public:
       if (rejectIfBusy(false)) return;
       uint8_t s = (uint8_t)server_.arg("s").toInt();
       if (hooks_.onScene) hooks_.onScene(s);
-      server_.send(200, "text/plain", String("Scene -> ") + sceneName((ActivityScene)(s % SCENE_COUNT)));
+      const char* nm = sceneName((ActivityScene)(s % SCENE_COUNT));
+      if (server_.hasArg("j")) {
+        char jb[160];
+        snprintf(jb, sizeof(jb),
+                 "{\"ok\":true,\"msg\":\"Scene -> %s\",\"mainKind\":1,\"emo\":%u,\"scene\":%u,\"ani\":%u,\"activeAnim\":\"%s\"}",
+                 nm, (unsigned)(hooks_.getEmo ? hooks_.getEmo() : 0), (unsigned)(s % SCENE_COUNT),
+                 (unsigned)(hooks_.getAnimal ? hooks_.getAnimal() : 0), nm);
+        server_.send(200, "application/json", jb);
+        return;
+      }
+      server_.send(200, "text/plain", String("Scene -> ") + nm);
     });
 
     server_.on("/api/tool", HTTP_GET, [this]() {
@@ -765,8 +802,16 @@ public:
       }
     });
 
+    const char* hdrKeys[1] = { "If-None-Match" };
+    server_.collectHeaders(hdrKeys, 1);
+    server_.enableDelay(false); // Eliminate TCP Nagle + 1ms handleClient delay on ESP32-C3!
     server_.begin();
     started_ = true;
+  }
+
+  // Ultra-fast client service (called post-OLED frame so HTTP never stalls 25ms!)
+  void handleClientFast() {
+    if (started_) server_.handleClient();
   }
 
   // Non-blocking main loop poll (services local HTTP server & clean mDNS recovery)

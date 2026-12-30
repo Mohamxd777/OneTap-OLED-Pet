@@ -1242,13 +1242,17 @@ function renderHeroCanvas(ts){
     }
   }
 
-  // Animate visible Cute Scene & Animal thumbnails ONLY while Animation Gallery page is active!
+  // Animate visible Cute Scene & Animal thumbnails ONLY while Animation Gallery page is active
+  // Throttled to ~15 FPS (66ms) to keep mobile browser taps & Apply buttons ultra-responsive!
   if (pg === 'animations' && S.animCards && S.animCards.length) {
-    for (let i = 0; i < S.animCards.length; i++) {
-      const ac = S.animCards[i];
-      if (!ac.vis) continue;
-      if (ac.kind === 'scene') drawCuteScene(ac.ctx, ac.id, t, thm);
-      else if (ac.kind === 'ani') drawAnimalScene(ac.ctx, ac.id, t);
+    if (!S._lastGalDraw || (ts - S._lastGalDraw) >= 66) {
+      S._lastGalDraw = ts;
+      for (let i = 0; i < S.animCards.length; i++) {
+        const ac = S.animCards[i];
+        if (!ac.vis) continue;
+        if (ac.kind === 'scene') drawCuteScene(ac.ctx, ac.id, t, thm);
+        else if (ac.kind === 'ani') drawAnimalScene(ac.ctx, ac.id, t);
+      }
     }
   }
 
@@ -1318,7 +1322,60 @@ function updateAnimSelectionUi(){
   }
 }
 
+// ===== SINGLE-FLIGHT SERIALIZED ESP32-C3 TRANSPORT QUEUE =====
+// ESP32-C3 WebServer handles 1 client at a time: serializing all requests + giving user
+// actions high priority eliminates socket collisions, TCP resets & random disconnects!
+const _netQ = { hi: [], lo: [], busy: false, lastUserMs: 0 };
+window.DB_ENQUEUE_REQ = function(taskFn, highPriority = false){
+  return new Promise((resolve, reject) => {
+    const job = { taskFn, resolve, reject };
+    if (highPriority) { _netQ.lastUserMs = Date.now(); _netQ.hi.push(job); }
+    else { _netQ.lo.push(job); }
+    _drainNetQ();
+  });
+};
+async function _drainNetQ(){
+  if (_netQ.busy) return;
+  _netQ.busy = true;
+  try {
+    while (_netQ.hi.length || _netQ.lo.length) {
+      const job = _netQ.hi.length ? _netQ.hi.shift() : _netQ.lo.shift();
+      try { job.resolve(await job.taskFn()); }
+      catch (err) { job.reject(err); }
+    }
+  } finally { _netQ.busy = false; }
+}
+function markOnlineOk(){
+  S.failStreak = 0;
+  if (!S.online) {
+    S.online = true;
+    if ($('connDot')) $('connDot').className = 'brand-dot';
+    if ($('navConnDot')) $('navConnDot').className = 'brand-dot';
+    if ($('chipConn')) { $('chipConn').textContent = 'Connected'; $('chipConn').className = 'chip ok'; }
+    updatePreviewBanner();
+  }
+}
+async function fetchWithRetry(url, opt, timeoutMs = 7500, retries = 1){
+  let lastErr = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    const tid = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    try {
+      const r = await fetch(url, ctrl ? Object.assign({}, opt || {}, { signal: ctrl.signal }) : opt);
+      markOnlineOk();
+      return r;
+    } catch (e) {
+      lastErr = e;
+      if (attempt < retries) await new Promise(res => setTimeout(res, 260));
+    } finally {
+      if (tid) clearTimeout(tid);
+    }
+  }
+  throw lastErr;
+}
+
 // Single centralized animation application function used by BOTH external Apply buttons AND Preview Apply!
+// Uses ONE single high-priority round-trip (?j=1) so applying an animation is instant (~100-250ms)!
 window.applyAnimation = async function(item, triggerBtn){
   if (!item || !item.url) { toast('Select an animation first', 'err'); return false; }
   if (S.animApplying) return false;
@@ -1329,15 +1386,53 @@ window.applyAnimation = async function(item, triggerBtn){
   updateAnimSelectionUi();
   updatePreviewBanner();
   try {
-    const ok = await cmd(item.url);
-    if (ok) {
-      if (S.preview && S.preview.kind === item.kind && S.preview[item.kind] === item.id) {
-        S.preview = null;
-      }
-      updateAnimActiveCards();
-      updatePreviewBanner();
+    const sep = item.url.includes('?') ? '&' : '?';
+    const url = item.url + sep + 'j=1';
+    const res = await window.DB_ENQUEUE_REQ(async () => {
+      const r = await fetchWithRetry(url, undefined, 7500, 1);
+      const txt = await r.text();
+      return { status: r.status, ok: r.ok, txt };
+    }, true);
+    if (res.status === 409) {
+      toast('Device Priority Active: ' + res.txt, 'conflict');
+      return false;
     }
-    return ok;
+    if (!res.ok) {
+      toast('Rejected (' + res.status + '): ' + res.txt, 'err');
+      return false;
+    }
+    let msg = res.txt;
+    try {
+      const j = JSON.parse(res.txt);
+      if (j && j.ok) {
+        msg = j.msg || item.n;
+        S.status = Object.assign({}, S.status || {}, {
+          mainKind: j.mainKind, emo: j.emo, scene: j.scene, ani: j.ani, activeAnim: j.activeAnim || item.n
+        });
+      }
+    } catch {
+      // Plain-text fallback (e.g., older server / mock): update local active animation fields cleanly
+      S.status = Object.assign({}, S.status || {}, {
+        mainKind: item.kind === 'emo' ? 0 : (item.kind === 'scene' ? 1 : 2),
+        emo: item.kind === 'emo' ? item.id : (S.status ? S.status.emo : 0),
+        scene: item.kind === 'scene' ? item.id : (S.status ? S.status.scene : 0),
+        ani: item.kind === 'ani' ? item.id : (S.status ? S.status.ani : 0),
+        activeAnim: item.n
+      });
+    }
+    if ($('heroTitle')) $('heroTitle').textContent = S.status.activeAnim || item.n;
+    if ($('chipMode')) $('chipMode').textContent = S.status.activeAnim || item.n;
+    if (S.preview && S.preview.kind === item.kind && S.preview[item.kind] === item.id) {
+      S.preview = null;
+    }
+    epTs.status = Date.now();
+    updateAnimActiveCards();
+    updatePreviewBanner();
+    toast('Confirmed by DeskBuddy: ' + msg, 'ok');
+    return true;
+  } catch (e) {
+    toast('DeskBuddy unreachable — check Wi-Fi connection', 'err');
+    return false;
   } finally {
     S.animApplying = false;
     if (triggerBtn) { triggerBtn.disabled = false; triggerBtn.textContent = origTxt || 'Apply'; }
@@ -1367,20 +1462,23 @@ window.applyPreview = async function(){
   }
 };
 
-// ===== COMMAND SENDER (DEVICE-FIRST HTTP 409 SAFE!) =====
+// ===== COMMAND SENDER (DEVICE-FIRST HTTP 409 SAFE, SERIALIZED & AUTO-RETRY!) =====
 window.cmd = async function(url){
   try {
-    const r = await fetch(url);
-    const txt = await r.text();
-    if (r.status === 409) {
-      toast('Device Priority Active: ' + txt, 'conflict');
+    const res = await window.DB_ENQUEUE_REQ(async () => {
+      const r = await fetchWithRetry(url, undefined, 7500, 1);
+      const txt = await r.text();
+      return { status: r.status, ok: r.ok, txt };
+    }, true);
+    if (res.status === 409) {
+      toast('Device Priority Active: ' + res.txt, 'conflict');
       return false;
     }
-    if (!r.ok) {
-      toast('Rejected (' + r.status + '): ' + txt, 'err');
+    if (!res.ok) {
+      toast('Rejected (' + res.status + '): ' + res.txt, 'err');
       return false;
     }
-    toast('Confirmed by DeskBuddy: ' + txt, 'ok');
+    toast('Confirmed by DeskBuddy: ' + res.txt, 'ok');
     await seqRefresh(true);
     return true;
   } catch (e) {
@@ -2629,7 +2727,8 @@ function applyStatus(j){
 
   $('sysDiag').textContent = 'ESP32-C3 Live · Free Heap: ' + (j.freeHeap||0) + ' B · Max Block: ' + (j.maxBlk||0) + ' B · Battery Source: ' + (j.batterySource||'USB');
   updatePreviewBanner();
-  renderLyrics();
+  const lrcSig = (j.presetIdx ?? '') + '|' + (j.tempoBpm ?? '') + '|' + (j.title || '');
+  if (S._lrcSig !== lrcSig) { S._lrcSig = lrcSig; renderLyrics(); }
 }
 
 function applyCustom(c){
@@ -2655,17 +2754,13 @@ const epTs = {}, epInflight = {};
 let pollBusy = false, animGalleryBuilt = false;
 
 async function fetchJson(u){
-  const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-  const tid = ctrl ? setTimeout(() => ctrl.abort(), 4500) : null;
   window.__DB_NET_LOG__.push({ url: u, t: Date.now() });
   if (window.__DB_NET_LOG__.length > 200) window.__DB_NET_LOG__.shift();
-  try {
-    const r = await fetch(u, ctrl ? { signal: ctrl.signal } : undefined);
+  return window.DB_ENQUEUE_REQ(async () => {
+    const r = await fetchWithRetry(u, undefined, 7500, 1);
     if (!r.ok) throw new Error(r.status);
     return await r.json();
-  } finally {
-    if (tid) clearTimeout(tid);
-  }
+  }, false);
 }
 
 function changedSig(key, obj){
@@ -2736,12 +2831,16 @@ async function fetchEndpoint(key, url, onData, force = false){
       return d;
     } catch (e) {
       if (key === 'status') {
-        S.online = false;
-        $('connDot').className = 'brand-dot off';
-        if ($('navConnDot')) $('navConnDot').className = 'brand-dot off';
-        $('chipConn').textContent = 'Offline / Reconnecting';
-        $('chipConn').className = 'chip bad';
-        updatePreviewBanner();
+        S.failStreak = (S.failStreak || 0) + 1;
+        // Require 3 consecutive failed polls before marking Offline (eliminates false disconnect flashes!)
+        if (S.failStreak >= 3) {
+          S.online = false;
+          $('connDot').className = 'brand-dot off';
+          if ($('navConnDot')) $('navConnDot').className = 'brand-dot off';
+          $('chipConn').textContent = 'Offline / Reconnecting';
+          $('chipConn').className = 'chip bad';
+          updatePreviewBanner();
+        }
       }
       return null;
     } finally {
@@ -2959,12 +3058,17 @@ window.DB_ROUTER = {
   async refreshActive(force = true){
     if (pollBusy && !force) return;
     if (document.hidden && !force) return;
+    // Never let background polling collide with active user commands!
+    if (!force && (S.animApplying || _netQ.busy || (Date.now() - _netQ.lastUserMs) < 4000)) return;
     pollBusy = true;
     try {
       const pg = this.page, ft = this.feature;
-      await fetchEndpoint('status', '/api/status', d => { applyStatus(d); if (pg === 'animations') updateAnimActiveCards(); }, force);
-      // Poll ONLY the active dynamic view (zero polling of inactive pages!)
-      if (!force) {
+      if (force) {
+        // _loadActiveData(true) already fetches /api/status ONCE (fixes duplicate /api/status bug!)
+        await this._loadActiveData(true);
+      } else {
+        await fetchEndpoint('status', '/api/status', d => { applyStatus(d); if (pg === 'animations') updateAnimActiveCards(); }, false);
+        // Poll ONLY the active dynamic view (zero polling of inactive pages!)
         if (pg === 'arcade' && S.arcadeTab !== 'contracts' && S.arcadeTab !== 'ghost') {
           await fetchEndpoint('arc', '/api/arcade', d => { if (changedSig('arc', d)) applyArcade(d); }, true);
         } else if (pg === 'features' && ft === 'life') {
@@ -2978,8 +3082,6 @@ window.DB_ROUTER = {
         } else if (pg === 'features' && ft === 'backup') {
           await fetchEndpoint('bak', '/api/backup/status', d => { S.backup = d; if (changedSig('bak', d)) renderBackup(); }, true);
         }
-      } else {
-        await this._loadActiveData(true);
       }
     } finally {
       pollBusy = false;
@@ -3007,7 +3109,7 @@ window.DB_ROUTER = {
     const initRoute = parseHashRoute();
     this._applyRoute(initRoute.page, initRoute.feat, true);
     if (!window.__MOCK_DATA__) {
-      this._pollId = setInterval(() => this.refreshActive(false), 6000);
+      this._pollId = setInterval(() => this.refreshActive(false), 10000);
     }
   }
 };

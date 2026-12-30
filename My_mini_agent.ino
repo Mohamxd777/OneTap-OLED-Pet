@@ -5118,4 +5118,9 @@ void loop() {
       }
       break;
   }
+
+  // Immediately service pending HTTP client after OLED frame to prevent Wi-Fi stalls!
+  if (!battery.shouldShutdownHeavyTasks()) {
+    webUI.handleClientFast();
+  }
 }

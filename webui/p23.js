@@ -11,21 +11,30 @@ async function api(url, method = 'GET', body = null) {
   window.__DB_NET_LOG__ = window.__DB_NET_LOG__ || [];
   window.__DB_NET_LOG__.push({ url, method, t: Date.now() });
   if (window.__DB_NET_LOG__.length > 200) window.__DB_NET_LOG__.shift();
-  const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-  const tid = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
-  const opt = { method };
-  if (ctrl) opt.signal = ctrl.signal;
-  if (body !== null) { opt.headers = { 'Content-Type': 'application/x-www-form-urlencoded' }; opt.body = body; }
-  try {
-    const r = await fetch(url, opt);
-    let data = null;
-    try { data = await r.json(); } catch { data = { ok: r.ok, err: 'http_' + r.status }; }
-    return { status: r.status, ok: r.ok, data };
-  } catch (e) {
-    return { status: 0, ok: false, data: { ok: false, err: String(e && e.message || e) } };
-  } finally {
-    if (tid) clearTimeout(tid);
-  }
+  const runOnce = async () => {
+    const retries = (method === 'GET') ? 1 : 0;
+    let lastErr = null;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      const tid = ctrl ? setTimeout(() => ctrl.abort(), 7500) : null;
+      const opt = { method };
+      if (ctrl) opt.signal = ctrl.signal;
+      if (body !== null) { opt.headers = { 'Content-Type': 'application/x-www-form-urlencoded' }; opt.body = body; }
+      try {
+        const r = await fetch(url, opt);
+        let data = null;
+        try { data = await r.json(); } catch { data = { ok: r.ok, err: 'http_' + r.status }; }
+        return { status: r.status, ok: r.ok, data };
+      } catch (e) {
+        lastErr = e;
+        if (attempt < retries) await new Promise(res => setTimeout(res, 260));
+      } finally {
+        if (tid) clearTimeout(tid);
+      }
+    }
+    return { status: 0, ok: false, data: { ok: false, err: String(lastErr && lastErr.message || lastErr) } };
+  };
+  return window.DB_ENQUEUE_REQ ? window.DB_ENQUEUE_REQ(runOnce, method !== 'GET') : runOnce();
 }
 
 const ST = {
@@ -511,9 +520,10 @@ window.P23 = {
     document.querySelectorAll('#p23TlTabs .tab').forEach(b => b.classList.toggle('act', String(b.dataset.tflt) === String(f)));
     if (f === 'cards') {
       if (!ST.postcards || !ST.postcards.length) {
-        const [rp0, rp1] = await Promise.all([api('/api/postcards?off=0&lim=6'), api('/api/postcards?off=6&lim=6')]);
+        const rp0 = await api('/api/postcards?off=0&lim=6');
+        const rp1 = await api('/api/postcards?off=6&lim=6');
         ST.postcards = [...(rp0.ok ? rp0.data.cards || [] : []), ...(rp1.ok ? rp1.data.cards || [] : [])];
-        if (rp0.ok && $('p23PcBadge')) $('p23PcBadge').textContent = `${rp0.data.got}/${rp0.data.tot} Postcards`;
+        if (rp0.ok && $('p23PcBadge')) $('p23PcBadge').textContent = `${rp0.data.unl ?? rp0.data.got ?? 0}/${rp0.data.tot} Postcards`;
       }
       this.renderTimelineLocal();
     } else {
@@ -523,11 +533,9 @@ window.P23 = {
   async loadTimeline() {
     const body = $('p23TlBody'); if (!body) return;
     const flt = (typeof ST.tlFilter === 'number') ? ST.tlFilter : 0;
-    const [rt, rp0, rp1] = await Promise.all([
-      api(`/api/timeline?flt=${flt}&off=0&lim=8`),
-      api('/api/postcards?off=0&lim=6'),
-      api('/api/postcards?off=6&lim=6')
-    ]);
+    const rt  = await api(`/api/timeline?flt=${flt}&off=0&lim=8`);
+    const rp0 = await api('/api/postcards?off=0&lim=6');
+    const rp1 = await api('/api/postcards?off=6&lim=6');
     if (!rt.ok) { body.innerHTML = '<div class="sec-sub">Memory Timeline unavailable.</div>'; return; }
     ST.tlItems = rt.data.items || [];
     ST.postcards = [...(rp0.ok ? (rp0.data.cards || []) : []), ...(rp1.ok ? (rp1.data.cards || []) : [])];
@@ -556,7 +564,8 @@ window.P23 = {
   // --- Phase 20: Living Legacy Summary & Highlight Replay ---
   async refreshLegacySummary() {
     const box = $('p23LegacySummary'); if (!box) return;
-    const [rl, rw] = await Promise.all([api('/api/legacy'), api('/api/world')]);
+    const rl = await api('/api/legacy');
+    const rw = await api('/api/world');
     if (!rl.ok) return;
     const l = rl.data, w = rw.ok ? rw.data : {};
     box.innerHTML = [
@@ -615,10 +624,8 @@ window.P23 = {
 
   // --- Phase 21: Recovery & Safe Mode ---
   async loadRecovery(runChecks = false) {
-    const [rs, rd] = await Promise.all([
-      api('/api/recovery/status'),
-      api('/api/recovery/diagnostics' + (runChecks ? '?run=1' : ''))
-    ]);
+    const rs = await api('/api/recovery/status');
+    const rd = await api('/api/recovery/diagnostics' + (runChecks ? '?run=1' : ''));
     if (!rs.ok || !rd.ok) return;
     ST.recStatus = rs.data; ST.recDiag = rd.data;
     if ($('p23RecModeBadge')) {
