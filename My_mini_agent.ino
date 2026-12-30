@@ -533,6 +533,14 @@ void setQuickSleep(bool enable) {
   }
 }
 
+void onEvolutionAscended(EvolutionMod::AscensionRank newRank) {
+  sound.play(SFX_WIN);
+  personality.setCaption(EvolutionMod::ascensionName(newRank), millis(), 3400UL);
+  PersonalityMod::PersonalityReaction er =
+    personality.react(PersonalityMod::PCTX_EVOLUTION_UP, millis(), isLateNightHour());
+  personality.queueHomeReaction(er);
+}
+
 void onEvolutionLevelUp(uint16_t newLevel, EvolutionMod::EvolutionStage newStage, bool stageEvolved) {
   personality.setEvolutionContext((uint8_t)newStage, newLevel);
   sound.play(stageEvolved ? SFX_WIN : SFX_SCORE);
@@ -1542,6 +1550,26 @@ void processSerialLine(const String& cmd) {
     arg.trim(); arg.toLowerCase();
     if (arg == "ui") {
       enterState(STATE_EVOLUTION);
+    } else if (arg == "json") {
+      char buf[WebCompanion::EVO_JSON_BUF_SIZE];
+      int len = webUI.formatEvolutionJson(buf, sizeof(buf));
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[EVO-JSON] buf=%u len=%d truncated=%s\n%s\n",
+                    (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+    } else if (arg.startsWith("path ")) {
+      String pv = arg.substring(5); pv.trim();
+      int32_t pid = -1;
+      if      (pv == "0" || pv == "none" || pv == "unbound") pid = 0;
+      else if (pv == "1" || pv == "guardian")                pid = 1;
+      else if (pv == "2" || pv == "explorer")                pid = 2;
+      else if (pv == "3" || pv == "champion")                pid = 3;
+      else if (pv == "4" || pv == "dreamer")                 pid = 4;
+      bool ok = evolution.setPathStrict(pid, millis(), false);
+      if (ok) legacy.refreshNow(millis());
+      Serial.printf("[EVO-CLI] path(%s) -> %s (active=%s switches=%u)\n",
+                    pv.c_str(), ok ? "OK" : "REJECTED/CD",
+                    EvolutionMod::pathName(evolution.path()),
+                    (unsigned)evolution.snapshot().pathSwitches);
     } else if (arg == "save") {
       bool wrote = evolution.flushIfDirty(millis());
       EvolutionMod::EvolutionSnapshot s = evolution.snapshot();
@@ -1549,7 +1577,7 @@ void processSerialLine(const String& cmd) {
                     wrote ? "WROTE" : "SKIPPED (clean)", s.dirty ? 1 : 0, (unsigned long)s.nvsWriteCount);
     } else if (arg.startsWith("xp ")) {
       long amt = arg.substring(3).toInt();
-      if (amt > 0) evolution.awardXp((uint32_t)amt, "SerialTest", millis());
+      if (amt > 0) { evolution.awardXp((uint32_t)amt, "SerialTest", millis()); legacy.refreshNow(millis()); }
       else Serial.println(F("[EVO-CLI] Invalid XP amount"));
     } else if (arg.startsWith("evt ")) {
       String ek = arg.substring(4); ek.trim();
@@ -1560,9 +1588,12 @@ void processSerialLine(const String& cmd) {
       else if (ek == "tool")   evolution.awardEvent(EvolutionMod::XP_EVT_TOOL_USE, millis());
       else Serial.println(F("[EVO-CLI] Use: evo evt tap|cuddle|game|lyrics|tool"));
     } else {
+      legacy.refreshNow(millis());
       EvolutionMod::EvolutionSnapshot s = evolution.snapshot();
-      Serial.printf("[EVO-CLI] stage=%s lvl=%u totalXp=%lu into=%lu/%lu (%u%%) dirty=%d writes=%lu\n",
-                    EvolutionMod::stageName(s.stage), (unsigned)s.level, (unsigned long)s.totalXp,
+      Serial.printf("[EVO-CLI] stage=%s asc=%s(%u/10) path=%s lvl=%u totalXp=%lu into=%lu/%lu (%u%%) dirty=%d writes=%lu\n",
+                    EvolutionMod::stageName(s.stage), EvolutionMod::ascensionName(s.ascension),
+                    (unsigned)s.ascMilestones, EvolutionMod::pathName(s.path),
+                    (unsigned)s.level, (unsigned long)s.totalXp,
                     (unsigned long)s.xpIntoLevel, (unsigned long)s.xpForNextLevel,
                     (unsigned)s.progressPct, s.dirty ? 1 : 0, (unsigned long)s.nvsWriteCount);
     }
@@ -1868,9 +1899,11 @@ void processSerialLine(const String& cmd) {
     } else {
       legacy.refreshNow(now);
       LegacyMod::LegacySnapshot ls = legacy.snapshot();
-      Serial.printf("[LEG-CLI] bond='%s'(%u/%u %u%%) exh=%u/%u story=%u/%u qInt=%u dirty=%d writes=%lu\n",
+      Serial.printf("[LEG-CLI] bond='%s'(%u/%u %u%%) res='%s'(%u/16) syn=%u/4 exh=%u/%u story=%u/%u qInt=%u dirty=%d writes=%lu\n",
                     LegacyMod::bondLevelName(ls.bondLevel), (unsigned)ls.bondPoints,
                     (unsigned)ls.nextBondPoints, (unsigned)ls.bondPct,
+                    LegacyMod::resonanceName(ls.resonanceRank), (unsigned)ls.resSources,
+                    (unsigned)ls.synergyCount,
                     (unsigned)ls.exhibitsUnlocked, (unsigned)LegacyMod::EXH_COUNT,
                     (unsigned)ls.storiesUnlocked, (unsigned)LegacyMod::STORY_CHAPTER_COUNT,
                     (unsigned)legacy.rawData().qualityInteractions,
@@ -2371,6 +2404,7 @@ void setup() {
 
   evolution.begin();
   evolution.setLevelUpCallback(onEvolutionLevelUp);
+  evolution.setAscensionCallback(onEvolutionAscended);
   evolutionUI.begin(&evolution, &sound);
 
   personality.begin();
@@ -2407,6 +2441,7 @@ void setup() {
   legacyUI.begin(&legacy, &sound);
   webUI.setLegacy(&legacy);
   ghost.begin(&personality);
+  legacy.setGhost(&ghost);
   webUI.setGhost(&ghost);
   {
     BackupMod::BackupModule::LiveRefs bRefs;
@@ -2468,8 +2503,8 @@ void setup() {
   lastFrameUs    = micros();
 
   Serial.println(F("\n========================================"));
-  Serial.println(F("  DeskBuddy v2.0-P7 - Ready! (60 FPS)"));
-  Serial.println(F("  Save & Restore Center + CI Lab"));
+  Serial.println(F("  DeskBuddy v2.0-P8 - Ready! (60 FPS)"));
+  Serial.println(F("  Ascension + Bond Resonance + Cute Fix"));
   Serial.println(F("========================================"));
 }
 

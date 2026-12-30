@@ -173,7 +173,47 @@ const LEG_EXHIBITS = [
   {id:10,n:'Evo Prism',cat:'Legacy',rar:2,xp:35,cond:'Evolve to Buddy Bot or Elite Bot',d:'Refracting prism marking DeskBuddy evolution.'},
   {id:11,n:'Dev Core Chip',cat:'Legacy',rar:3,xp:55,cond:'Unlock the Secret Developer Vault',d:'Hidden silicon artifact from the Vault.'},
   {id:12,n:'Bond Locket',cat:'Legacy',rar:2,xp:40,cond:'Reach Trusted Buddy Bond (Level 3+)',d:'Warm keepsake of lasting companionship.'},
-  {id:13,n:'Starlight Tome',cat:'Story',rar:4,xp:75,cond:'Unlock Story Chapter 5 (Starlight Legacy)',d:'Chronicle preserving your entire Living Legacy.'}
+  {id:13,n:'Starlight Tome',cat:'Story',rar:4,xp:75,cond:'Unlock Story Chapter 5 (Starlight Legacy)',d:'Chronicle preserving your entire Living Legacy.'},
+  {id:14,n:'Ascension Core',cat:'Legacy',rar:3,xp:55,cond:'Reach Evolution Ascension Rank 2 (Overclock)',d:'Resonant core pulsing with ascended energy.'},
+  {id:15,n:'Path Crest',cat:'Legacy',rar:2,xp:45,cond:'Attune any Evolution Path (Guardian/Explorer/Champion/Dreamer)',d:'Dynamic crest reflecting your active Evolution Path.'},
+  {id:16,n:'Resonance Gem',cat:'Legacy',rar:3,xp:65,cond:'Reach Bond Resonance Inseparable (R3) or Celestial Harmony',d:'Crystalline echo forged by inseparable companionship.'},
+  {id:17,n:'Eternal Relic',cat:'Story',rar:4,xp:100,cond:'Reach Celestial/Eternal Ascension + Eternal Resonance',d:'Mythic emblem honoring a bond beyond all limits.'}
+];
+
+const ASC_RANKS = [
+  {r:1,n:'Awakened Form',t:'ASC1',lvl:12,m:2,xp:60,rew:'Unlocks Evolution Paths + Star Halo'},
+  {r:2,n:'Overclock Form',t:'ASC2',lvl:15,m:4,xp:80,rew:'Overclock Sparkle + Ascension Core'},
+  {r:3,n:'Transcendent Form',t:'ASC3',lvl:18,m:6,xp:110,rew:'Twin-Orbital Crown + World Aura'},
+  {r:4,n:'Celestial Form',t:'ASC4',lvl:22,m:8,xp:140,rew:'Constellation Ring + Rare Emotes'},
+  {r:5,n:'Eternal Form',t:'ASC5',lvl:26,m:10,xp:200,rew:'Eternal Crest + Beyond Limits Aura'}
+];
+const EVO_PATHS = [
+  {id:1,n:'Guardian',f:'World & Companionship',p:'Shield Aura + Warm Greetings'},
+  {id:2,n:'Explorer',f:'Secrets & Discovery',p:'Compass Spark + Secret Hints'},
+  {id:3,n:'Champion',f:'Arcade, Cups & Bosses',p:'Victory Wings + Arena Hype'},
+  {id:4,n:'Dreamer',f:'Personality & Emotes',p:'Astral Moon + Rare Captions'}
+];
+const ASC_MILESTONES = [
+  'Elite Bot (Lvl 10+)','Level 15+','Level 20+','All 3 Bosses','All 5 World Secrets',
+  '3+ Arcade Cups','20+ Mastery Tiers','2+ Platinum Badges','10+ Exhibits & Ch.5','2+ Ghost Wins'
+];
+const RES_RANKS = [
+  {r:1,n:'Harmonic Link',t:'R1',src:3,xp:45,p:'Harmonic pulse & warm bond echo'},
+  {r:2,n:'Synchronized',t:'R2',src:6,xp:60,p:'Pathfinder bond resonance active'},
+  {r:3,n:'Inseparable',t:'R3',src:9,xp:80,p:'Unlocks Resonance Gem exhibit'},
+  {r:4,n:'Eternal Connection',t:'R4',src:12,xp:100,p:'Eternal bond aura & world chime'},
+  {r:5,n:'Beyond Limits',t:'R5',src:14,xp:140,p:'True Beyond Limits soulmate aura'}
+];
+const RES_SOURCES = [
+  'Legendary Bond','5+ Games Tried','10+ Games/Tools','3+ World Secrets','All 5 World Secrets',
+  'All 3 Bosses','2+ Arcade Cups','Secret Vault','25+ Mastery Tiers','2+ Platinums',
+  'Story Ch.5','12+ Exhibits','Ascension R1+','Ascension R3+','3+ Returns','Rare / Quality Bond'
+];
+const SYNERGIES = [
+  {id:0,n:'Soulbound Awakening',c:'Awakened Form + Legendary Bond',r:'Soulbound home greeting & halo',xp:50},
+  {id:1,n:'Pathfinder Resonance',c:'Any Evolution Path + Synchronized R2',r:'Path-tuned World & Bond reaction',xp:65},
+  {id:2,n:'Celestial Harmony',c:'Transcendent R3 + Inseparable R3',r:'Rare celebration + Resonance Gem',xp:90},
+  {id:3,n:'Beyond All Limits',c:'Eternal Form R5 + Beyond Limits R5',r:'Ultimate Beyond Limits Crown Aura',xp:150}
 ];
 const LEG_STORIES = [
   {ch:0,area:0,t:'Meadow Awakening',a:'Cozy Meadow',fx:'Meadow sparkflies',req:'Always unlocked',d:'DeskBuddy wakes beside its desk home where Cat, Puppy & Bunny gather around the first glowing beacon.'},
@@ -206,7 +246,10 @@ const S = {
   arcade: null,
   legacy: null,
   ghost: null,
+  evo: null,
   backup: null,
+  animCards: [],
+  animObs: null,
   bakLocalRaw: null,
   bakLocalValid: false,
   bakPollId: null,
@@ -486,46 +529,418 @@ function drawDeskBuddyFace(ctx, emoId, eyeStyle, accId, thmId, evoStg, t, animat
   drawAccessoryOverlay(ctx, accId || 0, t, col);
 }
 
-// Authentic 128x64 Cute Scene Thumbnails (all 28 scenes!)
-function drawCuteScene(ctx, id, t){
+// Authentic 128x64 Cute Scene Renderer (Faithful to eyes.h — ALL 28 scenes animated with DeskBuddy face + props!)
+function drawCuteScene(ctx, id, t, thmId){
   clearOled(ctx);
-  const col = '#35f3ff';
-  ctx.fillStyle = col; ctx.strokeStyle = col; ctx.lineWidth = 1.4;
-  // Mini eyes top helper
-  const miniEyes = (cy) => {
-    fillCircle(ctx, 48, cy, 7, col); fillCircle(ctx, 48, cy, 4, '#040a10');
-    fillCircle(ctx, 80, cy, 7, col); fillCircle(ctx, 80, cy, 4, '#040a10');
-  };
-  switch(id){
-    case 1: miniEyes(20); ctx.strokeRect(32,36,64,22); ctx.beginPath(); ctx.moveTo(64,36); ctx.lineTo(64,58); ctx.stroke(); break; // Reading
-    case 2: miniEyes(18); const y=44+Math.sin(t*5)*4; ctx.fillRect(34,y,60,3); ctx.fillRect(28,y-6,6,15); ctx.fillRect(94,y-6,6,15); break; // Workout
-    case 3: miniEyes(20); ctx.strokeRect(48,36,28,20); ctx.beginPath(); ctx.arc(78,46,6,-1.4,1.4); ctx.stroke(); ctx.fillRect(56,28,2,5); ctx.fillRect(64,26,2,7); break; // Coffee
-    case 4: miniEyes(22); fillCircle(ctx,20,30,4,col); ctx.fillRect(23,14,2,16); fillCircle(ctx,104,26,4,col); ctx.fillRect(107,10,2,16); break; // Music
-    case 5: ctx.fillRect(38,28,18,2); ctx.fillRect(72,28,18,2); ctx.font='bold 10px monospace'; ctx.fillText('zZ',96,18); strokeCircle(ctx,20,16,7,col); break; // Night Sleep
-    case 6: miniEyes(19); ctx.strokeRect(36,36,56,20); ctx.fillRect(46,44,10,3); ctx.fillRect(50,40,3,11); fillCircle(ctx,78,43,2.5,col); fillCircle(ctx,84,48,2.5,col); break; // Gamer
-    case 7: ctx.strokeRect(8,6,112,52); ctx.font='9px monospace'; ctx.fillText('> 0110101',14,22); ctx.fillText('> READY_',14,38); ctx.fillText('> OK 60FPS',14,50); break; // Hacker
-    case 8: miniEyes(24); ctx.strokeRect(44,6,40,10); ctx.beginPath(); ctx.moveTo(34,48); ctx.lineTo(86,48); ctx.stroke(); fillCircle(ctx,62,38+Math.sin(t*6)*4,5,col); break; // Chef
-    case 9: miniEyes(18); ctx.beginPath(); ctx.moveTo(46,56); ctx.lineTo(82,56); ctx.lineTo(64,30); ctx.closePath(); ctx.stroke(); fillCircle(ctx,60,48,2,col); fillCircle(ctx,68,46,2,col); break; // Pizza
-    case 10: miniEyes(24); for(let i=0;i<9;i++){const rx=12+i*13,ry=((t*40+i*17)%54); ctx.fillRect(rx,ry,1.5,7);} break; // Rainy
-    case 11: fillCircle(ctx,108,14,8,col); drawDeskBuddyFace(ctx,12,0,3,0,0,t,false); break; // Sunny Cool
-    case 12: ctx.beginPath(); ctx.moveTo(64,8); ctx.lineTo(76,34); ctx.lineTo(52,34); ctx.closePath(); ctx.stroke(); ctx.fillRect(56,34,16,14); ctx.beginPath(); ctx.moveTo(58,48); ctx.lineTo(64,60); ctx.lineTo(70,48); ctx.fill(); break; // Rocket
-    case 13: ctx.beginPath(); ctx.moveTo(4,34); ctx.lineTo(36,34); ctx.lineTo(48,14); ctx.lineTo(60,52); ctx.lineTo(72,22); ctx.lineTo(84,34); ctx.lineTo(124,34); ctx.stroke(); break; // Heartbeat
-    case 14: strokeCircle(ctx,64,32,12+Math.sin(t*2)*5,col); strokeCircle(ctx,64,32,24,col); break; // Meditate
-    case 15: miniEyes(26); for(let i=0;i<14;i++){ctx.fillRect((i*23+11)%120,(i*17+6)%56,3,3);} break; // Party
-    case 16: ctx.beginPath(); ctx.arc(64,28,18,Math.PI,0); ctx.lineTo(82,52); ctx.lineTo(73,46); ctx.lineTo(64,52); ctx.lineTo(55,46); ctx.lineTo(46,52); ctx.closePath(); ctx.stroke(); fillCircle(ctx,58,28,3,col); fillCircle(ctx,70,28,3,col); break; // Ghost
-    case 17: ctx.strokeRect(24,18,74,28); ctx.fillRect(98,26,6,12); for(let i=0;i<5;i++) ctx.fillRect(30+i*13,23,9,18); break; // Power Charge
-    case 18: drawDeskBuddyFace(ctx,1,0,4,0,0,t,false); break; // DJ Party
-    case 19: strokeCircle(ctx,64,32,24,col); strokeCircle(ctx,64,32,15,col); fillCircle(ctx,64,32,5,col); ctx.beginPath(); ctx.moveTo(96,10); ctx.lineTo(82,36); ctx.stroke(); break; // Vinyl
-    case 20: for(let i=0;i<12;i++){const h=12+Math.abs(Math.sin(t*4+i*0.6))*38; ctx.fillRect(10+i*9,58-h,6,h);} break; // EQ Wave
-    case 21: for(let i=-3;i<=3;i++){ctx.beginPath(); ctx.moveTo(64,58); ctx.lineTo(64+i*22,4); ctx.stroke();} break; // Laser Pulse
-    case 22: ctx.strokeRect(18,12,92,40); strokeCircle(ctx,44,32,10,col); strokeCircle(ctx,84,32,10,col); ctx.fillRect(44,28,40,8); break; // Cassette
-    case 23: ctx.beginPath(); for(let x=4;x<124;x+=3){const y=32+Math.sin(x*0.14+t*4)*18; x===4?ctx.moveTo(x,y):ctx.lineTo(x,y);} ctx.stroke(); break; // Retro Scope
-    case 24: ctx.strokeRect(50,12,28,20); fillCircle(ctx,58,22,2.5,col); fillCircle(ctx,70,22,2.5,col); ctx.strokeRect(54,32,20,16); ctx.beginPath(); ctx.moveTo(54,36); ctx.lineTo(40,26); ctx.moveTo(74,36); ctx.lineTo(88,26); ctx.stroke(); break; // Dancing Robot
-    case 25: const hs=[26,42,30,50,22,38,44,28]; hs.forEach((h,i)=>{ctx.strokeRect(6+i*15,62-h,12,h);}); break; // Neon City
-    case 26: for(let w=0;w<3;w++){ctx.beginPath(); for(let x=0;x<128;x+=4){const y=26+w*12+Math.sin(x*0.09+t*3+w)*5; x===0?ctx.moveTo(x,y):ctx.lineTo(x,y);} ctx.stroke();} break; // Ocean Wave
-    case 27: for(let i=0;i<4;i++){ctx.beginPath(); ctx.moveTo(20+i*26,12+i*8); ctx.lineTo(4+i*26,24+i*8); ctx.stroke(); fillCircle(ctx,20+i*26,12+i*8,2,col);} break; // Shooting Stars
-    default: ctx.strokeRect(10,8,108,48); ctx.fillRect(22,22,8,20); ctx.fillRect(98,18,8,20); fillCircle(ctx,64,32,3.5,col); break; // Retro Game
+  const col = getPxColor(thmId || 0);
+  const bg  = '#040a10';
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Scene-specific lively eye parameters matching firmware eyes.h lines 225-322
+  let r = 15, pr = 9.5, lx = -2, ly = 0, topLid = 0, botLid = 0, brow = 0, by = -2, sx = 0;
+  let mCurve = 0.85, mW = 7, mOpen = 0;
+  const beat = Math.abs(Math.sin(t * 8.5));
+  if (id === 1) { const sc = (t * 1.2) % 2; r = 14.5; lx = sc < 1.6 ? (-4 + sc * 5) : (4 - (sc - 1.6) * 20); ly = 3.5; by = -5.5; }
+  else if (id === 2) { const rep = Math.sin(t * 7.5); lx = 0; ly = -1.5; topLid = rep > 0.3 ? 0.34 : 0.12; brow = 0.55; by = -4 - rep * 2.5; mCurve = rep > 0.3 ? -0.35 : 0.6; }
+  else if (id === 3) { lx = -2.5; ly = 1.5; botLid = 0.25; by = -4.5 + Math.sin(t * 3); }
+  else if (id === 4 || id === 18) { lx = Math.sin(t * 4.2) * 4.5; ly = -2; botLid = 0.22; by = -3 - beat * 3.5; sx = Math.sin(t * 4.2) * 2.4; }
+  else if (id === 5) { topLid = 0.96; by = 2 + Math.sin(t * 1.5) * 2; mCurve = 0.2; mW = 4; }
+  else if (id === 6) { lx = Math.sin(t * 9) * 5; ly = 2.5; topLid = 0.22; brow = 0.4; by = -5.5; }
+  else if (id === 7) { r = 14; pr = 8.5; lx = Math.sin(t * 6) * 4; topLid = 0.15; by = -2; }
+  else if (id === 8) { r = 14.5; lx = 0; ly = -2 - Math.abs(Math.sin(t * 5)) * 3; by = 1.5; }
+  else if (id === 9) { lx = -2; ly = 3; botLid = 0.2; by = -4.5 + Math.abs(Math.sin(t * 11)) * 1.5; }
+  else if (id === 10) { lx = 3; ly = -1.5; by = 1.5; }
+  else if (id === 11) { r = 16; by = 1 + Math.sin(t * 3) * 1.5; }
+  else if (id === 12) { r = 16; pr = 10; lx = Math.cos(t * 2) * 4.5; ly = -3; by = 2; }
+  else if (id === 13) { const p = Math.pow(0.5 + 0.5 * Math.sin(t * 7), 4); r = 14.5 + p * 2; botLid = 0.25; by = -4; }
+  else if (id === 14) { topLid = 0.96; by = Math.sin(t * 2.2) * 3.5 - 2; mCurve = 0.65; mW = 6; }
+  else if (id === 15) { botLid = 0.22; by = 2 - Math.abs(Math.sin(t * 8)) * 3.5; }
+  else if (id === 16) { pr = 8; lx = 4; ly = -1; by = Math.sin(t * 4) * 3; mOpen = 1; mW = 4; }
+  else if (id === 17) { botLid = 0.25; by = -5; }
+  else if (id >= 19) { r = 14.5; pr = 9; lx = Math.sin(t * 3.2) * 3.5; ly = 1; by = -5 + Math.sin(t * 6) * 1.2; }
+
+  const lcx = Math.round(32 + sx), rcx = Math.round(96 + sx), ecy = Math.round(24 + by);
+  const blink = (topLid < 0.9) && ((t % 3.8) > 3.66);
+
+  function drawSceneEye(cx, isR){
+    if (topLid >= 0.92 || blink) {
+      ctx.strokeStyle = col; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(cx, ecy + 1, r - 4, Math.PI * 0.15, Math.PI * 0.85); ctx.stroke();
+      return;
+    }
+    fillCircle(ctx, cx, ecy, r, col);
+    fillCircle(ctx, cx + lx * 0.65, ecy + ly * 0.65, pr, bg);
+    ctx.fillStyle = col;
+    ctx.fillRect(Math.round(cx + lx * 0.65 - 3), Math.round(ecy + ly * 0.65 - 4), 3, 3);
+    if (topLid > 0.05 || brow > 0.05) {
+      const cutY = ecy - r + topLid * r * 1.8;
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      if (brow > 0.1) {
+        const s = brow * 7;
+        ctx.moveTo(cx - r - 2, ecy - r - 2); ctx.lineTo(cx + r + 2, ecy - r - 2);
+        ctx.lineTo(cx + r + 2, cutY + (isR ? -s * 0.4 : s * 0.6));
+        ctx.lineTo(cx - r - 2, cutY + (isR ? s * 0.6 : -s * 0.4));
+      } else {
+        ctx.rect(cx - r - 2, ecy - r - 2, r * 2 + 4, Math.max(0, cutY - (ecy - r - 2)));
+      }
+      ctx.closePath(); ctx.fill();
+    }
+    if (botLid > 0.08) {
+      fillCircle(ctx, cx, ecy + r + 11 - botLid * 20, r + 2, bg);
+    }
   }
+
+  function drawShades(){
+    ctx.fillStyle = bg;
+    ctx.fillRect(lcx - 19, ecy - 10, 38, 18); ctx.fillRect(rcx - 19, ecy - 10, 38, 18);
+    ctx.fillStyle = col;
+    ctx.fillRect(lcx - 18, ecy - 9, 36, 16); ctx.fillRect(rcx - 18, ecy - 9, 36, 16);
+    ctx.fillRect(lcx + 18, ecy - 6, (rcx - 18) - (lcx + 18), 3);
+    ctx.fillStyle = bg;
+    ctx.fillRect(lcx - 15, ecy - 6, 30, 10); ctx.fillRect(rcx - 15, ecy - 6, 30, 10);
+    const gl = ((t * 24) % 34) - 14;
+    ctx.strokeStyle = col; ctx.lineWidth = 2;
+    if (gl >= -12 && gl <= 10) {
+      [lcx, rcx].forEach(c => { ctx.beginPath(); ctx.moveTo(c + gl, ecy - 5); ctx.lineTo(c + gl - 5, ecy + 4); ctx.stroke(); });
+    }
+  }
+
+  // 1. Draw DeskBuddy's iconic eyes
+  drawSceneEye(lcx, false);
+  drawSceneEye(rcx, true);
+
+  // 2. Draw mouth (skip only where bottom prop occupies mouth area, matching eyes.h!)
+  const hideMouth = (id === 1 || id === 3 || id === 6 || id === 9 || id === 13 || id === 17 || id === 18 || id >= 19);
+  if (!hideMouth) {
+    const mx = Math.round(64 + sx), my = Math.round(45 + by * 0.55);
+    ctx.strokeStyle = col; ctx.lineWidth = 2;
+    ctx.beginPath();
+    if (mOpen) ctx.arc(mx, my + 2, mW, 0, Math.PI * 2);
+    else if (mCurve < 0) ctx.arc(mx, my + 7, mW, Math.PI * 1.15, Math.PI * 1.85);
+    else ctx.arc(mx, my - 1, mW, Math.PI * 0.18, Math.PI * 0.82);
+    ctx.stroke();
+  }
+
+  // 3. ALWAYS reset fillStyle & strokeStyle to theme pixel color before drawing scene props!
+  ctx.fillStyle = col; ctx.strokeStyle = col; ctx.lineWidth = 1.5;
+
+  switch (id) {
+    case 1: { // Reading Book + animated turning page
+      ctx.fillStyle = bg; ctx.fillRect(36, 42, 56, 20);
+      ctx.strokeStyle = col; ctx.beginPath();
+      ctx.moveTo(38, 42); ctx.lineTo(64, 46); ctx.lineTo(90, 42); ctx.lineTo(90, 59); ctx.lineTo(64, 62); ctx.lineTo(38, 59); ctx.closePath();
+      ctx.moveTo(64, 46); ctx.lineTo(64, 62);
+      for (let i = 0; i < 3; i++) { ctx.moveTo(43, 47 + i * 4); ctx.lineTo(59, 49 + i * 4); ctx.moveTo(69, 49 + i * 4); ctx.lineTo(85, 47 + i * 4); }
+      const fl = (t * 0.62) % 1;
+      if (fl > 0.72) {
+        const f = (fl - 0.72) / 0.28, px = 90 - f * 52, py = 42 - Math.sin(f * Math.PI) * 8;
+        ctx.moveTo(64, 46); ctx.lineTo(px, py); ctx.lineTo(px, py + 14); ctx.lineTo(64, 62);
+      }
+      ctx.stroke(); break;
+    }
+    case 2: { // Workout Mode — pumping dual dumbbells + sweat drop!
+      const y = Math.round(48 - Math.sin(t * 7.5) * 6);
+      ctx.fillStyle = col;
+      ctx.fillRect(4, y - 4, 4, 11); ctx.fillRect(8, y, 8, 3); ctx.fillRect(16, y - 4, 4, 11);
+      ctx.fillRect(108, y - 4, 4, 11); ctx.fillRect(112, y, 8, 3); ctx.fillRect(120, y - 4, 4, 11);
+      const sy = 5 + Math.floor((t * 6) % 6);
+      ctx.fillRect(63, sy, 3, 3); break;
+    }
+    case 3: { // Coffee Break — mug + 3 animated rising wavy steam trails!
+      ctx.fillStyle = bg; ctx.fillRect(53, 45, 22, 16);
+      ctx.strokeStyle = col; ctx.strokeRect(54, 46, 18, 15);
+      ctx.beginPath(); ctx.arc(73, 53, 4, -Math.PI * 0.5, Math.PI * 0.5); ctx.stroke();
+      ctx.fillStyle = col;
+      for (let s = 0; s < 3; s++) for (let k = 0; k < 6; k++)
+        ctx.fillRect(Math.round(58 + s * 5 + Math.sin(t * 6 + k * 0.8 + s) * 1.6), 44 - k, 1.5, 1.5);
+      break;
+    }
+    case 4: { // Music Vibe — twin rising musical notes!
+      ctx.fillStyle = col; ctx.strokeStyle = col;
+      for (let i = 0; i < 2; i++) {
+        const p = (t * 0.9 + i * 0.5) % 1;
+        const nx = (i === 0 ? 58 : 68) + Math.sin(p * 6.28) * 4, ny = 36 - p * 26;
+        fillCircle(ctx, nx, ny, 2.5, col);
+        ctx.beginPath(); ctx.moveTo(nx + 2, ny); ctx.lineTo(nx + 2, ny - 8); ctx.lineTo(nx + 6, ny - 5); ctx.stroke();
+      }
+      break;
+    }
+    case 5: { // Night Sleep — crescent moon + twinkling star + drifting zZ!
+      fillCircle(ctx, 13, 11, 5.5, col); fillCircle(ctx, 15.5, 9.5, 4.5, bg);
+      ctx.fillStyle = col;
+      ctx.fillRect(Math.floor(t * 2.5) % 2 ? 64 : 58, 6, 2, 2);
+      const p1 = (t * 0.7) % 1, p2 = (t * 0.7 + 0.5) % 1;
+      ctx.font = 'bold 9px monospace';
+      ctx.fillText('z', 110 + Math.sin(p1 * 6.28) * 2, 20 - p1 * 10);
+      ctx.fillText('Z', 59 + Math.cos(p2 * 6.28) * 2, 22 - p2 * 12);
+      break;
+    }
+    case 6: { // Gamer Mode — pixel gamepad + live mashing A/B buttons!
+      ctx.fillStyle = bg; ctx.fillRect(42, 44, 44, 18);
+      ctx.strokeStyle = col; ctx.strokeRect(42, 44, 44, 18);
+      ctx.fillStyle = col;
+      ctx.fillRect(48, 51, 7, 3); ctx.fillRect(50, 49, 3, 7);
+      const m = Math.floor(t * 8) % 2 === 0;
+      if (m) fillCircle(ctx, 74, 54, 2.4, col); else strokeCircle(ctx, 74, 54, 2.4, col);
+      if (!m) fillCircle(ctx, 80, 50, 2.4, col); else strokeCircle(ctx, 80, 50, 2.4, col);
+      break;
+    }
+    case 7: { // Hacker Code — nerd glasses + falling binary 0/1 rain!
+      ctx.strokeStyle = col; ctx.lineWidth = 1.6;
+      ctx.strokeRect(lcx - 17, ecy - 12, 34, 24); ctx.strokeRect(rcx - 17, ecy - 12, 34, 24);
+      ctx.beginPath(); ctx.moveTo(lcx + 17, ecy - 2); ctx.lineTo(rcx - 17, ecy - 2); ctx.stroke();
+      ctx.fillStyle = col; ctx.font = 'bold 8px monospace';
+      for (let c = 0; c < 2; c++) {
+        const x = c === 0 ? 2 : 120, y = Math.floor((t * 18 + c * 28) % 60) + 6;
+        ctx.fillText(Math.floor(t * 6 + c) % 2 ? '1' : '0', x, y);
+        ctx.fillText(Math.floor(t * 5 + c) % 2 ? '0' : '1', x, ((y + 24) % 58) + 6);
+      }
+      break;
+    }
+    case 8: { // Chef Flipping — puffy toque hat + tossing pancake!
+      fillCircle(ctx, 57, 7, 4.5, col); fillCircle(ctx, 64, 5, 5.5, col); fillCircle(ctx, 71, 7, 4.5, col);
+      ctx.fillStyle = col; ctx.fillRect(55, 8, 18, 5);
+      ctx.fillStyle = bg; ctx.fillRect(55, 10, 18, 1.5);
+      ctx.fillStyle = col;
+      const py = 54 - Math.sin(((t * 1.4) % 1) * Math.PI) * 14;
+      ctx.fillRect(50, 56, 22, 4);
+      ctx.beginPath(); ctx.moveTo(72, 57); ctx.lineTo(84, 53); ctx.stroke();
+      ctx.fillRect(55, Math.round(py), 12, 2.5);
+      break;
+    }
+    case 9: { // Pizza Time — chomping mouth + bobbing pizza slice!
+      const ch = Math.abs(Math.sin(t * 11)) * 4;
+      fillCircle(ctx, 64, 49, 5, col);
+      ctx.fillStyle = bg; ctx.fillRect(58, 43, 13, 5 + (4 - ch));
+      const py = Math.round(46 - ch);
+      ctx.strokeStyle = col; ctx.beginPath();
+      ctx.moveTo(78, py + 12); ctx.lineTo(86, py); ctx.lineTo(94, py + 12); ctx.closePath();
+      ctx.moveTo(79, py + 10); ctx.lineTo(93, py + 10); ctx.stroke();
+      fillCircle(ctx, 86, py + 6, 1.5, col);
+      break;
+    }
+    case 10: { // Rainy Cozy — cute umbrella + 8 animated diagonal raindrops!
+      fillCircle(ctx, 64, 11, 9, col);
+      ctx.fillStyle = bg; ctx.fillRect(54, 11, 21, 10);
+      ctx.strokeStyle = col; ctx.beginPath();
+      ctx.moveTo(64, 11); ctx.lineTo(64, 21); ctx.lineTo(62, 21);
+      for (let i = 0; i < 8; i++) {
+        const rx = (i * 17 + t * 28) % 128, ry = (i * 11 + t * 55) % 64;
+        ctx.moveTo(rx, ry); ctx.lineTo(rx - 2, ry + 5);
+      }
+      ctx.stroke(); break;
+    }
+    case 11: { // Sunny Beach — sunglasses with animated glare + spinning 6-ray sun!
+      drawShades();
+      fillCircle(ctx, 64, 7, 3.2, col);
+      ctx.strokeStyle = col; ctx.lineWidth = 1.4;
+      const a0 = t * 2.2;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = a0 + i * 1.047;
+        ctx.moveTo(64 + Math.cos(a) * 5, 7 + Math.sin(a) * 5);
+        ctx.lineTo(64 + Math.cos(a) * 7.5, 7 + Math.sin(a) * 7.5);
+      }
+      ctx.stroke(); break;
+    }
+    case 12: { // Space Rocket — streaking pixel rocket + twinkling stars!
+      const rx = ((t * 42) % 148) - 12, ry = 7 + Math.sin(rx * 0.08) * 2;
+      ctx.fillStyle = col;
+      ctx.fillRect(Math.round(rx), Math.round(ry), 8, 3);
+      ctx.fillRect(Math.round(rx + 8), Math.round(ry + 1), 2, 1.5);
+      ctx.fillRect(Math.round(rx - 5), Math.round(ry + 1), 4, 1.5);
+      const tw = Math.floor(t * 4) % 2 === 0;
+      ctx.fillRect(tw ? 14 : 64, tw ? 6 : 5, 2, 2);
+      ctx.fillRect(tw ? 115 : 10, 55, 2, 2);
+      break;
+    }
+    case 13: { // Heartbeat Love — pulsing heart + floating mini hearts!
+      const hb = Math.pow(0.5 + 0.5 * Math.sin(t * 7), 3) > 0.45 ? 6 : 4;
+      fillCircle(ctx, 64 - hb / 2, 49, hb / 2 + 1, col);
+      fillCircle(ctx, 64 + hb / 2, 49, hb / 2 + 1, col);
+      ctx.fillStyle = col; ctx.beginPath();
+      ctx.moveTo(64 - hb - 1, 50); ctx.lineTo(64 + hb + 1, 50); ctx.lineTo(64, 52 + hb + 2); ctx.closePath(); ctx.fill();
+      for (let i = 0; i < 2; i++) {
+        const p = (t * 1.1 + i * 0.5) % 1;
+        fillCircle(ctx, 64 + Math.sin(p * 6.28 + i) * 5, 22 - p * 16, 2, col);
+      }
+      break;
+    }
+    case 14: { // Zen Meditate — expanding peaceful aura rings!
+      const r1 = 6 + ((t * 16) % 26), r2 = 6 + ((t * 16 + 13) % 26);
+      strokeCircle(ctx, 64, 32, r1, col); strokeCircle(ctx, 64, 32, r2, col);
+      break;
+    }
+    case 15: { // Party Confetti — party hat + 10 falling confetti sparks!
+      ctx.fillStyle = col; ctx.beginPath();
+      ctx.moveTo(64, 0); ctx.lineTo(56, 12); ctx.lineTo(72, 12); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = bg; ctx.fillRect(59, 8, 10, 1.5);
+      ctx.fillStyle = col;
+      for (let i = 0; i < 10; i++) {
+        const cx = ((i * 13 + Math.sin(t * 4 + i) * 6) + 128) % 128;
+        const cy = (i * 9 + t * 28) % 64;
+        ctx.fillRect(Math.round(cx), Math.round(cy), 2, 2);
+      }
+      break;
+    }
+    case 16: { // Spooky Ghost — bobbing pixel ghost in center!
+      const gy = Math.round(46 + Math.sin(t * 6) * 3);
+      fillCircle(ctx, 64, gy, 6, col);
+      ctx.fillStyle = col; ctx.fillRect(58, gy, 13, 8);
+      ctx.fillStyle = bg;
+      ctx.fillRect(61, gy - 1, 2, 2); ctx.fillRect(65, gy - 1, 2, 2);
+      ctx.fillRect(60, gy + 6, 2, 2); ctx.fillRect(64, gy + 6, 2, 2); ctx.fillRect(68, gy + 6, 2, 2);
+      break;
+    }
+    case 17: { // Power Charge — animated cycling battery meter!
+      ctx.strokeStyle = col; ctx.strokeRect(46, 46, 32, 14);
+      ctx.fillStyle = col; ctx.fillRect(78, 50, 3, 6);
+      const bars = Math.floor(t * 2.8) % 5;
+      for (let i = 0; i < bars; i++) ctx.fillRect(49 + i * 7, 49, 5, 8);
+      break;
+    }
+    case 18: { // DJ Party — shades + headphone earcups + 14-bar bouncing EQ!
+      drawShades();
+      ctx.fillStyle = col;
+      ctx.fillRect(0, ecy - 10, 6, 20); ctx.fillRect(122, ecy - 10, 6, 20);
+      for (let i = 0; i < 14; i++) {
+        const h = Math.round(2 + Math.abs(Math.sin(t * 9 + i * 0.7)) * 12);
+        ctx.fillRect(10 + i * 8, 63 - h, 5, h);
+      }
+      break;
+    }
+    case 19: { // Vinyl Scratch — dual spinning turntables + moving crossfader!
+      const a = t * 6.5;
+      [26, 102].forEach((vx, d) => {
+        fillCircle(ctx, vx, 53, 10, bg);
+        strokeCircle(ctx, vx, 53, 10, col); strokeCircle(ctx, vx, 53, 6, col); fillCircle(ctx, vx, 53, 2, col);
+        const ang = d === 0 ? a : -a * 1.15;
+        ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(vx, 53); ctx.lineTo(vx + Math.cos(ang) * 9, 53 + Math.sin(ang) * 9); ctx.stroke();
+      });
+      ctx.strokeStyle = col; ctx.strokeRect(46, 48, 36, 12);
+      ctx.beginPath(); ctx.moveTo(50, 54); ctx.lineTo(78, 54); ctx.stroke();
+      ctx.fillStyle = col; ctx.fillRect(Math.round(62 + Math.sin(t * 6) * 10), 50, 5, 8);
+      break;
+    }
+    case 20: { // Equalizer Wave — mirrored flowing DJ audio spectrum!
+      ctx.fillStyle = col;
+      for (let x = 4; x < 124; x += 4) {
+        const env = Math.sin(((x - 4) * Math.PI) / 120);
+        const w = Math.abs(Math.sin(t * 8 + x * 0.11) * Math.cos(t * 4.4 - x * 0.05));
+        const h = Math.round(2 + env * w * 16);
+        ctx.fillRect(x, 62 - h, 3, h);
+      }
+      break;
+    }
+    case 21: { // Laser Pulse — dual sweeping concert laser beams + floor ring!
+      ctx.strokeStyle = col; ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for (let i = 0; i < 3; i++) {
+        const txL = Math.max(2, Math.min(125, 20 + Math.sin(t * 4.5 + i * 0.9) * 38));
+        const txR = Math.max(2, Math.min(125, 108 + Math.cos(t * 5 + i * 0.8) * 38));
+        ctx.moveTo(6, 0); ctx.lineTo(txL, 63); ctx.moveTo(121, 0); ctx.lineTo(txR, 63);
+      }
+      ctx.stroke();
+      strokeCircle(ctx, 64, 56, 2 + Math.abs(Math.sin(t * 11)) * 4.5, col);
+      break;
+    }
+    case 22: { // Cassette Spin — bottom cassette deck + twin spinning spoke reels!
+      ctx.fillStyle = bg; ctx.fillRect(34, 44, 60, 19);
+      ctx.strokeStyle = col; ctx.strokeRect(34, 44, 60, 19); ctx.strokeRect(44, 48, 40, 9);
+      const a = t * 7;
+      [51, 77].forEach(rx => {
+        strokeCircle(ctx, rx, 52, 3.2, col);
+        ctx.beginPath(); ctx.moveTo(rx, 52); ctx.lineTo(rx + Math.cos(a) * 3.2, 52 + Math.sin(a) * 3.2); ctx.stroke();
+      });
+      ctx.beginPath(); ctx.moveTo(55, 52); ctx.lineTo(73, 52); ctx.stroke();
+      break;
+    }
+    case 23: { // Retro Scope — bottom CRT oscilloscope + live modulated sine wave!
+      ctx.fillStyle = bg; ctx.fillRect(16, 45, 96, 18);
+      ctx.strokeStyle = col; ctx.strokeRect(16, 45, 96, 18);
+      ctx.beginPath();
+      for (let x = 19; x < 109; x += 2) {
+        const y = 54 + Math.sin((x - 19) * 0.14 + t * 9) * 5.5 * Math.cos(t * 3 + (x - 19) * 0.03);
+        x === 19 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      }
+      ctx.stroke(); break;
+    }
+    case 24: { // Dancing Robot — mini groove-dancing robot figure at bottom!
+      const rx = Math.round(64 + Math.sin(t * 9) * 6);
+      const ry = Math.round(49 - Math.abs(Math.sin(t * 18)) * 3);
+      ctx.fillStyle = col; ctx.fillRect(rx - 6, ry - 4, 13, 9);
+      ctx.fillStyle = bg; ctx.fillRect(rx - 3, ry - 1, 2, 2); ctx.fillRect(rx + 2, ry - 1, 2, 2);
+      const arm = Math.sin(t * 18) * 4;
+      ctx.strokeStyle = col; ctx.beginPath();
+      ctx.moveTo(rx - 6, ry); ctx.lineTo(rx - 12, ry - 2 + arm);
+      ctx.moveTo(rx + 6, ry); ctx.lineTo(rx + 12, ry - 2 - arm);
+      ctx.moveTo(rx - 3, ry + 5); ctx.lineTo(rx - 5 + (arm > 0 ? 2 : 0), ry + 11);
+      ctx.moveTo(rx + 3, ry + 5); ctx.lineTo(rx + 5 - (arm > 0 ? 2 : 0), ry + 11);
+      ctx.stroke(); break;
+    }
+    case 25: { // Neon City — scrolling cyberpunk skyline + twinkling windows!
+      const hs = [14, 20, 11, 18, 13, 22, 12, 17, 15, 19];
+      const sh = (t * 14) % 14;
+      for (let i = 0; i < 10; i++) {
+        const bx = Math.round(i * 14 - sh), bh = hs[i], by = 64 - bh;
+        ctx.fillStyle = bg; ctx.fillRect(bx, by, 12, bh);
+        ctx.strokeStyle = col; ctx.strokeRect(bx, by, 12, bh);
+        ctx.fillStyle = col;
+        for (let wy = by + 3; wy < 61; wy += 4) {
+          if ((Math.floor(t * 2.2) + i + wy) % 3 !== 0) ctx.fillRect(bx + 3, wy, 2, 2);
+          if ((Math.floor(t * 1.9) + i * 2 + wy) % 3 !== 0) ctx.fillRect(bx + 7, wy, 2, 2);
+        }
+      }
+      break;
+    }
+    case 26: { // Ocean Wave — rolling dual sine waves + bobbing pixel sailboat!
+      ctx.strokeStyle = col; ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (let x = 0; x < 128; x += 2) {
+        const y1 = 53 + Math.sin(x * 0.09 + t * 5.5) * 3;
+        x === 0 ? ctx.moveTo(x, y1) : ctx.lineTo(x, y1);
+      }
+      ctx.stroke();
+      ctx.lineWidth = 1.1; ctx.beginPath();
+      for (let x = 0; x < 128; x += 2) {
+        const y2 = 58 + Math.sin(x * 0.11 - t * 7.2) * 2.5;
+        x === 0 ? ctx.moveTo(x, y2) : ctx.lineTo(x, y2);
+      }
+      ctx.stroke();
+      const bx = 56 + Math.sin(t * 2.2) * 14, by = 48 + Math.sin(bx * 0.09 + t * 5.5) * 2.5;
+      ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + 12, by); ctx.lineTo(bx + 6, by + 4); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(bx + 6, by); ctx.lineTo(bx + 6, by - 8); ctx.lineTo(bx + 11, by - 2); ctx.closePath(); ctx.stroke();
+      break;
+    }
+    case 27: { // Shooting Stars — 3 diagonal streaking stars + twinkling dust!
+      ctx.strokeStyle = col; ctx.fillStyle = col;
+      for (let i = 0; i < 3; i++) {
+        const p = ((t * 62 + i * 47) % 150) - 10, sy = 4 + i * 22 + p / 6;
+        if (sy < 62) {
+          ctx.beginPath(); ctx.moveTo(p, sy); ctx.lineTo(p - 10, sy - 4); ctx.stroke();
+          fillCircle(ctx, p, sy, 1.5, col);
+        }
+      }
+      const tw = Math.floor(t * 4) % 2 === 0;
+      ctx.fillRect(tw ? 14 : 34, tw ? 54 : 58, 2, 2);
+      ctx.fillRect(tw ? 112 : 92, tw ? 52 : 56, 2, 2);
+      break;
+    }
+    default: { // Retro Game (28) — classic chomping arcade Pac-Man eating glowing dots!
+      const px = ((t * 42) % 136) - 8, py = 54;
+      ctx.fillStyle = col;
+      for (let dx = 8; dx < 124; dx += 12) { if (dx > px + 5) fillCircle(ctx, dx, py, 1.4, col); }
+      fillCircle(ctx, px, py, 5.2, col);
+      if (Math.floor(t * 7.5) % 2 === 0) {
+        ctx.fillStyle = bg; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px + 6, py - 4); ctx.lineTo(px + 6, py + 4); ctx.closePath(); ctx.fill();
+      }
+      break;
+    }
+  }
+  ctx.restore();
 }
 
 // Authentic 128x64 Animal Scenes using REAL PROGMEM sprites from AnimalSprites.h!
@@ -664,7 +1079,7 @@ function renderHeroCanvas(ts){
   let evoStg = st.evoStg ?? 0;
 
   if (p && p.kind === 'scene') {
-    drawCuteScene(ctx, p.scene, t);
+    drawCuteScene(ctx, p.scene, t, thm);
   } else if (p && p.kind === 'ani') {
     drawAnimalScene(ctx, p.ani, t);
   } else if (p && p.kind === 'emo') {
@@ -674,9 +1089,19 @@ function renderHeroCanvas(ts){
   } else {
     // Live device mirror
     const mk = st.mainKind ?? 0;
-    if (mk === 1 && st.scene > 0) drawCuteScene(ctx, st.scene, t);
+    if (mk === 1 && st.scene > 0) drawCuteScene(ctx, st.scene, t, thm);
     else if (mk === 2) drawAnimalScene(ctx, st.ani ?? 0, t);
     else drawDeskBuddyFace(ctx, st.emo ?? 0, eye, acc, thm, evoStg, t, true);
+  }
+
+  // Smoothly animate visible Cute Scene & Animal thumbnails in the Animation Gallery!
+  if (S.animCards && S.animCards.length) {
+    for (let i = 0; i < S.animCards.length; i++) {
+      const ac = S.animCards[i];
+      if (!ac.vis) continue;
+      if (ac.kind === 'scene') drawCuteScene(ac.ctx, ac.id, t, thm);
+      else if (ac.kind === 'ani') drawAnimalScene(ac.ctx, ac.id, t);
+    }
   }
 
   // Modal canvas if open
@@ -780,7 +1205,19 @@ function renderAnimGallery(){
   $('animCount').textContent = list.length + ' Visuals';
   const grid = $('animGrid');
   grid.innerHTML = '';
+  if (S.animObs) { S.animObs.disconnect(); S.animObs = null; }
+  S.animCards = [];
   const st = S.status || {};
+  const thm = (S.custom && S.custom.thm !== undefined) ? S.custom.thm : (st.thm ?? 0);
+  const useIO = typeof IntersectionObserver !== 'undefined';
+  if (useIO) {
+    S.animObs = new IntersectionObserver(entries => {
+      entries.forEach(en => {
+        const rec = en.target._ac;
+        if (rec) rec.vis = en.isIntersecting;
+      });
+    }, { rootMargin: '80px' });
+  }
   list.forEach(item => {
     const isAct = (item.kind==='emo' && st.mainKind===0 && st.emo===item.id) ||
                   (item.kind==='scene' && st.mainKind===1 && st.scene===item.id) ||
@@ -795,10 +1232,18 @@ function renderAnimGallery(){
         `<button class="btn-sm" data-p="1">Preview</button>`+
         `<button class="btn-pri btn-sm" data-go="1">Play</button>`+
       `</div>`;
-    const ctx = card.querySelector('canvas').getContext('2d');
-    if (item.kind === 'emo') drawDeskBuddyFace(ctx, item.id, 0, 0, 0, 0, 0.5, false);
+    const cv = card.querySelector('canvas');
+    const ctx = cv.getContext('2d');
+    if (item.kind === 'emo') drawDeskBuddyFace(ctx, item.id, 0, 0, thm, 0, 0.5, false);
     else if (item.kind === 'ani') drawAnimalScene(ctx, item.id, 0.5);
-    else drawCuteScene(ctx, item.id, 0.5);
+    else drawCuteScene(ctx, item.id, 0.5, thm);
+
+    if (item.kind === 'scene' || item.kind === 'ani') {
+      const rec = { ctx, kind: item.kind, id: item.id, vis: !useIO };
+      cv._ac = rec;
+      S.animCards.push(rec);
+      if (S.animObs) S.animObs.observe(cv);
+    }
 
     card.querySelector('[data-p]').onclick = () => setPreview({
       kind: item.kind, [item.kind]: item.id, label: item.n
@@ -1153,6 +1598,16 @@ function drawExhibitThumb(ctx, id, unl){
   } else if (id === 12) {
     fillCircle(ctx, 54, 26, 12, '#ff7c98'); fillCircle(ctx, 74, 26, 12, '#ff7c98');
     ctx.fillStyle = '#ff7c98'; ctx.beginPath(); ctx.moveTo(43,31); ctx.lineTo(85,31); ctx.lineTo(64,54); ctx.closePath(); ctx.fill();
+  } else if (id === 14) { // Ascension Core
+    strokeCircle(ctx, 64, 32, 20, '#b8a0ff'); strokeCircle(ctx, 64, 32, 12, '#35f3ff'); fillCircle(ctx, 64, 32, 5, '#ffbe55');
+  } else if (id === 15) { // Path Crest
+    ctx.strokeStyle = '#4df2b2'; ctx.beginPath(); ctx.moveTo(44,32); ctx.lineTo(84,32); ctx.moveTo(64,12); ctx.lineTo(64,52); ctx.stroke();
+    strokeCircle(ctx, 64, 32, 13, '#35f3ff'); fillCircle(ctx, 64, 32, 4, '#4df2b2');
+  } else if (id === 16) { // Resonance Gem
+    ctx.strokeStyle = '#ff7c98'; ctx.beginPath(); ctx.moveTo(64,8); ctx.lineTo(84,32); ctx.lineTo(64,56); ctx.lineTo(44,32); ctx.closePath(); ctx.stroke();
+    fillCircle(ctx, 64, 32, 7, '#b8a0ff');
+  } else if (id === 17) { // Eternal Relic
+    drawAccessoryOverlay(ctx, 5, 0.5, '#ffbe55'); strokeCircle(ctx, 64, 36, 16, '#b8a0ff'); fillCircle(ctx, 64, 36, 5, '#ffbe55');
   } else {
     ctx.strokeRect(30, 10, 68, 44); ctx.beginPath(); ctx.moveTo(64,10); ctx.lineTo(64,54); ctx.stroke();
     ctx.fillRect(38, 20, 18, 2); ctx.fillRect(38, 28, 18, 2); ctx.fillRect(72, 20, 18, 2); ctx.fillRect(72, 28, 18, 2);
@@ -1169,13 +1624,18 @@ window.setLegacyCat = function(c){ S.legCat = c; renderLegacy(); };
 function renderLegacy(){
   const box = $('legContent');
   if (!box) return;
-  const lg = S.legacy || {bondLvl:0,bondName:'New Companion',bondPerk:'Warm hello greetings',bondPts:0,bondNext:40,bondPct:0,exhDone:0,exhTot:14,exhMask:0,exhDt:[],storyDone:1,storyTot:5,storyMask:1,storyDt:[]};
-  if ($('legBondBadge'))  $('legBondBadge').textContent = lg.bondName || 'New Companion';
-  if ($('legExhBadge'))   $('legExhBadge').textContent  = (lg.exhDone||0) + '/' + (lg.exhTot||14) + ' Museum';
+  const lg = S.legacy || {bondLvl:0,bondName:'New Companion',bondPerk:'Warm hello greetings',bondPts:0,bondNext:40,bondPct:0,resRank:0,resName:'Pre-Resonance',resTag:'R0',resPerk:'Reach Legendary Bond + 3 Sources',resSrc:0,resTot:16,resMask:0,resDt:[],synCnt:0,synTot:4,synMask:0,exhDone:0,exhTot:18,exhMask:0,exhDt:[],storyDone:1,storyTot:5,storyMask:1,storyDt:[]};
+  const ev = S.evo || {};
+  if ($('legBondBadge'))  $('legBondBadge').textContent = (lg.resRank > 0) ? (lg.bondName + ' · ' + lg.resName) : (lg.bondName || 'New Companion');
+  if ($('legExhBadge'))   $('legExhBadge').textContent  = (lg.exhDone||0) + '/' + (lg.exhTot||18) + ' Museum';
   if ($('legStoryBadge')) $('legStoryBadge').textContent= (lg.storyDone||1) + '/' + (lg.storyTot||5) + ' Story';
 
   if (S.legTab === 'bond') {
     const isMax = (lg.bondLvl || 0) >= 4;
+    const resPct = Math.min(100, Math.round(((lg.resSrc || 0) * 100) / Math.max(1, lg.resTot || 16)));
+    const rMask = lg.resMask || 0;
+    const rDt   = lg.resDt || [];
+    const sMask = lg.synMask || 0;
     box.innerHTML =
       `<div class="leg-bond-hero">`+
         `<div class="msn-top"><span>&#128150; ${lg.bondName||'New Companion'} (Level ${(lg.bondLvl||0)+1}/5)</span><span class="mono">${isMax ? (lg.bondPts||0)+' pts (MAX)' : (lg.bondPts||0)+' / '+(lg.bondNext||40)+' pts ('+(lg.bondPct||0)+'%)'}</span></div>`+
@@ -1189,7 +1649,35 @@ function renderLegacy(){
           `<div class="msn-top"><span>Lv${b.lvl+1} ${b.n}</span><span class="badge ${done?'mint':''}">${b.pts}pt</span></div>`+
           `<div class="sec-sub" style="margin:0">${b.perk}${b.xp?' · +'+b.xp+' XP':''}</div>`+
         `</div>`;
-      }).join('') + `</div>`;
+      }).join('') + `</div>`+
+      `<div class="res-block">`+
+        `<div class="msn-top"><span>&#10024; Bond Resonance (Beyond Legendary): <b>${lg.resName||'Pre-Resonance'}</b></span><span class="badge vio">${lg.resSrc||0}/${lg.resTot||16} Unique Sources</span></div>`+
+        `<div class="bar-track"><div class="bar-fill achm-fill-t4" style="width:${resPct}%"></div></div>`+
+        `<div class="asc-ranks">` + RES_RANKS.map(rk => {
+          const done = (lg.resRank || 0) >= rk.r;
+          const cur  = (lg.resRank || 0) === rk.r;
+          const dt   = rDt[rk.r - 1] || 0;
+          return `<div class="asc-rank${done?' on':''}${cur?' cur':''}">`+
+            `<div class="msn-top"><span>${rk.t}</span><span class="badge ${done?'mint':''}">${rk.src}/16</span></div>`+
+            `<div style="font-size:11.5px;font-weight:800">${rk.n}</div>`+
+            `<div class="sec-sub" style="margin:0">${rk.p}</div>`+
+            `<div class="achm-meta"><span>+${rk.xp} XP</span>${dt?'<span class="mono">'+dt+'</span>':''}</div>`+
+          `</div>`;
+        }).join('') + `</div>`+
+        `<div class="meta-k">Unique Non-Farmable Resonance Sources (${lg.resSrc||0}/16)</div>`+
+        `<div class="res-srcs">` + RES_SOURCES.map((lbl, idx) =>
+          `<span class="res-pill${(rMask & (1 << idx)) ? ' on' : ''}">${(rMask & (1 << idx)) ? '&#10003; ' : ''}${lbl}</span>`
+        ).join('') + `</div>`+
+        `<div class="meta-k">Evolution &times; Bond Synergy Combinations (${lg.synCnt||0}/${lg.synTot||4})</div>`+
+        `<div class="res-syn-grid">` + SYNERGIES.map(sy => {
+          const done = (sMask & (1 << sy.id)) !== 0;
+          return `<div class="res-syn${done?' on':''}">`+
+            `<div class="msn-top"><span>${done?'&#11088; ':'&#128274; '}${sy.n}</span><span class="badge ${done?'amber':''}">+${sy.xp} XP</span></div>`+
+            `<div class="sec-sub" style="margin:0">${sy.c}</div>`+
+            `<div class="sec-sub" style="margin:0;color:var(--txt)">${sy.r}</div>`+
+          `</div>`;
+        }).join('') + `</div>`+
+      `</div>`;
   } else if (S.legTab === 'museum') {
     const cats = ['All','Trophy','Combat','World','Legacy','Story'];
     const pills = `<div class="tabs" style="margin-bottom:8px">` +
@@ -1201,12 +1689,13 @@ function renderLegacy(){
     LEG_EXHIBITS.filter(e => S.legCat === 'All' || e.cat === S.legCat).forEach(e => {
       const unl = (mask & (1 << e.id)) !== 0;
       const dt  = dts[e.id] || 0;
+      const extra = (e.id === 15 && unl && ev.pathName) ? (' · Variant: ' + ev.pathName) : '';
       const card = document.createElement('div');
       card.className = 'card' + (unl ? ' active-card' : ' locked-card');
       card.innerHTML =
         `<div class="thumb"><canvas width="128" height="64"></canvas><span class="thumb-tag">${e.cat}</span><span class="thumb-tag r ${unl?'mint':'coral'}">${unl?'OWNED':'LOCKED'}</span></div>`+
         `<h4 class="c-title">${e.n}<span class="leg-rar r${e.rar}">${LEG_RARS[e.rar]}</span></h4>`+
-        `<p class="c-desc">${unl ? e.d : ('Unlock: ' + e.cond)}</p>`+
+        `<p class="c-desc">${unl ? (e.d + extra) : ('Unlock: ' + e.cond)}</p>`+
         `<div class="achm-meta"><span>+${e.xp} XP</span>${unl && dt ? '<span class="mono">'+dt+'</span>' : ''}</div>`;
       drawExhibitThumb(card.querySelector('canvas').getContext('2d'), e.id, unl);
       grid.appendChild(card);
@@ -1311,6 +1800,46 @@ function renderProgression(){
       `<div class="achm-meta"><span>${nextLbl}</span>${x.dt ? '<span class="mono">'+x.dt+'</span>' : ''}</div>`+
     `</div>`;
   }).join('') || '<div class="muted">No achievements match this filter yet.</div>';
+}
+
+function renderAscension(){
+  const ev = S.evo || {stg:0,stgName:'Baby Bot',lvl:1,totXp:0,asc:0,ascName:'Pre-Ascension',ascGreet:'Ready to grow!',path:0,pathName:'Unbound',pathUnl:false,pSeen:0,pSw:0,mCnt:0,mTot:10,mMask:0,aDt:[0,0,0,0,0]};
+  if ($('ascRankBadge')) $('ascRankBadge').textContent = (ev.asc > 0 ? ev.ascTag + ' · ' : '') + (ev.ascName || 'Pre-Ascension');
+  if ($('ascPathBadge')) $('ascPathBadge').textContent = 'Path: ' + (ev.pathName || 'Unbound');
+  if ($('ascSub')) $('ascSub').textContent = (ev.ascGreet || 'Milestone advancement beyond Elite Bot') + ' · Path Switches: ' + (ev.pSw || 0) + ' (zero XP reset).';
+  if ($('ascMCount')) $('ascMCount').textContent = (ev.mCnt || 0) + '/' + (ev.mTot || 10);
+
+  if ($('ascRanks')) {
+    const aDt = ev.aDt || [];
+    $('ascRanks').innerHTML = ASC_RANKS.map(rk => {
+      const done = (ev.asc || 0) >= rk.r;
+      const cur  = (ev.asc || 0) === rk.r;
+      const dt   = aDt[rk.r - 1] || 0;
+      return `<div class="asc-rank${done?' on':''}${cur?' cur':''}">`+
+        `<div class="msn-top"><span>${rk.t}</span><span class="badge ${done?'mint':''}">Lv${rk.lvl} · ${rk.m}M</span></div>`+
+        `<div style="font-size:11.5px;font-weight:800">${rk.n}</div>`+
+        `<div class="sec-sub" style="margin:0">${rk.rew}</div>`+
+        `<div class="achm-meta"><span>+${rk.xp} XP</span>${dt?'<span class="mono">'+dt+'</span>':''}</div>`+
+      `</div>`;
+    }).join('');
+  }
+  if ($('ascPaths')) {
+    $('ascPaths').innerHTML = EVO_PATHS.map(pt => {
+      const act = (ev.path || 0) === pt.id;
+      return `<div class="asc-path${act?' act':''}">`+
+        `<div class="msn-top"><span>${pt.n}</span><span class="badge ${act?'mint':''}">${act?'ACTIVE':pt.f}</span></div>`+
+        `<div class="sec-sub" style="margin:0">${pt.p}</div>`+
+        `<button class="${act?'btn-mint':'btn-pri'} btn-sm" ${!ev.pathUnl?'disabled':''} onclick="cmd('/api/evo/path?p=${pt.id}')">${act?'Active Path':(ev.pathUnl?'Attune Path':'Unlock at Elite')}</button>`+
+      `</div>`;
+    }).join('');
+  }
+  if ($('ascMilestones')) {
+    const mMask = ev.mMask || 0;
+    $('ascMilestones').innerHTML = ASC_MILESTONES.map((lbl, idx) => {
+      const done = (mMask & (1 << idx)) !== 0;
+      return `<div class="asc-m${done?' on':''}">${done?'&#10003; ':'&#9711; '}${lbl}</div>`;
+    }).join('');
+  }
 }
 
 function renderLyrics(){
@@ -1583,14 +2112,15 @@ async function seqRefresh(all){
   try {
     const st = await fetchJson('/api/status');
     applyStatus(st);
-    if (all || (pollTick % 8 === 0)) applyCustom(await fetchJson('/api/custom'));
-    if (all || (pollTick % 8 === 1)) applyArcade(await fetchJson('/api/arcade'));
-    if (all || (pollTick % 8 === 2)) { S.boss = await fetchJson('/api/boss'); renderArcade(); renderProgression(); }
-    if (all || (pollTick % 8 === 3)) { S.world = await fetchJson('/api/world'); renderPersonalityAndWorld(); }
-    if (all || (pollTick % 8 === 4)) { S.prog = await fetchJson('/api/progression'); renderProgression(); }
-    if (all || (pollTick % 8 === 5)) { S.legacy = await fetchJson('/api/legacy'); renderLegacy(); }
-    if (all || (pollTick % 8 === 6)) { S.ghost = await fetchJson('/api/ghost'); if (S.arcadeTab === 'ghost') renderArcade(); }
-    if (all || (pollTick % 8 === 7)) { S.backup = await fetchJson('/api/backup/status'); renderBackup(); }
+    if (all || (pollTick % 9 === 0)) applyCustom(await fetchJson('/api/custom'));
+    if (all || (pollTick % 9 === 1)) applyArcade(await fetchJson('/api/arcade'));
+    if (all || (pollTick % 9 === 2)) { S.boss = await fetchJson('/api/boss'); renderArcade(); renderProgression(); }
+    if (all || (pollTick % 9 === 3)) { S.world = await fetchJson('/api/world'); renderPersonalityAndWorld(); }
+    if (all || (pollTick % 9 === 4)) { S.prog = await fetchJson('/api/progression'); renderProgression(); }
+    if (all || (pollTick % 9 === 5)) { S.legacy = await fetchJson('/api/legacy'); renderLegacy(); }
+    if (all || (pollTick % 9 === 6)) { S.ghost = await fetchJson('/api/ghost'); if (S.arcadeTab === 'ghost') renderArcade(); }
+    if (all || (pollTick % 9 === 7)) { S.backup = await fetchJson('/api/backup/status'); renderBackup(); }
+    if (all || (pollTick % 9 === 8)) { S.evo = await fetchJson('/api/evolution'); renderAscension(); renderLegacy(); }
     if (all) renderAnimGallery();
     pollTick++;
   } catch (e) {
@@ -1611,6 +2141,7 @@ renderArcade();
 renderStudio();
 renderPersonalityAndWorld();
 renderProgression();
+renderAscension();
 renderLyrics();
 renderBackup();
 requestAnimationFrame(renderHeroCanvas);
@@ -1619,8 +2150,8 @@ requestAnimationFrame(renderHeroCanvas);
 if (window.__MOCK_DATA__) {
   const m = window.__MOCK_DATA__;
   applyStatus(m.status); applyCustom(m.custom); applyArcade(m.arcade);
-  S.boss = m.boss; S.world = m.world; S.prog = m.prog; S.legacy = m.legacy; S.ghost = m.ghost; S.backup = m.backup;
-  renderAnimGallery(); renderArcade(); renderPersonalityAndWorld(); renderProgression(); renderLegacy(); renderBackup();
+  S.boss = m.boss; S.world = m.world; S.prog = m.prog; S.legacy = m.legacy; S.ghost = m.ghost; S.backup = m.backup; S.evo = m.evo;
+  renderAnimGallery(); renderArcade(); renderPersonalityAndWorld(); renderProgression(); renderAscension(); renderLegacy(); renderBackup();
 } else {
   seqRefresh(true);
   setInterval(() => seqRefresh(false), 5500);

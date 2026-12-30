@@ -22,8 +22,10 @@
 #include <cstring>
 #include <string>
 
-// Directly include production BackupTypes.h (zero Arduino dependency!)
+// Directly include production host-testable headers (zero Arduino dependency!)
 #include "../backup/BackupTypes.h"
+#include "../evolution/EvolutionTypes.h"
+#include "../legacy/LegacyTypes.h"
 
 namespace {
 
@@ -228,6 +230,73 @@ void testGhostRivalLogic() {
   expect(!shouldSaveGhost(0, 2), "Unsupported Pong rejected cleanly");
 }
 
+// ----------------------------------------------------------------------------
+// 5. Phase 8: Evolution Ascension, Paths, Bond Resonance & v1->v2 Migration
+// ----------------------------------------------------------------------------
+void testPhase8AscensionAndResonance() {
+  std::printf("\n--- Suite 5: Phase 8 Ascension, Paths, Resonance & Migration ---\n");
+
+  // Ascension rank progression from real EvolutionTypes.h helpers
+  EvolutionMod::AscensionInputs ai{};
+  expect(EvolutionMod::ascensionRankFor(10, 1) == EvolutionMod::ASC_NONE, "Lvl 10 + 1M -> Pre-Ascension");
+  expect(EvolutionMod::ascensionRankFor(12, 2) == EvolutionMod::ASC_AWAKENED, "Lvl 12 + 2M -> Awakened Form");
+  expect(EvolutionMod::ascensionRankFor(15, 4) == EvolutionMod::ASC_ENHANCED, "Lvl 15 + 4M -> Overclock Form");
+  expect(EvolutionMod::ascensionRankFor(18, 6) == EvolutionMod::ASC_TRANSCENDENT, "Lvl 18 + 6M -> Transcendent Form");
+  expect(EvolutionMod::ascensionRankFor(22, 8) == EvolutionMod::ASC_CELESTIAL, "Lvl 22 + 8M -> Celestial Form");
+  expect(EvolutionMod::ascensionRankFor(26, 10) == EvolutionMod::ASC_ETERNAL, "Lvl 26 + 10M -> Eternal Form");
+
+  ai.bossesCleared = 3; ai.worldSecrets = 5; ai.cupsCompleted = 3;
+  ai.tiersUnlocked = 25; ai.platinumCount = 2; ai.exhibitsUnlocked = 14;
+  ai.storyCh5Done = true; ai.ghostWins = 2;
+  uint16_t mask = EvolutionMod::computeAscensionMilestoneMask(20, ai);
+  expect(EvolutionMod::popcount16Evo(mask) == 10, "All 10 Ascension milestones computed cleanly");
+  expect(EvolutionMod::isValidPath(0) && EvolutionMod::isValidPath(4) && !EvolutionMod::isValidPath(5),
+         "Evolution path bounds (0..4) enforced");
+
+  // Bond Resonance requires Legendary Bond FIRST (non-circular!)
+  expect(LegacyMod::resonanceRankFor(LegacyMod::BOND_CLOSE, 16) == LegacyMod::RES_NONE,
+         "Resonance stays NONE before Legendary Bond");
+  expect(LegacyMod::resonanceRankFor(LegacyMod::BOND_LEGENDARY, 3) == LegacyMod::RES_CONNECTED,
+         "Legendary + 3 sources -> Harmonic Link (R1)");
+  expect(LegacyMod::resonanceRankFor(LegacyMod::BOND_LEGENDARY, 9) == LegacyMod::RES_INSEPARABLE,
+         "Legendary + 9 sources -> Inseparable (R3)");
+  expect(LegacyMod::resonanceRankFor(LegacyMod::BOND_LEGENDARY, 14) == LegacyMod::RES_BEYOND,
+         "Legendary + 14 sources -> Beyond Limits (R5)");
+
+  // Evolution x Bond Synergy combinations
+  uint8_t syn0 = LegacyMod::computeSynergyMask(1, 0, LegacyMod::BOND_LEGENDARY, LegacyMod::RES_CONNECTED);
+  expect(syn0 == 0x01U, "Awakened + Legendary unlocks Soulbound Awakening only");
+  uint8_t synAll = LegacyMod::computeSynergyMask(5, 2, LegacyMod::BOND_LEGENDARY, LegacyMod::RES_BEYOND);
+  expect(synAll == 0x0FU, "Eternal + Path + Beyond Limits unlocks all 4 Synergy combos");
+
+  // Lossless LegacyBlobV1 -> LegacyBlob v2 migration check
+  LegacyMod::LegacyBlobV1 v1{};
+  v1.version             = 1;
+  v1.bondLevel           = (uint8_t)LegacyMod::BOND_LEGENDARY;
+  v1.bondRewardMask      = 0x1EU;
+  v1.storyMask           = 0x1FU;
+  v1.storyRewardMask     = 0x1FU;
+  v1.bondPoints          = 629;
+  v1.qualityInteractions = 4;
+  v1.exhibitMask         = 0x3FFFU; // All 14 v1 exhibits
+  v1.exhibitRewardMask   = 0x3FFFU;
+  v1.exhibitDay[0]       = 20261229UL;
+  v1.storyDay[4]         = 20261229UL;
+  v1.checksum            = LegacyMod::computeLegacyStructChecksum(v1);
+
+  LegacyMod::LegacyBlob v2{};
+  LegacyMod::migrateLegacyV1ToV2(v1, v2);
+  expect(v2.version == 2, "Migrated LegacyBlob has schema version 2");
+  expect(v2.bondPoints == 629 && v2.bondLevel == (uint8_t)LegacyMod::BOND_LEGENDARY,
+         "Migration preserves Legendary Bond points & level");
+  expect(v2.exhibitMask == 0x3FFFUL && v2.exhibitRewardMask == 0x3FFFUL,
+         "Migration preserves all 14 exhibits & exact-once reward mask");
+  expect(v2.exhibitDay[0] == 20261229UL && v2.storyDay[4] == 20261229UL,
+         "Migration preserves real unlock dates");
+  expect(v2.checksum == LegacyMod::computeLegacyChecksum(v2),
+         "Migrated LegacyBlob checksum is valid");
+}
+
 } // namespace
 
 int main() {
@@ -239,6 +308,7 @@ int main() {
   testAchievementMasteryAndMigration();
   testBondAndLegacyInvariants();
   testGhostRivalLogic();
+  testPhase8AscensionAndResonance();
 
   std::printf("\n============================================================\n");
   std::printf("  Unit Test Result: %d passed, %d failed\n", g_pass, g_fail);

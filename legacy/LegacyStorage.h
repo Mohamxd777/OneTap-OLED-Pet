@@ -6,11 +6,13 @@
 
 // ============================================================================
 // legacy/LegacyStorage.h
-// Isolated NVS persistence for DeskBuddy Phase 5 (Bond, Museum & Story).
+// Isolated NVS persistence for DeskBuddy Living Legacy + Phase 8 Resonance.
 //
-// Guarantees:
+// Safe v1 -> v2 Migration Guarantees:
 //   - Dedicated isolated NVS namespace ("leg_v1"); NEVER modifies or clears
 //     "prog_v1", "evo_core", "pers_cfg", "boss_v1", "world_v1", "arc_v1", etc.
+//   - Losslessly migrates Phase 5 LegacyBlobV1 -> Phase 8 LegacyBlob (v2)
+//     while preserving all Bond levels, points, 14 exhibits, dates & rewards!
 //   - Versioned fixed-size atomic blob with FNV-1a checksum validation.
 //   - Dirty flag + rate-limited debounce (5000 ms routine / 1500 ms urgent).
 //   - Zero NVS writes inside 60 FPS render loops; skips unchanged writes.
@@ -21,7 +23,7 @@ namespace LegacyMod {
 class LegacyStorage {
 public:
   static constexpr const char* NVS_NAMESPACE       = "leg_v1";
-  static constexpr uint8_t     SCHEMA_VERSION      = 1;
+  static constexpr uint8_t     SCHEMA_VERSION      = 2;
   static constexpr uint32_t    ROUTINE_DEBOUNCE_MS = 5000UL;
   static constexpr uint32_t    URGENT_DEBOUNCE_MS  = 1500UL;
 
@@ -31,15 +33,28 @@ public:
     out.storyMask = 0x01; // Chapter 1 always accessible
 
     bool valid = false;
+    bool migrated = false;
     Preferences p;
     if (p.begin(NVS_NAMESPACE, true)) {
-      if (p.isKey("blob") && p.getBytesLength("blob") == sizeof(LegacyBlob)) {
-        LegacyBlob tmp;
-        if (p.getBytes("blob", &tmp, sizeof(tmp)) == sizeof(tmp) &&
-            tmp.version == SCHEMA_VERSION &&
-            tmp.checksum == computeLegacyChecksum(tmp)) {
-          out   = tmp;
-          valid = true;
+      if (p.isKey("blob")) {
+        size_t sz = p.getBytesLength("blob");
+        if (sz == sizeof(LegacyBlob)) {
+          LegacyBlob tmp;
+          if (p.getBytes("blob", &tmp, sizeof(tmp)) == sizeof(tmp) &&
+              tmp.version == SCHEMA_VERSION &&
+              tmp.checksum == computeLegacyChecksum(tmp)) {
+            out   = tmp;
+            valid = true;
+          }
+        } else if (sz == sizeof(LegacyBlobV1)) {
+          LegacyBlobV1 v1;
+          if (p.getBytes("blob", &v1, sizeof(v1)) == sizeof(v1) &&
+              v1.version == 1 &&
+              v1.checksum == computeLegacyStructChecksum(v1)) {
+            migrateLegacyV1ToV2(v1, out);
+            valid    = true;
+            migrated = true;
+          }
         }
       }
       p.end();
@@ -47,9 +62,15 @@ public:
 
     lastCommitted_ = out;
     pending_       = out;
-    dirty_         = !valid;
-    urgent_        = false;
+    dirty_         = (!valid) || migrated;
+    urgent_        = migrated;
     if (dirty_) lastChangeMs_ = millis();
+    if (migrated) {
+      Serial.printf("[LEG-NVS] Lossless v1->v2 migration staged (bond=%s(%u) exh=%u)\n",
+                    bondLevelName((BondLevel)out.bondLevel),
+                    (unsigned)out.bondPoints,
+                    (unsigned)popcount16(out.exhibitMask));
+    }
     return valid;
   }
 
@@ -58,8 +79,7 @@ public:
     pending_.version  = SCHEMA_VERSION;
     pending_.checksum = computeLegacyChecksum(pending_);
 
-    if (memcmp(&pending_, &lastCommitted_, sizeof(LegacyBlob)) == 0) {
-      dirty_  = false;
+    if (memcmp(&pending_, &lastCommitted_, sizeof(LegacyBlob)) == 0 && !dirty_) {
       urgent_ = false;
       return;
     }
@@ -86,8 +106,7 @@ public:
 
 private:
   bool commitInternal(uint32_t nowMs) {
-    if (memcmp(&pending_, &lastCommitted_, sizeof(LegacyBlob)) == 0) {
-      dirty_  = false;
+    if (memcmp(&pending_, &lastCommitted_, sizeof(LegacyBlob)) == 0 && !dirty_) {
       urgent_ = false;
       return false;
     }
@@ -111,9 +130,12 @@ private:
     lastWriteMs_   = nowMs;
     writeCount_++;
 
-    Serial.printf("[LEG-NVS] Committed bond=%s(%u) exh=%u/%u story=%u/%u (writes=%lu)\n",
+    Serial.printf("[LEG-NVS] Committed bond=%s(%u) res=%s(%u/16) syn=%u/4 exh=%u/%u story=%u/%u (writes=%lu)\n",
                   bondLevelName((BondLevel)lastCommitted_.bondLevel),
                   (unsigned)lastCommitted_.bondPoints,
+                  resonanceName((ResonanceRank)lastCommitted_.resonanceRank),
+                  (unsigned)popcount16(lastCommitted_.resonanceSourceMask),
+                  (unsigned)popcount16(lastCommitted_.synergyMask),
                   (unsigned)popcount16(lastCommitted_.exhibitMask), (unsigned)EXH_COUNT,
                   (unsigned)popcount16(lastCommitted_.storyMask), (unsigned)STORY_CHAPTER_COUNT,
                   (unsigned long)writeCount_);

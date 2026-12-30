@@ -202,8 +202,8 @@
         </div>
       </div>
       <div id="legTabs" class="tabs">
-        <button class="tab act" data-ltab="bond" onclick="setLegacyTab('bond')">Bond System (5 Levels)</button>
-        <button class="tab" data-ltab="museum" onclick="setLegacyTab('museum')">Living Museum (14 Exhibits)</button>
+        <button class="tab act" data-ltab="bond" onclick="setLegacyTab('bond')">Bond &amp; Resonance</button>
+        <button class="tab" data-ltab="museum" onclick="setLegacyTab('museum')">Living Museum (18)</button>
         <button class="tab" data-ltab="story" onclick="setLegacyTab('story')">Story Chapters (5)</button>
       </div>
       <div id="legContent"></div>
@@ -228,6 +228,28 @@
       <div class="panel">
         <h3>Championship &amp; Boss Records <span id="bossRankBadge" class="badge amber">Rookie</span></h3>
         <div id="recStats" class="stat-grid"></div>
+      </div>
+    </div>
+
+    <!-- Evolution Ascension & Paths (Phase 8 — Scoped inside Progression Section 6) -->
+    <div class="panel asc-box" id="ascPanel" style="margin-bottom:12px">
+      <div class="asc-head">
+        <div>
+          <h3 style="margin:0">Evolution Ascension &amp; Paths <span id="ascRankBadge" class="badge vio">Pre-Ascension</span> <span id="ascPathBadge" class="badge cy">Unbound</span></h3>
+          <div id="ascSub" class="sec-sub">Milestone-based advancement beyond Elite Bot — switch Evolution Paths anytime without resetting XP.</div>
+        </div>
+        <button class="btn-sm" onclick="cmd('/api/mode?m=evo')">OLED Ascension</button>
+      </div>
+      <div id="ascRanks" class="asc-ranks"></div>
+      <div class="asc-split">
+        <div>
+          <div class="meta-k" style="margin-bottom:6px">Evolution Paths (Switchable, Zero Reset)</div>
+          <div id="ascPaths" class="asc-paths"></div>
+        </div>
+        <div>
+          <div class="meta-k" style="margin-bottom:6px">Ascension Milestones (<span id="ascMCount">0/10</span>)</div>
+          <div id="ascMilestones" class="asc-mlist"></div>
+        </div>
       </div>
     </div>
 

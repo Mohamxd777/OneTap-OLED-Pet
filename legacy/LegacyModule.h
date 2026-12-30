@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include <stdarg.h>
 #include <time.h>
 #include "LegacyTypes.h"
 #include "LegacyStorage.h"
@@ -9,16 +10,18 @@
 #include "../boss/BossModule.h"
 #include "../world/WorldModule.h"
 #include "../arcade/ArcadeModule.h"
+#include "../ghost/GhostModule.h"
 
 // ============================================================================
 // legacy/LegacyModule.h
-// DeskBuddy Evolution Phase 5 — Unified Bond, Living Museum & Story Chapters.
+// DeskBuddy Living Legacy (Phase 5) + Bond Resonance & Evo×Bond Synergy (Phase 8).
 //
 // Guarantees:
 //   - Connects cleanly to existing Evolution, Personality, Progression, Boss,
-//     World, and Arcade modules WITHOUT duplicating storage or creating loops.
-//   - Anti-farm Bond growth (deduplicated real milestones + 5-min interaction gate).
-//   - Exact-once rewards via bondRewardMask, exhibitRewardMask, storyRewardMask.
+//     World, Arcade & Ghost modules WITHOUT duplicating storage or loops.
+//   - Anti-farm Bond + 16 Unique Resonance Sources (each bit counted once!).
+//   - Exact-once rewards via bondRewardMask, resonanceRewardMask,
+//     synergyRewardMask, exhibitRewardMask, storyRewardMask.
 //   - Zero heap allocations inside update/render; fixed-buffer JSON formatter.
 // ============================================================================
 
@@ -43,10 +46,16 @@ public:
     // Initial non-toast evaluation from real persisted history (exact-once rewards!)
     evaluateAll(millis(), false);
 
-    Serial.printf("[LEGACY] Loaded: bond='%s'(%u pts) exhibits=%u/%u story=%u/%u\n",
+    Serial.printf("[LEGACY] Loaded: bond='%s'(%u pts) res='%s'(%u/16) syn=%u/4 exhibits=%u/%u story=%u/%u\n",
                   bondLevelName(bondLevel()), (unsigned)data_.bondPoints,
-                  (unsigned)exhibitsUnlockedCount(), (unsigned)EXH_COUNT,
+                  resonanceName(resonanceRank()), (unsigned)resonanceSourceCount(),
+                  (unsigned)synergyCount(), (unsigned)exhibitsUnlockedCount(), (unsigned)EXH_COUNT,
                   (unsigned)storiesUnlockedCount(), (unsigned)STORY_CHAPTER_COUNT);
+  }
+
+  void setGhost(GhostMod::GhostModule* ghost) {
+    ghost_ = ghost;
+    evaluateAll(millis(), false);
   }
 
   // Safe non-rendering periodic service (re-evaluates every 3s + NVS debounce)
@@ -75,20 +84,23 @@ public:
     return false;
   }
 
-  // Explicit synchronous re-evaluation hook after major milestones
-  void refreshNow(uint32_t nowMs) {
-    evaluateAll(nowMs, true);
-  }
+  void refreshNow(uint32_t nowMs) { evaluateAll(nowMs, true); }
 
   // --- Read-Only Accessors ---
   BondLevel bondLevel() const {
     return (BondLevel)min<uint8_t>(data_.bondLevel, BOND_LEGENDARY);
   }
-  uint16_t bondPoints() const { return data_.bondPoints; }
+  ResonanceRank resonanceRank() const {
+    return (ResonanceRank)min<uint8_t>(data_.resonanceRank, RES_BEYOND);
+  }
+  uint16_t bondPoints() const           { return data_.bondPoints; }
+  uint8_t  resonanceSourceCount() const { return popcount16(data_.resonanceSourceMask); }
+  uint8_t  synergyCount() const         { return popcount16(data_.synergyMask); }
+  uint8_t  synergyMask() const          { return data_.synergyMask; }
 
   bool isExhibitUnlocked(ExhibitId id) const {
     if ((uint8_t)id >= EXH_COUNT) return false;
-    return (data_.exhibitMask & (1U << (uint8_t)id)) != 0;
+    return (data_.exhibitMask & (1UL << (uint8_t)id)) != 0;
   }
   uint32_t exhibitDate(ExhibitId id) const {
     return ((uint8_t)id < EXH_COUNT) ? data_.exhibitDay[(uint8_t)id] : 0;
@@ -107,7 +119,12 @@ public:
   LegacySnapshot snapshot() const {
     LegacySnapshot s;
     s.bondLevel        = bondLevel();
+    s.resonanceRank    = resonanceRank();
     s.bondPoints       = data_.bondPoints;
+    s.resSources       = resonanceSourceCount();
+    s.resSourceMask    = data_.resonanceSourceMask;
+    s.synergyCount     = synergyCount();
+    s.synergyMask      = data_.synergyMask;
     s.exhibitsUnlocked = exhibitsUnlockedCount();
     s.storiesUnlocked  = storiesUnlockedCount();
     s.dirty            = storage_.isDirty();
@@ -144,12 +161,21 @@ public:
 
     app("{\"bondLvl\":%u,\"bondName\":\"%s\",\"bondPerk\":\"%s\",\"bondPts\":%u,"
         "\"bondNext\":%u,\"bondPct\":%u,\"qInt\":%u,"
-        "\"exhDone\":%u,\"exhTot\":%u,\"exhMask\":%u,\"exhDt\":[",
+        "\"resRank\":%u,\"resName\":\"%s\",\"resTag\":\"%s\",\"resPerk\":\"%s\","
+        "\"resSrc\":%u,\"resTot\":%u,\"resMask\":%u,\"resDt\":[%lu,%lu,%lu,%lu,%lu],"
+        "\"synCnt\":%u,\"synTot\":%u,\"synMask\":%u,"
+        "\"exhDone\":%u,\"exhTot\":%u,\"exhMask\":%lu,\"exhDt\":[",
         (unsigned)s.bondLevel, bondLevelName(s.bondLevel),
         BOND_LEVELS[(uint8_t)s.bondLevel].perk,
         (unsigned)s.bondPoints, (unsigned)s.nextBondPoints, (unsigned)s.bondPct,
         (unsigned)data_.qualityInteractions,
-        (unsigned)s.exhibitsUnlocked, (unsigned)EXH_COUNT, (unsigned)data_.exhibitMask);
+        (unsigned)s.resonanceRank, resonanceName(s.resonanceRank),
+        resonanceShort(s.resonanceRank), RESONANCE_RANKS[(uint8_t)s.resonanceRank].perk,
+        (unsigned)s.resSources, (unsigned)RES_SOURCE_COUNT, (unsigned)s.resSourceMask,
+        (unsigned long)data_.resDay[0], (unsigned long)data_.resDay[1], (unsigned long)data_.resDay[2],
+        (unsigned long)data_.resDay[3], (unsigned long)data_.resDay[4],
+        (unsigned)s.synergyCount, (unsigned)SYNERGY_COUNT, (unsigned)s.synergyMask,
+        (unsigned)s.exhibitsUnlocked, (unsigned)EXH_COUNT, (unsigned long)data_.exhibitMask);
 
     for (uint8_t i = 0; i < EXH_COUNT; i++) {
       app("%s%lu", (i > 0) ? "," : "", (unsigned long)data_.exhibitDay[i]);
@@ -172,7 +198,6 @@ private:
     return (uint32_t)y * 10000UL + (uint32_t)m * 100UL + (uint32_t)d;
   }
 
-  // Computes genuine, non-farmable Bond Points from real cross-system milestones
   uint16_t computeBondPoints() const {
     uint32_t pts = 0;
     if (prog_) {
@@ -209,7 +234,26 @@ private:
     bool urgent  = false;
     uint32_t dayKey = readLocalDayKey();
 
-    // --- 1. BOND PROGRESSION (Monotonic, exact-once level rewards) ---
+    // Snapshot cross-module state once (zero circularity!)
+    uint8_t achDone   = prog_ ? prog_->unlockedCount() : 0;
+    uint8_t tiersDone = prog_ ? prog_->totalTiersUnlocked() : 0;
+    uint8_t expCount  = prog_ ? ProgressionMod::popcount32(prog_->rawData().explorerMask) : 0;
+    uint8_t bronzeCnt = 0, silverCnt = 0, goldCnt = 0, platCnt = 0;
+    if (prog_) {
+      for (uint8_t i = 0; i < ProgressionMod::ACH_COUNT; i++) {
+        ProgressionMod::AchievementTier t = prog_->tierOf((ProgressionMod::AchievementId)i);
+        if (t >= ProgressionMod::TIER_BRONZE)   bronzeCnt++;
+        if (t >= ProgressionMod::TIER_SILVER)   silverCnt++;
+        if (t >= ProgressionMod::TIER_GOLD)     goldCnt++;
+        if (t >= ProgressionMod::TIER_PLATINUM) platCnt++;
+      }
+    }
+    BossMod::BossSnapshot     bs = boss_   ? boss_->snapshot()   : BossMod::BossSnapshot{};
+    WorldMod::WorldSnapshot   ws = world_  ? world_->snapshot()  : WorldMod::WorldSnapshot{};
+    ArcadeMod::ArcadeSnapshot as = arcade_ ? arcade_->snapshot() : ArcadeMod::ArcadeSnapshot{};
+    uint16_t ghostWins           = ghost_  ? ghost_->snapshot().totalGhostWins : 0;
+
+    // --- 1. CORE BOND PROGRESSION (Original 5 Levels, Exact-Once!) ---
     uint16_t calcPts = computeBondPoints();
     if (calcPts > data_.bondPoints) {
       data_.bondPoints = calcPts;
@@ -222,42 +266,31 @@ private:
     }
     if (targetLvl > data_.bondLevel) {
       data_.bondLevel = targetLvl;
-      changed = true;
-      urgent  = true;
+      changed = true; urgent = true;
     }
     for (uint8_t lv = 1; lv <= data_.bondLevel && lv < BOND_LEVEL_COUNT; lv++) {
       uint8_t bit = (uint8_t)(1U << lv);
       if ((data_.bondRewardMask & bit) == 0) {
-        data_.bondRewardMask |= bit; // Set BEFORE XP award (exact-once!)
+        data_.bondRewardMask |= bit;
         changed = true; urgent = true;
         uint16_t xp = BOND_LEVELS[lv].milestoneXp;
         if (evo_ && xp > 0) evo_->awardXp(xp, BOND_LEVELS[lv].name, nowMs);
         Serial.printf("[BOND] LEVEL UP -> %s (+%u XP, pts=%u)\n",
                       BOND_LEVELS[lv].name, (unsigned)xp, (unsigned)data_.bondPoints);
-        if (allowReaction && pers_) {
-          pers_->setCaption(BOND_LEVELS[lv].name, nowMs, 3000UL);
-        }
+        if (allowReaction && pers_) pers_->setCaption(BOND_LEVELS[lv].name, nowMs, 3000UL);
       }
     }
-
-    // Push live Bond context into PersonalityModule (zero duplicate personality engine!)
     if (pers_) pers_->setBondContext(data_.bondLevel);
 
     // --- 2. LIVING WORLD STORY CHAPTERS (5 Non-Circular Chapters) ---
-    uint8_t achDone   = prog_ ? prog_->unlockedCount() : 0;
-    uint8_t evoStage  = evo_ ? (uint8_t)evo_->stage() : 0;
-    BossMod::BossSnapshot     bs = boss_   ? boss_->snapshot()   : BossMod::BossSnapshot{};
-    WorldMod::WorldSnapshot   ws = world_  ? world_->snapshot()  : WorldMod::WorldSnapshot{};
-    ArcadeMod::ArcadeSnapshot as = arcade_ ? arcade_->snapshot() : ArcadeMod::ArcadeSnapshot{};
-
+    uint8_t evoStage = evo_ ? (uint8_t)evo_->stage() : 0;
     bool chOk[STORY_CHAPTER_COUNT] = {
-      true,                                                                                         // Ch.1 Meadow Awakening
-      ((ws.visitedMask & (1U << 1)) != 0) || (ws.discoveryCount >= 2) || (data_.bondLevel >= 1),    // Ch.2 Frozen Echo
-      (achDone >= 3) || (ws.discoveryCount >= 2) || (evoStage >= 1),                                // Ch.3 Woodland Lanterns
-      (bs.clearedCount >= 1) || (as.cupsCompleted >= 1) || (ws.discoveryCount >= 3),                // Ch.4 Rhythm Overdrive
-      (ws.discoveryCount >= 4) || (bs.clearedCount >= 3) || (data_.bondLevel >= 3) || (evoStage >= 2)// Ch.5 Starlight Legacy
+      true,
+      ((ws.visitedMask & (1U << 1)) != 0) || (ws.discoveryCount >= 2) || (data_.bondLevel >= 1),
+      (achDone >= 3) || (ws.discoveryCount >= 2) || (evoStage >= 1),
+      (bs.clearedCount >= 1) || (as.cupsCompleted >= 1) || (ws.discoveryCount >= 3),
+      (ws.discoveryCount >= 4) || (bs.clearedCount >= 3) || (data_.bondLevel >= 3) || (evoStage >= 2)
     };
-
     for (uint8_t ch = 0; ch < STORY_CHAPTER_COUNT; ch++) {
       if (!chOk[ch]) continue;
       uint8_t bit = (uint8_t)(1U << ch);
@@ -267,7 +300,7 @@ private:
         changed = true; urgent = true;
       }
       if ((data_.storyRewardMask & bit) == 0) {
-        data_.storyRewardMask |= bit; // Exact-once claim BEFORE XP award!
+        data_.storyRewardMask |= bit;
         changed = true; urgent = true;
         uint16_t xp = STORY_CHAPTERS[ch].xpReward;
         if (evo_ && xp > 0) evo_->awardXp(xp, STORY_CHAPTERS[ch].title, nowMs);
@@ -275,51 +308,122 @@ private:
                       (unsigned)(ch + 1), STORY_CHAPTERS[ch].title, (unsigned)xp);
       }
     }
-
-    // Feed unlocked Story Mask to Living World for visible area evolutions!
     if (world_) world_->setStoryMask(data_.storyMask);
 
-    // --- 3. LIVING MUSEUM EXHIBITS (14 Curated Exhibits, Exact-Once!) ---
-    uint8_t bronzeCnt = 0, silverCnt = 0, goldCnt = 0, platCnt = 0;
-    bool winterVisited = ((ws.visitedMask & (1U << 1)) != 0);
-    if (prog_) {
-      for (uint8_t i = 0; i < ProgressionMod::ACH_COUNT; i++) {
-        ProgressionMod::AchievementTier t = prog_->tierOf((ProgressionMod::AchievementId)i);
-        if (t >= ProgressionMod::TIER_BRONZE)   bronzeCnt++;
-        if (t >= ProgressionMod::TIER_SILVER)   silverCnt++;
-        if (t >= ProgressionMod::TIER_GOLD)     goldCnt++;
-        if (t >= ProgressionMod::TIER_PLATINUM) platCnt++;
-      }
-      if (prog_->rawData().winterVisits > 0) winterVisited = true;
+    // --- 3. EVOLUTION ASCENSION EVALUATION (Non-Circular Feed into EvolutionModule!) ---
+    if (evo_) {
+      EvolutionMod::AscensionInputs ai;
+      ai.bossesCleared    = bs.clearedCount;
+      ai.worldSecrets     = ws.discoveryCount;
+      ai.cupsCompleted    = as.cupsCompleted;
+      ai.tiersUnlocked    = tiersDone;
+      ai.platinumCount    = platCnt;
+      ai.exhibitsUnlocked = exhibitsUnlockedCount();
+      ai.storyCh5Done     = ((data_.storyMask & (1U << 4)) != 0);
+      ai.ghostWins        = ghostWins;
+      evo_->evaluateAscension(ai, nowMs, allowReaction);
+    }
+    uint8_t ascRank = evo_ ? (uint8_t)evo_->ascension() : 0;
+    uint8_t evoPath = evo_ ? (uint8_t)evo_->path() : 0;
+
+    // --- 4. PHASE 8: BOND RESONANCE (16 Unique Non-Farmable Sources!) ---
+    uint16_t srcMask = data_.resonanceSourceMask;
+    if (data_.bondLevel >= BOND_LEGENDARY)         srcMask |= (1U << 0);
+    if (expCount >= 5)                             srcMask |= (1U << 1);
+    if (expCount >= 10)                            srcMask |= (1U << 2);
+    if (ws.discoveryCount >= 3)                    srcMask |= (1U << 3);
+    if (ws.discoveryCount >= 5)                    srcMask |= (1U << 4);
+    if (bs.clearedCount >= 3)                      srcMask |= (1U << 5);
+    if (as.cupsCompleted >= 2)                     srcMask |= (1U << 6);
+    if (as.secretUnlocked)                         srcMask |= (1U << 7);
+    if (tiersDone >= 25)                           srcMask |= (1U << 8);
+    if (platCnt >= 2)                              srcMask |= (1U << 9);
+    if ((data_.storyMask & (1U << 4)) != 0)        srcMask |= (1U << 10);
+    if (popcount16(data_.exhibitMask) >= 12)       srcMask |= (1U << 11);
+    if (ascRank >= 1)                              srcMask |= (1U << 12);
+    if (ascRank >= 3)                              srcMask |= (1U << 13);
+    if (pers_ && pers_->memory().returnCount >= 3) srcMask |= (1U << 14);
+    if ((pers_ && pers_->memory().rareCount >= 2) || data_.qualityInteractions >= 4) srcMask |= (1U << 15);
+
+    if (srcMask != data_.resonanceSourceMask) {
+      data_.resonanceSourceMask = srcMask;
+      changed = true;
     }
 
+    ResonanceRank targetRes = resonanceRankFor(bondLevel(), popcount16(data_.resonanceSourceMask));
+    if ((uint8_t)targetRes > data_.resonanceRank) {
+      uint8_t prevR = data_.resonanceRank;
+      data_.resonanceRank = (uint8_t)targetRes;
+      for (uint8_t r = prevR + 1U; r <= data_.resonanceRank && r < RES_RANK_COUNT; r++) {
+        if (dayKey > 0 && data_.resDay[r - 1] == 0) data_.resDay[r - 1] = dayKey;
+      }
+      changed = true; urgent = true;
+      Serial.printf("[RESONANCE] RANK UP -> %s (sources=%u/16)\n",
+                    resonanceName(targetRes), (unsigned)popcount16(data_.resonanceSourceMask));
+      if (allowReaction && pers_) pers_->setCaption(resonanceName(targetRes), nowMs, 3000UL);
+    }
+    for (uint8_t r = 1; r <= data_.resonanceRank && r < RES_RANK_COUNT; r++) {
+      uint8_t bit = (uint8_t)(1U << r);
+      if ((data_.resonanceRewardMask & bit) == 0) {
+        data_.resonanceRewardMask |= bit; // Exact-once claim BEFORE XP award!
+        changed = true; urgent = true;
+        uint16_t xp = RESONANCE_RANKS[r].rewardXp;
+        if (evo_ && xp > 0) evo_->awardXp(xp, RESONANCE_RANKS[r].name, nowMs);
+      }
+    }
+
+    // --- 5. PHASE 8: EVOLUTION × BOND SYNERGY COMBINATIONS (4 Rare Combos) ---
+    uint8_t nextSyn = data_.synergyMask | computeSynergyMask(ascRank, evoPath, bondLevel(), resonanceRank());
+    if (nextSyn != data_.synergyMask) {
+      data_.synergyMask = nextSyn;
+      changed = true; urgent = true;
+    }
+    for (uint8_t s = 0; s < SYNERGY_COUNT; s++) {
+      uint8_t bit = (uint8_t)(1U << s);
+      if ((data_.synergyMask & bit) && (data_.synergyRewardMask & bit) == 0) {
+        data_.synergyRewardMask |= bit;
+        changed = true; urgent = true;
+        uint16_t xp = EVO_BOND_SYNERGIES[s].rewardXp;
+        if (evo_ && xp > 0) evo_->awardXp(xp, EVO_BOND_SYNERGIES[s].name, nowMs);
+        Serial.printf("[SYNERGY] Evo×Bond UNLOCKED: '%s' (+%u XP)\n",
+                      EVO_BOND_SYNERGIES[s].name, (unsigned)xp);
+        if (allowReaction && pers_) pers_->setCaption(EVO_BOND_SYNERGIES[s].name, nowMs, 3000UL);
+      }
+    }
+
+    // --- 6. LIVING MUSEUM EXHIBITS (14 Original + 4 Phase 8 = 18, Exact-Once!) ---
+    bool winterVisited = ((ws.visitedMask & (1U << 1)) != 0) || (prog_ && prog_->rawData().winterVisits > 0);
     bool exhOk[EXH_COUNT] = {
-      (bronzeCnt >= 5),                           // 0: Bronze Crest
-      (silverCnt >= 3),                           // 1: Silver Medal
-      (goldCnt >= 2),                             // 2: Gold Chalice
-      (platCnt >= 1),                             // 3: Platinum Relic
-      (as.cupsCompleted >= 1),                    // 4: Champion Cup
-      ((bs.defeatedMask & 0x01U) != 0),           // 5: Bug Core Shard
-      ((bs.defeatedMask & 0x02U) != 0),           // 6: Glacier Heart
-      (bs.clearedCount >= 3),                     // 7: Bass Crown
-      winterVisited,                              // 8: Scarf Keepsake
-      (ws.discoveryCount >= 5),                   // 9: 5-Star Atlas
-      (evoStage >= 1),                            // 10: Evo Prism
-      as.secretUnlocked,                          // 11: Dev Core Chip
-      (data_.bondLevel >= BOND_TRUSTED),          // 12: Bond Locket
-      ((data_.storyMask & (1U << 4)) != 0)        // 13: Starlight Tome
+      (bronzeCnt >= 5),                                                   // 0: Bronze Crest
+      (silverCnt >= 3),                                                   // 1: Silver Medal
+      (goldCnt >= 2),                                                     // 2: Gold Chalice
+      (platCnt >= 1),                                                     // 3: Platinum Relic
+      (as.cupsCompleted >= 1),                                            // 4: Champion Cup
+      ((bs.defeatedMask & 0x01U) != 0),                                   // 5: Bug Core Shard
+      ((bs.defeatedMask & 0x02U) != 0),                                   // 6: Glacier Heart
+      (bs.clearedCount >= 3),                                             // 7: Bass Crown
+      winterVisited,                                                      // 8: Scarf Keepsake
+      (ws.discoveryCount >= 5),                                           // 9: 5-Star Atlas
+      (evoStage >= 1),                                                    // 10: Evo Prism
+      as.secretUnlocked,                                                  // 11: Dev Core Chip
+      (data_.bondLevel >= BOND_TRUSTED),                                  // 12: Bond Locket
+      ((data_.storyMask & (1U << 4)) != 0),                               // 13: Starlight Tome
+      (ascRank >= 2),                                                     // 14: Ascension Core
+      (evoPath >= 1),                                                     // 15: Path Crest (Path variant!)
+      (data_.resonanceRank >= (uint8_t)RES_INSEPARABLE) || ((data_.synergyMask & (1U << 2)) != 0), // 16: Resonance Gem
+      (ascRank >= 4 && data_.resonanceRank >= (uint8_t)RES_ETERNAL)       // 17: Eternal Relic
     };
 
     for (uint8_t i = 0; i < EXH_COUNT; i++) {
       if (!exhOk[i]) continue;
-      uint16_t bit = (uint16_t)(1U << i);
+      uint32_t bit = (1UL << i);
       if ((data_.exhibitMask & bit) == 0) {
         data_.exhibitMask |= bit;
         if (dayKey > 0 && data_.exhibitDay[i] == 0) data_.exhibitDay[i] = dayKey;
         changed = true; urgent = true;
       }
       if ((data_.exhibitRewardMask & bit) == 0) {
-        data_.exhibitRewardMask |= bit; // Exact-once claim BEFORE XP award!
+        data_.exhibitRewardMask |= bit;
         changed = true; urgent = true;
         uint16_t xp = MUSEUM_EXHIBITS[i].xpReward;
         if (evo_ && xp > 0) evo_->awardXp(xp, MUSEUM_EXHIBITS[i].name, nowMs);
@@ -329,9 +433,7 @@ private:
       }
     }
 
-    if (changed) {
-      storage_.markChanged(data_, nowMs, urgent);
-    }
+    if (changed) storage_.markChanged(data_, nowMs, urgent);
   }
 
   EvolutionMod::EvolutionModule*     evo_           = nullptr;
@@ -340,6 +442,7 @@ private:
   BossMod::BossModule*               boss_          = nullptr;
   WorldMod::WorldModule*             world_         = nullptr;
   ArcadeMod::ArcadeModule*           arcade_        = nullptr;
+  GhostMod::GhostModule*             ghost_         = nullptr;
   LegacyStorage                      storage_;
   LegacyBlob                         data_;
   uint32_t                           lastEvalMs_    = 0;

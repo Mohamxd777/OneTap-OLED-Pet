@@ -11,10 +11,10 @@
 
 // ============================================================================
 // legacy/LegacyUI.h
-// Clean, High-Readability 128x64 OLED Interface for Living Legacy:
-//   - View 0 (HUB)   : Choose Bond / Museum / Story
-//   - View 1 (BOND)  : Bond Level, points bar, active companionship perk
-//   - View 2 (MUSEUM): Browse 14 exhibits w/ crisp pixel icons, rarity & status
+// Clean, High-Readability 128x64 OLED Interface for Living Legacy + Resonance:
+//   - View 0 (HUB)   : Choose Bond / Museum / Story (shows Bond Lv + Resonance)
+//   - View 1 (BOND)  : Bond Level + Resonance Rank (when Legendary+) + Synergy
+//   - View 2 (MUSEUM): Browse 18 exhibits w/ crisp pixel icons, rarity & status
 //   - View 3 (STORY) : Browse 5 connected Living World Story Chapters
 //
 // Zero heap allocations; zero NVS writes; standard readable TextSize(1).
@@ -68,15 +68,12 @@ public:
     return false;
   }
 
-  // Animated Main Menu Carousel Icon (Classic Museum Pedestal + Glowing Heart)
   static void drawMainMenuIcon(Adafruit_SSD1306& oled, int16_t cx, int16_t cy,
                                uint8_t exhibits, uint32_t nowMs) {
     int16_t bob = (int16_t)roundf(sinf(nowMs * 0.004f) * 1.5f);
-    // Pedestal columns
     oled.drawFastHLine(cx - 10, cy + 9, 21, SSD1306_WHITE);
     oled.drawFastHLine(cx - 8, cy + 6, 17, SSD1306_WHITE);
     oled.drawRect(cx - 6, cy + 6, 13, 3, SSD1306_WHITE);
-    // Floating legacy star/trophy
     int16_t y = cy - 3 + bob;
     oled.drawCircle(cx, y, 6, SSD1306_WHITE);
     if (exhibits > 0) oled.fillCircle(cx, y, 3, SSD1306_WHITE);
@@ -95,9 +92,10 @@ private:
     oled.setCursor(2, 1); oled.print(F("LIVING LEGACY"));
     oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
 
-    const char* labels[3] = { "Bond Status", "Museum Gallery", "Story Chapters" };
+    const char* labels[3] = { "Bond & Resonance", "Museum Gallery", "Story Chapters" };
     char right[3][10];
-    snprintf(right[0], sizeof(right[0]), "Lv%u", (unsigned)(s.bondLevel + 1));
+    if (s.resonanceRank > RES_NONE) snprintf(right[0], sizeof(right[0]), "%s", resonanceShort(s.resonanceRank));
+    else                            snprintf(right[0], sizeof(right[0]), "Lv%u", (unsigned)(s.bondLevel + 1));
     snprintf(right[1], sizeof(right[1]), "%u/%u", (unsigned)s.exhibitsUnlocked, (unsigned)EXH_COUNT);
     snprintf(right[2], sizeof(right[2]), "%u/%u", (unsigned)s.storiesUnlocked, (unsigned)STORY_CHAPTER_COUNT);
 
@@ -124,28 +122,45 @@ private:
     oled.clearDisplay();
     oled.setTextColor(SSD1306_WHITE);
     oled.setTextSize(1);
-    oled.setCursor(2, 1);  oled.print(F("DESKBUDDY BOND"));
-    oled.setCursor(96, 1); oled.printf("Lv%u/5", (unsigned)(s.bondLevel + 1));
+    oled.setCursor(2, 1);
+    if (s.bondLevel >= BOND_LEGENDARY) {
+      oled.print(F("BOND RESONANCE"));
+      oled.setCursor(108, 1); oled.print(resonanceShort(s.resonanceRank));
+    } else {
+      oled.print(F("DESKBUDDY BOND"));
+      oled.setCursor(96, 1); oled.printf("Lv%u/5", (unsigned)(s.bondLevel + 1));
+    }
     oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
 
-    // Beating heart icon + Bond Level Name
+    // Beating heart icon + Resonance ring when Legendary+
     int16_t r = ((nowMs / 360) & 1) ? 4 : 3;
     oled.fillCircle(10, 20, r, SSD1306_WHITE);
     oled.fillCircle(15, 20, r, SSD1306_WHITE);
     oled.fillTriangle(6, 21, 19, 21, 12, 28, SSD1306_WHITE);
+    if (s.resonanceRank >= RES_CONNECTED && ((nowMs / 450) & 1) == 0) {
+      oled.drawPixel(3, 15, SSD1306_WHITE);
+      oled.drawPixel(21, 15, SSD1306_WHITE);
+    }
 
-    oled.setCursor(24, 16); oled.print(bondLevelName(s.bondLevel));
-    oled.setCursor(24, 26);
-    if (s.bondLevel >= BOND_LEGENDARY) oled.printf("%u pts (MAX)", (unsigned)s.bondPoints);
-    else oled.printf("%u / %u pts", (unsigned)s.bondPoints, (unsigned)s.nextBondPoints);
+    if (s.bondLevel >= BOND_LEGENDARY) {
+      oled.setCursor(24, 15); oled.print(resonanceName(s.resonanceRank));
+      oled.setCursor(24, 25); oled.printf("Src:%u/16 Syn:%u/4", (unsigned)s.resSources, (unsigned)s.synergyCount);
 
-    // Clean progress bar
-    oled.drawRect(4, 36, 120, 7, SSD1306_WHITE);
-    int16_t fw = (int16_t)((116UL * (uint32_t)s.bondPct) / 100UL);
-    if (fw > 0) oled.fillRect(6, 38, fw, 3, SSD1306_WHITE);
+      oled.drawRect(4, 36, 120, 7, SSD1306_WHITE);
+      int16_t fw = (int16_t)((116UL * (uint32_t)s.resSources) / (uint32_t)RES_SOURCE_COUNT);
+      if (fw > 0) oled.fillRect(6, 38, fw, 3, SSD1306_WHITE);
 
-    oled.setCursor(4, 46);
-    oled.print(BOND_LEVELS[(uint8_t)s.bondLevel].perk);
+      oled.setCursor(4, 46); oled.printf("Pts:%u (Legendary)", (unsigned)s.bondPoints);
+    } else {
+      oled.setCursor(24, 16); oled.print(bondLevelName(s.bondLevel));
+      oled.setCursor(24, 26); oled.printf("%u / %u pts", (unsigned)s.bondPoints, (unsigned)s.nextBondPoints);
+
+      oled.drawRect(4, 36, 120, 7, SSD1306_WHITE);
+      int16_t fw = (int16_t)((116UL * (uint32_t)s.bondPct) / 100UL);
+      if (fw > 0) oled.fillRect(6, 38, fw, 3, SSD1306_WHITE);
+
+      oled.setCursor(4, 46); oled.print(BOND_LEVELS[(uint8_t)s.bondLevel].perk);
+    }
 
     oled.setCursor(2, 56); oled.print(F("TAP:Museum   G5:Back"));
     drawExitBar(oled, ev);
@@ -163,7 +178,6 @@ private:
     oled.setCursor(92, 1); oled.printf("%2u/%2u", (unsigned)mod_->exhibitsUnlockedCount(), (unsigned)EXH_COUNT);
     oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
 
-    // Left 24x24 pixel art display frame
     oled.drawRoundRect(3, 15, 26, 26, 3, SSD1306_WHITE);
     if (unl) {
       drawExhibitIcon(oled, d.id, 16, 28, nowMs);
@@ -171,17 +185,12 @@ private:
       oled.setCursor(13, 24); oled.print(F("?"));
     }
 
-    // Right readable details (no tiny fonts!)
     oled.setCursor(33, 15); oled.print(d.name);
-
-    // Rarity / Lock pill
     oled.drawRect(33, 25, 30, 9, SSD1306_WHITE);
     oled.setCursor(36, 26); oled.print(rarityShort(d.rarity));
     oled.setCursor(68, 26); oled.print(unl ? F("OWNED") : F("LOCKED"));
-
     oled.setCursor(33, 37); oled.print(d.shortHint);
 
-    // Rare sparkle indicator for Epic / Mythic unlocked exhibits
     if (unl && d.rarity >= RAR_EPIC && ((nowMs / 250) & 1) == 0) {
       oled.drawPixel(122, 16, SSD1306_WHITE);
       oled.drawPixel(121, 17, SSD1306_WHITE);
@@ -241,8 +250,27 @@ private:
         break;
       case EXH_PLATINUM_RELIC:
       case EXH_EVOLUTION_PRISM:
+      case EXH_RESONANCE_CRYSTAL:
         oled.drawTriangle(cx, cy - 7, cx - 6, cy + 1, cx + 6, cy + 1, SSD1306_WHITE);
         oled.drawTriangle(cx, cy + 7, cx - 6, cy - 1, cx + 6, cy - 1, SSD1306_WHITE);
+        if (id == EXH_RESONANCE_CRYSTAL && f) oled.fillCircle(cx, cy, 2, SSD1306_WHITE);
+        break;
+      case EXH_ASCENSION_CORE:
+        oled.drawCircle(cx, cy, 7, SSD1306_WHITE);
+        oled.drawCircle(cx, cy, 4, SSD1306_WHITE);
+        if (f) oled.fillCircle(cx, cy, 2, SSD1306_WHITE);
+        break;
+      case EXH_PATH_CREST:
+        oled.drawFastHLine(cx - 7, cy, 15, SSD1306_WHITE);
+        oled.drawFastVLine(cx, cy - 7, 15, SSD1306_WHITE);
+        oled.drawCircle(cx, cy, 4, SSD1306_WHITE);
+        break;
+      case EXH_ETERNAL_RELIC:
+        oled.fillTriangle(cx - 6, cy + 2, cx - 4, cy - 5, cx - 1, cy + 2, SSD1306_WHITE);
+        oled.fillTriangle(cx - 2, cy + 2, cx, cy - 7, cx + 2, cy + 2, SSD1306_WHITE);
+        oled.fillTriangle(cx + 1, cy + 2, cx + 4, cy - 5, cx + 6, cy + 2, SSD1306_WHITE);
+        oled.drawFastHLine(cx - 6, cy + 4, 13, SSD1306_WHITE);
+        oled.drawPixel(cx, cy + 6, SSD1306_WHITE);
         break;
       case EXH_COZY_SCARF:
         AnimalMod::drawSpriteP(oled, cx - 6, cy - 7, f ? AnimalMod::SPR_PENGUIN_WAVE : AnimalMod::SPR_PENGUIN_WALK_A, 12, 14, false);

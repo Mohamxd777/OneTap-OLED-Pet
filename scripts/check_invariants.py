@@ -135,6 +135,7 @@ def main():
             "sec-studio",
             "sec-world",
             "sec-progress",
+            "ascPanel",
             "sec-dj",
             "backupPanel",
         ]

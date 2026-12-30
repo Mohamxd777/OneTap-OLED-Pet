@@ -149,10 +149,12 @@ public:
       (unsigned)LegacyMod::popcount16(legB.storyMask), (unsigned)ghostSet);
     server.sendContent(chunk);
 
-    // Evo section (explicit structured fields)
+    // Evo section (explicit structured fields including Phase 8 Ascension & Path!)
     snprintf(chunk, sizeof(chunk),
-      "\"evo\":{\"xp\":%lu,\"lvl\":%u,\"stg\":%u},",
-      (unsigned long)evoD.totalXp, (unsigned)evoD.level, (unsigned)evoD.stage);
+      "\"evo\":{\"xp\":%lu,\"lvl\":%u,\"stg\":%u,\"asc\":%u,\"path\":%u,\"arwd\":%u,\"pseen\":%u,\"amask\":%u,\"asw\":%u},",
+      (unsigned long)evoD.totalXp, (unsigned)evoD.level, (unsigned)evoD.stage,
+      (unsigned)evoD.ascension, (unsigned)evoD.path, (unsigned)evoD.ascRewardMask,
+      (unsigned)evoD.pathsVisitedMask, (unsigned)evoD.ascMilestoneMask, (unsigned)evoD.pathSwitches);
     server.sendContent(chunk);
 
     // Stream each fixed-size binary blob as lowercase hex using tiny 128-byte slices!
@@ -235,6 +237,14 @@ public:
       return rejectRestore("Corrupted section: evo");
     }
     evoD.totalXp = ex; evoD.level = (uint16_t)el; evoD.stage = (uint8_t)es;
+    // Optional Phase 8 Ascension & Path fields (backward compatible with Phase 7 backups!)
+    uint32_t ea = 0, ep = 0, er = 0, eps = 0, em = 0, esw = 0;
+    if (extractJsonUInt(evoPos, evoRem, "asc", ea)   && ea <= 5)  evoD.ascension = (uint8_t)ea;
+    if (extractJsonUInt(evoPos, evoRem, "path", ep)  && ep <= 4)  evoD.path = (uint8_t)ep;
+    if (extractJsonUInt(evoPos, evoRem, "arwd", er)  && er <= 63) evoD.ascRewardMask = (uint8_t)er;
+    if (extractJsonUInt(evoPos, evoRem, "pseen", eps)&& eps <= 31)evoD.pathsVisitedMask = (uint8_t)eps;
+    if (extractJsonUInt(evoPos, evoRem, "amask", em) && em <= 1023) evoD.ascMilestoneMask = (uint16_t)em;
+    if (extractJsonUInt(evoPos, evoRem, "asw", esw)  && esw <= 65000) evoD.pathSwitches = (uint16_t)esw;
     preview_.sectionMask |= (1U << BSEC_EVO);
 
     if (!decodeAndCheckBlob(json, len, "pers", persB, 2, &PersonalityMod::computePersBlobChecksum)) {
@@ -267,8 +277,13 @@ public:
     }
     preview_.sectionMask |= (1U << BSEC_ARC);
 
-    if (!decodeAndCheckBlob(json, len, "leg", legB, 1, &LegacyMod::computeLegacyChecksum)) {
-      return rejectRestore("Corrupted section: leg");
+    if (!decodeAndCheckBlob(json, len, "leg", legB, 2, &LegacyMod::computeLegacyChecksum)) {
+      // Backward compatibility: accept Phase 5/7 v1 LegacyBlob and migrate losslessly!
+      LegacyMod::LegacyBlobV1 v1{};
+      if (!decodeAndCheckBlob(json, len, "leg", v1, 1, &LegacyMod::computeLegacyStructChecksum<LegacyMod::LegacyBlobV1>)) {
+        return rejectRestore("Corrupted section: leg");
+      }
+      LegacyMod::migrateLegacyV1ToV2(v1, legB);
     }
     preview_.sectionMask |= (1U << BSEC_LEG);
 
@@ -556,8 +571,7 @@ private:
                            GhostMod::GhostBlob& ghostB,
                            int32_t hs[GAME_COUNT]) const {
     if (refs_.evo) {
-      EvolutionMod::EvolutionSnapshot es = refs_.evo->snapshot();
-      evoD.totalXp = es.totalXp; evoD.level = es.level; evoD.stage = (uint8_t)es.stage;
+      evoD = refs_.evo->persistedData();
     }
     readBlobOrDefault("pers_cfg", persB, 2);
     readBlobOrDefault("prog_v1",  progB, 5);
@@ -565,7 +579,7 @@ private:
     readBlobOrDefault("boss_v1",  bossB, 1);
     readBlobOrDefault("world_v1", worldB, 1);
     readBlobOrDefault("arc_v1",   arcB, 1);
-    readBlobOrDefault("leg_v1",   legB, 1);
+    readBlobOrDefault("leg_v1",   legB, 2);
     readBlobOrDefault("ghost_v1", ghostB, 1);
     for (uint8_t i = 0; i < GAME_COUNT; i++) {
       hs[i] = refs_.games ? refs_.games->highScore((GameId)i) : 0;
@@ -592,6 +606,12 @@ private:
     ok &= p.putUInt("ex", evoD.totalXp) > 0;
     ok &= p.putUShort("el", evoD.level) > 0;
     ok &= p.putUChar("es", evoD.stage) > 0;
+    ok &= p.putUChar("ea", evoD.ascension) > 0;
+    ok &= p.putUChar("ep", evoD.path) > 0;
+    ok &= p.putUChar("er", evoD.ascRewardMask) > 0;
+    ok &= p.putUChar("eps", evoD.pathsVisitedMask) > 0;
+    ok &= p.putUShort("em", evoD.ascMilestoneMask) > 0;
+    ok &= p.putUShort("esw", evoD.pathSwitches) > 0;
     ok &= p.putBytes("pers",  &persB,  sizeof(persB))  == sizeof(persB);
     ok &= p.putBytes("prog",  &progB,  sizeof(progB))  == sizeof(progB);
     ok &= p.putBytes("cust",  &custB,  sizeof(custB))  == sizeof(custB);
@@ -619,9 +639,15 @@ private:
     Preferences p;
     if (!p.begin(ns, true)) return false;
     if (!p.getBool("has", false)) { p.end(); return false; }
-    evoD.totalXp = p.getUInt("ex", 0);
-    evoD.level   = p.getUShort("el", 1);
-    evoD.stage   = p.getUChar("es", 0);
+    evoD.totalXp          = p.getUInt("ex", 0);
+    evoD.level            = p.getUShort("el", 1);
+    evoD.stage            = p.getUChar("es", 0);
+    evoD.ascension        = p.getUChar("ea", 0);
+    evoD.path             = p.getUChar("ep", 0);
+    evoD.ascRewardMask    = p.getUChar("er", 0);
+    evoD.pathsVisitedMask = p.getUChar("eps", 0);
+    evoD.ascMilestoneMask = p.getUShort("em", 0);
+    evoD.pathSwitches     = p.getUShort("esw", 0);
     bool ok = true;
     ok &= p.getBytes("pers",  &persB,  sizeof(persB))  == sizeof(persB);
     ok &= p.getBytes("prog",  &progB,  sizeof(progB))  == sizeof(progB);
@@ -659,10 +685,16 @@ private:
     {
       Preferences p;
       if (!p.begin("evo_core", false)) return false;
-      p.putUChar("ver", 1);
-      p.putUInt("xp", evoD.totalXp);
-      p.putUShort("lvl", evoD.level);
-      p.putUChar("stg", evoD.stage);
+      p.putUChar("ver",    2);
+      p.putUInt("xp",      evoD.totalXp);
+      p.putUShort("lvl",   evoD.level);
+      p.putUChar("stg",    evoD.stage);
+      p.putUChar("asc",    evoD.ascension);
+      p.putUChar("path",   evoD.path);
+      p.putUChar("arwd",   evoD.ascRewardMask);
+      p.putUChar("pseen",  evoD.pathsVisitedMask);
+      p.putUShort("amask", evoD.ascMilestoneMask);
+      p.putUShort("asw",   evoD.pathSwitches);
       p.end();
     }
     ok &= writeLiveBlob("pers_cfg", persB);

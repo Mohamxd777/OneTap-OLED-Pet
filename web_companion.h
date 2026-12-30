@@ -55,9 +55,10 @@ public:
   static constexpr size_t BOSS_JSON_BUF_SIZE        = 512;
   static constexpr size_t WORLD_JSON_BUF_SIZE       = 576;
   static constexpr size_t ARCADE_JSON_BUF_SIZE      = 640;
-  static constexpr size_t LEGACY_JSON_BUF_SIZE      = 768;
+  static constexpr size_t LEGACY_JSON_BUF_SIZE      = 1088;
   static constexpr size_t GHOST_JSON_BUF_SIZE       = 1152;
   static constexpr size_t BACKUP_JSON_BUF_SIZE      = 640;
+  static constexpr size_t EVO_JSON_BUF_SIZE         = 512;
 
   using ModeCallback       = void (*)(const char* mode);
   using EmoCallback        = void (*)(uint8_t emo);
@@ -129,6 +130,11 @@ public:
   int formatBackupStatusJson(char* buf, size_t cap) const {
     if (!backup_) return snprintf(buf, cap, "{}");
     return backup_->formatStatusJson(buf, cap, millis());
+  }
+
+  int formatEvolutionJson(char* buf, size_t cap) const {
+    if (!evolution_) return snprintf(buf, cap, "{}");
+    return evolution_->formatEvolutionJson(buf, cap);
   }
 
   void begin(Lyrics::LyricsModule* lyrics, WifiMod::WifiManager* wifi,
@@ -240,6 +246,33 @@ public:
       char buf[LEGACY_JSON_BUF_SIZE];
       formatLegacyJson(buf, sizeof(buf));
       server_.send(200, "application/json", buf);
+    });
+
+    // Dedicated Phase 8 Evolution Ascension & Path endpoints (Device-First guarded!)
+    server_.on("/api/evolution", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      char buf[EVO_JSON_BUF_SIZE];
+      formatEvolutionJson(buf, sizeof(buf));
+      server_.send(200, "application/json", buf);
+    });
+
+    server_.on("/api/evo/path", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
+      if (!evolution_) { server_.send(500, "text/plain", "ERR"); return; }
+      int32_t pid = -1;
+      if (!parseStrictNonNegInt(server_.arg("p"), pid) || !EvolutionMod::isValidPath(pid)) {
+        server_.send(400, "text/plain", "Invalid path (valid: 0..4)");
+        return;
+      }
+      if (!evolution_->setPathStrict(pid, millis())) {
+        server_.send(400, "text/plain", evolution_->isPathUnlocked()
+          ? "Path switch cooldown active (wait 10s)"
+          : "Reach Elite Bot / Awakened Form to unlock Paths");
+        return;
+      }
+      if (legacy_) legacy_->refreshNow(millis());
+      server_.send(200, "text/plain", String("Evolution Path -> ") + EvolutionMod::pathName(evolution_->path()));
     });
 
     // Dedicated Phase 6 Personal Ghost Rival read-only endpoint

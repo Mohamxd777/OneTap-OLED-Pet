@@ -2,6 +2,32 @@
 
 All notable changes to **OneTap OLED Pet (DeskBuddy)** are documented in this file.
 
+## [1.2.0] - 2026-12-30
+
+**DeskBuddy Phase 8 (`v2.0-P8`) — Evolution Ascension, Bond Resonance & Cute Scenes WebUI Rendering Fix.**
+
+### Fixed
+- **Cute Scenes WebUI Animation Rendering Fix (`webui/app.js`, `webui/styles.css`):**
+  - Diagnosed and fixed four root causes: `miniEyes()` mutating `ctx.fillStyle` to `#040a10` (making Workout dumbbells, Coffee steam, Gamer D-pad, Rainy raindrops, and Party confetti invisible black-on-black), `Sunny Beach` & `DJ Party` calling `drawDeskBuddyFace()` (`clearOled()`) after drawing props (erasing the sun!), 18/28 scenes omitting DeskBuddy's face/eyes, and 21/28 scenes + all gallery thumbnails frozen statically at `t = 0.5`.
+  - Rewrote `drawCuteScene(ctx, id, t, thmId)` to faithfully render all **28 Cute Scenes** matching `eyes.h` (DeskBuddy's full animated eyes + mouth + animated props, active theme color) and added `IntersectionObserver`-throttled live animation for visible gallery cards.
+
+### Added
+- **Evolution Ascension & 4 Switchable Evolution Paths (`evolution/`):**
+  - 5 milestone-based Ascension ranks beyond `Elite Bot`: **Awakened Form**, **Overclock Form**, **Transcendent Form**, **Celestial Form**, and **Eternal Form**, tracked across 10 non-farmable milestones with exact-once rank XP rewards and real NTP unlock dates.
+  - 4 switchable Evolution Paths (**Guardian**, **Explorer**, **Champion**, **Dreamer**) with 10s anti-spam cooldown, zero XP/Evolution reset, 2-view 128×64 OLED Path selector, and `/api/evolution` + `/api/evo/path` endpoints.
+  - Lossless `evo_core` `v1 → v2` NVS migration preserving all prior XP, levels, and stages.
+- **Bond Resonance, Evo×Bond Synergies & 18-Exhibit Museum (`legacy/`):**
+  - 5 Bond Resonance ranks beyond `Legendary Bond` (**Harmonic Link**, **Synchronized**, **Inseparable**, **Eternal Connection**, **Beyond Limits**) driven by 16 unique non-farmable sources (bitmask-deduplicated).
+  - 4 rare **Evolution × Bond Synergy** combinations (*Soulbound Awakening*, *Pathfinder Resonance*, *Celestial Harmony*, *Beyond All Limits*).
+  - Expanded Living Museum from `14` to `18` exhibits (*Ascension Core*, *Path Crest* with active Path variant, *Resonance Gem*, *Eternal Relic*) with lossless `LegacyBlobV1 → LegacyBlob` (v2) NVS migration and backward-compatible `backup/` restore support.
+- **CI Regression Lab Expansion (`tests/test_logic.cpp`):**
+  - Directly includes `evolution/EvolutionTypes.h` and `legacy/LegacyTypes.h` to verify Ascension ranks, 10 milestones, path bounds, Bond Resonance, Evo×Bond synergies, and lossless `v1 → v2` migration.
+
+### Verified Metrics (`ESP32-C3 SuperMini`, Core `4.0.0`, `huge_app`)
+- Flash: `1,890,405 / 3,145,728 B` (`60%`)
+- Static SRAM: `55,016 / 327,680 B` (`16%`)
+- Runtime Free Heap (Wi-Fi + mDNS + BLE active): `~46.6 KB` (`maxBlk = 34.8 KB`)
+
 ## [1.1.0] - 2026-12-30
 
 **DeskBuddy Evolution Phases 4–7 (`v2.0-P7`)** — Multi-Tier Achievement Mastery, Living Legacy, Personal Ghost Rival, Local Save & Restore Center, and Automated GitHub CI Regression Lab.
