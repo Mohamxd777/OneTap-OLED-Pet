@@ -30,6 +30,7 @@
 #include "../world/WorldTypes.h"
 #include "../customization/CustomizationTypes.h"
 #include "../diagnostics/DiagnosticsTypes.h"
+#include "../smartdesk/SmartDeskTypes.h"
 
 namespace {
 
@@ -591,6 +592,42 @@ void testPhase12Diagnostics() {
          "DiagBlob FNV-1a checksum is deterministic & non-zero");
 }
 
+// ----------------------------------------------------------------------------
+// 10. Phase 13: Smart Desk Profiles, Consumer Control Masks & Recovery
+// ----------------------------------------------------------------------------
+void testPhase13SmartDesk() {
+  std::printf("\n--- Suite 10: Phase 13 Smart Desk Integration ---\n");
+
+  // 4 valid profiles & bounds enforcement
+  expect(SmartDeskMod::DESK_PROFILE_COUNT == 4, "4 Smart Desk profiles defined (Work/Study/Gaming/Relax)");
+  expect(SmartDeskMod::isValidDeskProfile(0) && SmartDeskMod::isValidDeskProfile(3) &&
+         !SmartDeskMod::isValidDeskProfile(-1) && !SmartDeskMod::isValidDeskProfile(4),
+         "Smart Desk profile bounds (0..3) strictly validated");
+
+  // All 6 Consumer Control HID bitmasks distinct & match kConsumerReportMap (bits 0..5)
+  uint8_t combined = 0;
+  for (uint8_t i = 0; i < SmartDeskMod::DMEDIA_COUNT; i++) {
+    uint8_t m = SmartDeskMod::deskMediaBitmask((SmartDeskMod::DeskMediaAction)i);
+    expect(m != 0 && (combined & m) == 0, "Consumer Control media bitmask is unique & non-zero");
+    combined |= m;
+  }
+  expect(combined == 0x3FU, "All 6 Consumer Control bits (Vol+/Vol-/Mute/Play/Next/Prev) mapped cleanly");
+
+  // Valid DeskProfileBlob passes validation; corrupted blob recovers safely to DESK_WORK
+  SmartDeskMod::DeskProfileBlob good{};
+  good.profileId = (uint8_t)SmartDeskMod::DESK_GAMING;
+  good.checksum  = SmartDeskMod::computeDeskChecksum(good);
+  expect(SmartDeskMod::validateAndRecoverDeskBlob(good) && good.profileId == (uint8_t)SmartDeskMod::DESK_GAMING,
+         "Valid DeskProfileBlob passes checksum & preserves Gaming profile");
+
+  SmartDeskMod::DeskProfileBlob bad = good;
+  bad.profileId = 99; // Out of range + invalid checksum
+  expect(!SmartDeskMod::validateAndRecoverDeskBlob(bad) &&
+         bad.profileId == (uint8_t)SmartDeskMod::DESK_WORK &&
+         bad.checksum == SmartDeskMod::computeDeskChecksum(bad),
+         "Corrupted DeskProfileBlob safely recovers to DESK_WORK with valid checksum");
+}
+
 } // namespace
 
 int main() {
@@ -607,6 +644,7 @@ int main() {
   testPhase10WorldEvents();
   testPhase11IdentityStudio();
   testPhase12Diagnostics();
+  testPhase13SmartDesk();
 
   std::printf("\n============================================================\n");
   std::printf("  Unit Test Result: %d passed, %d failed\n", g_pass, g_fail);

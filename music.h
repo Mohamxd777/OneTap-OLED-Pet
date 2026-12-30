@@ -82,14 +82,17 @@ public:
     volPulseMs_   = 0;
   }
 
-  bool isConnected() const { return connected_; }
+  bool        isConnected()  const { return connected_; }
+  uint16_t    commandsSent() const { return sentCount_; }
+  const char* lastAction()   const { return actionText_ ? actionText_ : "NONE"; }
 
-  void sendMediaKey(uint8_t bitmask, const char* label) {
+  // Returns true ONLY when BLE is actively connected and HID Consumer Control report was notified!
+  bool sendMediaKey(uint8_t bitmask, const char* label) {
     actionText_ = label;
     actionMs_   = millis();
     Serial.printf("[MUSIC] Action=%s (BLE=%s)\n", label, connected_ ? "CONNECTED" : "NOT_PAIRED");
 
-    if (!bleReady_ || !connected_) return;
+    if (!bleReady_ || !connected_) return false;
     uint8_t rpt = bitmask;
     inputConsumer_.setValue(&rpt, 1);
     inputConsumer_.notify();
@@ -97,6 +100,8 @@ public:
     rpt = 0x00;
     inputConsumer_.setValue(&rpt, 1);
     inputConsumer_.notify();
+    if (sentCount_ < 65535U) sentCount_++;
+    return true;
   }
 
   // Returns true to exit back to Main Menu / Pet Mode
@@ -369,6 +374,7 @@ private:
   BLECharacteristic inputConsumer_;
   bool              bleReady_     = false;
   volatile bool     connected_    = false;
+  uint16_t          sentCount_    = 0;
 
   SubMode           subMode_      = SUB_MAIN;
   uint8_t           pendingTaps_  = 0;

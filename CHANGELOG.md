@@ -2,6 +2,26 @@
 
 All notable changes to **OneTap OLED Pet (DeskBuddy)** are documented in this file.
 
+## [1.7.0] - 2026-12-30
+
+**DeskBuddy Phase 13 (`v2.0-P13`) — Smart Desk Integration (Strictly Firmware-Only).**
+
+### Added
+- **Device-First Smart Desk Module (`smartdesk/SmartDeskTypes.h`, `smartdesk/SmartDeskModule.h`, `smartdesk/SmartDeskUI.h`, `smartdesk/SmartDesk.h`):**
+  - Strictly firmware-only release: **zero modifications** to any WebUI HTML, CSS, JavaScript, sprite, or PROGMEM frontend asset (postponed to Phase 14).
+  - **4 Configurable Desk Profiles** (*Work*, *Study*, *Gaming*, *Relax*) controlling character idle cycling, OLED dimming, Autonomous Life mode & audio restraint, desk reaction captions, and paired quick utility focus — without resetting Evolution, Bond, Achievements, Personality, or Customization.
+  - **All 6 Valid BLE Consumer Control HID Media Actions** (*Play/Pause* `0xCD`, *Next* `0xB5`, *Prev* `0xB6`, *Vol+* `0xE9`, *Vol-* `0xEA`, *Mute* `0xE2`) dispatched directly through existing `MusicControllerApp` (Consumer Page `0x0C` ONLY — never Keyboard HID!), with live delivery status (`bool sendMediaKey()` + `commandsSent()`).
+  - **Compact 128×64 OLED Smart Desk Hub (`Settings → Smart Desk Mode`)** using existing `GPIO4`/`GPIO5` controls only, displaying active profile, live BLE/Wi-Fi indicators, quick BLE media actions, and direct shortcuts into existing `Pomodoro`, `Desk Clock`, `Stopwatch`, `Music Deck`, and `Arcade Hub` (zero duplicated utilities).
+  - **Zero New NVS Namespaces:** Persists checksummed 8-byte `DeskProfileBlob` inside existing `"mini_agent"` Preferences (`desk_v1`) with 5 s write debounce and safe corruption recovery to `Work`.
+  - Preserves Device-First physical input priority, HTTP `409 Conflict` active-game/input guard, `WiFi.setTxPower(WIFI_POWER_8_5dBm)`, and simultaneous Wi-Fi + BLE coexistence.
+- **CI Regression Lab Expansion (`scripts/check_invariants.py`, `tests/test_logic.cpp` Suite 10):**
+  - Directly includes `smartdesk/SmartDeskTypes.h` to verify 4 desk profiles, all 6 distinct Consumer Control HID bitmasks, bounds enforcement, and corrupted-blob recovery.
+
+### Verified Metrics (`ESP32-C3 SuperMini`, Core `4.0.0`, `huge_app`)
+- Flash: `1,943,939 / 3,145,728 B` (`61%`)
+- Static SRAM: `56,064 / 327,680 B` (`17%`)
+- Runtime Free Heap (Wi-Fi + mDNS + BLE active): `~44.4 KB` (`maxBlk = 34.8 KB`)
+
 ## [1.6.0] - 2026-12-30
 
 **DeskBuddy Phase 12 (`v2.0-P12`) — Hardware Health & Diagnostics (Strictly Firmware-Only).**

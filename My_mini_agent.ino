@@ -42,6 +42,7 @@
 #include "backup/Backup.h"
 #include "life/Life.h"
 #include "diagnostics/Diagnostics.h"
+#include "smartdesk/SmartDesk.h"
 #include "web_companion.h"
 
 Adafruit_SSD1306           oled(OLED_WIDTH, OLED_HEIGHT, &Wire, -1, 600000UL, 400000UL);
@@ -84,6 +85,8 @@ BackupMod::BackupUI               backupUI;
 LifeMod::LifeModule               life;
 DiagMod::DiagnosticsModule        diag;
 DiagMod::DiagnosticsUI            diagUI;
+SmartDeskMod::SmartDeskModule     smartDesk;
+SmartDeskMod::SmartDeskUI         smartDeskUI;
 WebCompanion               webUI;
 
 bool     oledInitOk   = false;
@@ -124,7 +127,8 @@ enum AppState : uint8_t {
   STATE_QUOTES,
   STATE_CLOCK,
   STATE_BACKUP_CONFIRM,
-  STATE_DIAGNOSTICS
+  STATE_DIAGNOSTICS,
+  STATE_SMART_DESK
 };
 
 AppState appState = STATE_PET;
@@ -1355,8 +1359,9 @@ const char* settingsMenuLabel(uint8_t idx) {
       return (life.mode() == LifeMod::LIFE_OFF)
         ? "Auto Life: PAUSED"
         : ((life.mode() == LifeMod::LIFE_CALM) ? "Auto Life: CALM" : "Auto Life: LIVELY");
-    case 4: return "Hardware Diag";
-    case 5: return "Reset High Scores";
+    case 4: return "Smart Desk Mode";
+    case 5: return "Hardware Diag";
+    case 6: return "Reset High Scores";
     default: return "< Back";
   }
 }
@@ -2256,6 +2261,69 @@ void processSerialLine(const String& cmd) {
     }
     return;
   }
+  if (cmd == "desk" || cmd.startsWith("desk ")) {
+    String arg = (cmd.length() > 5) ? cmd.substring(5) : "status";
+    arg.trim(); arg.toLowerCase();
+    uint32_t now = millis();
+    if (arg == "ui") {
+      smartDeskUI.enter();
+      enterState(STATE_SMART_DESK);
+    } else if (arg.startsWith("profile ")) {
+      String pv = arg.substring(8); pv.trim();
+      int32_t id = -1;
+      if      (pv == "0" || pv == "work")   id = 0;
+      else if (pv == "1" || pv == "study")  id = 1;
+      else if (pv == "2" || pv == "gaming") id = 2;
+      else if (pv == "3" || pv == "relax")  id = 3;
+      bool ok = smartDesk.applyProfileStrict(id, now, settingDimMode, settingAutoMood);
+      if (ok) {
+        prefs.putBool("dim", settingDimMode);
+        prefs.putBool("automood", settingAutoMood);
+        applyContrast();
+      }
+      Serial.printf("[DESK-CLI] profile(%s) -> %s (active=%s dim=%d auto=%d)\n",
+                    pv.c_str(), ok ? "OK" : "REJECTED",
+                    SmartDeskMod::deskProfileName(smartDesk.activeProfile()),
+                    settingDimMode ? 1 : 0, settingAutoMood ? 1 : 0);
+    } else if (arg.startsWith("media ")) {
+      String mv = arg.substring(6); mv.trim();
+      SmartDeskMod::DeskMediaAction act = SmartDeskMod::DMEDIA_COUNT;
+      if      (mv == "play" || mv == "pause") act = SmartDeskMod::DMEDIA_PLAY_PAUSE;
+      else if (mv == "next")                  act = SmartDeskMod::DMEDIA_NEXT;
+      else if (mv == "prev")                  act = SmartDeskMod::DMEDIA_PREV;
+      else if (mv == "volup")                 act = SmartDeskMod::DMEDIA_VOL_UP;
+      else if (mv == "voldown")               act = SmartDeskMod::DMEDIA_VOL_DOWN;
+      else if (mv == "mute")                  act = SmartDeskMod::DMEDIA_MUTE;
+      if (act >= SmartDeskMod::DMEDIA_COUNT) {
+        Serial.println(F("[DESK-CLI] media: use play|next|prev|volup|voldown|mute"));
+      } else {
+        bool sent = smartDesk.sendMediaAction(act, now);
+        Serial.printf("[DESK-CLI] media(%s) -> %s (ble=%s sentTotal=%u)\n",
+                      SmartDeskMod::deskMediaLabel(act), sent ? "SENT" : "NOT_CONNECTED",
+                      smartDesk.isBleConnected() ? "CONNECTED" : "ADV",
+                      (unsigned)smartDesk.bleSentCount());
+      }
+    } else if (arg == "save") {
+      bool w = smartDesk.flushIfDirty(now);
+      Serial.printf("[DESK-CLI] save -> %s (profile=%s dirty=%d writes=%lu)\n",
+                    w ? "WROTE" : "SKIPPED (clean)",
+                    SmartDeskMod::deskProfileName(smartDesk.activeProfile()),
+                    smartDesk.isDirty() ? 1 : 0, (unsigned long)smartDesk.writeCount());
+    } else {
+      const SmartDeskMod::DeskProfileConfig& pc = smartDesk.activeConfig();
+      const char* guard = checkWebRemoteAllowed(false);
+      Serial.printf("[DESK-CLI] profile=%s dim=%d auto=%d life=%s quiet=%d | ble=%s(sent=%u) wifi=%s(%ddBm) | remoteGuard=%s | dirty=%d writes=%lu\n",
+                    pc.name, settingDimMode ? 1 : 0, settingAutoMood ? 1 : 0,
+                    LifeMod::lifeModeName(life.mode()), life.quietAudio() ? 1 : 0,
+                    smartDesk.isBleConnected() ? "CONNECTED" : "ADV",
+                    (unsigned)smartDesk.bleSentCount(),
+                    smartDesk.isWifiOnline() ? "CONNECTED" : "OFFLINE",
+                    (int)smartDesk.wifiRssi(),
+                    guard ? guard : "ALLOWED",
+                    smartDesk.isDirty() ? 1 : 0, (unsigned long)smartDesk.writeCount());
+    }
+    return;
+  }
   if (cmd == "diag" || cmd.startsWith("diag ")) {
     String arg = (cmd.length() > 5) ? cmd.substring(5) : "status";
     arg.trim(); arg.toLowerCase();
@@ -2740,6 +2808,17 @@ void setup() {
     diag.begin(dRefs, oledInitOk, oledI2cAddr, nvsInitOk);
     diagUI.begin(&diag, &sound);
   }
+  {
+    SmartDeskMod::SmartDeskModule::Refs sdRefs;
+    sdRefs.prefs = &prefs;
+    sdRefs.music = &music;
+    sdRefs.wifi  = &wifiMgr;
+    sdRefs.life  = &life;
+    sdRefs.pers  = &personality;
+    sdRefs.sound = &sound;
+    smartDesk.begin(sdRefs);
+    smartDeskUI.begin(&smartDesk, &sound);
+  }
 
   WebCompanion::Hooks webHooks;
   webHooks.onMode        = onWebMode;
@@ -2781,8 +2860,8 @@ void setup() {
   lastFrameUs    = micros();
 
   Serial.println(F("\n========================================"));
-  Serial.println(F("  DeskBuddy v2.0-P12 - Ready! (60 FPS)"));
-  Serial.println(F("  Hardware Health & Diagnostics (OLED)"));
+  Serial.println(F("  DeskBuddy v2.0-P13 - Ready! (60 FPS)"));
+  Serial.println(F("  Smart Desk Integration (Device-First)"));
   Serial.println(F("========================================"));
 }
 
@@ -2811,6 +2890,7 @@ void loop() {
     ghost.service(nowMs);
   }
   diag.service(nowMs, !backup.isRebootPending());
+  smartDesk.service(nowMs, !backup.isRebootPending());
   if (!battery.shouldShutdownHeavyTasks()) {
     wifiMgr.update(nowMs);
     webUI.update();
@@ -3209,7 +3289,7 @@ void loop() {
       break;
 
     case STATE_SETTINGS_MENU: {
-      const uint8_t cnt = 7;
+      const uint8_t cnt = 8;
       if (ev.exitHold || btn.shortPress) { sound.play(SFX_MENU_BACK); enterState(STATE_MAIN_MENU, 17); break; }
       if (ev.tap)      { menuSel = (menuSel + 1) % cnt; sound.play(SFX_MENU_TICK); }
       if (ev.selectHold) {
@@ -3231,10 +3311,15 @@ void loop() {
           sound.play(SFX_MENU_SELECT);
         } else if (menuSel == 4) {
           sound.play(SFX_MENU_SELECT);
+          smartDeskUI.enter();
+          enterState(STATE_SMART_DESK);
+          break;
+        } else if (menuSel == 5) {
+          sound.play(SFX_MENU_SELECT);
           diagUI.enter();
           enterState(STATE_DIAGNOSTICS);
           break;
-        } else if (menuSel == 5) {
+        } else if (menuSel == 6) {
           games.resetHighScores();
           sound.play(SFX_WIN);
         } else {
@@ -3247,9 +3332,27 @@ void loop() {
       break;
     }
 
+    case STATE_SMART_DESK: {
+      bool needContrast = false;
+      SmartDeskMod::DeskLaunchRequest req =
+        smartDeskUI.updateAndDraw(oled, ev, btn, nowMs, settingDimMode, settingAutoMood, needContrast);
+      if (needContrast) {
+        prefs.putBool("dim", settingDimMode);
+        prefs.putBool("automood", settingAutoMood);
+        applyContrast();
+      }
+      if (req == SmartDeskMod::DLAUNCH_EXIT)           enterState(STATE_SETTINGS_MENU, 4);
+      else if (req == SmartDeskMod::DLAUNCH_POMODORO)  enterState(STATE_POMODORO);
+      else if (req == SmartDeskMod::DLAUNCH_CLOCK)     enterState(STATE_CLOCK);
+      else if (req == SmartDeskMod::DLAUNCH_STOPWATCH) enterState(STATE_STOPWATCH);
+      else if (req == SmartDeskMod::DLAUNCH_MUSIC)     enterState(STATE_MUSIC);
+      else if (req == SmartDeskMod::DLAUNCH_ARCADE)    enterState(STATE_GAMES_MODE, 0);
+      break;
+    }
+
     case STATE_DIAGNOSTICS:
       if (diagUI.updateAndDraw(oled, ev, btn, nowMs)) {
-        enterState(STATE_SETTINGS_MENU, 4);
+        enterState(STATE_SETTINGS_MENU, 5);
       }
       break;
 

@@ -149,6 +149,15 @@ def main():
         check("Diagnostics defines 5 health states, bounded error log & honest classifier",
               has_5_hlth and has_bound)
 
+    desk_t = read_text(os.path.join("smartdesk", "SmartDeskTypes.h"))
+    check("smartdesk/SmartDeskTypes.h exists", desk_t is not None)
+    if desk_t:
+        has_4_prof = "DESK_PROFILE_COUNT = 4" in desk_t
+        has_6_med  = "DMEDIA_COUNT      = 6" in desk_t
+        has_recov  = "validateAndRecoverDeskBlob" in desk_t
+        check("Smart Desk defines 4 profiles, 6 Consumer Control media actions & safe recovery",
+              has_4_prof and has_6_med and has_recov)
+
     # 8. WebUI Immutable Visual-First Homepage Order + Gzipped Asset Consistency
     idx_html = read_text(os.path.join("webui", "index.html"))
     check("webui/index.html exists", idx_html is not None)
