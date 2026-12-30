@@ -41,12 +41,14 @@ jobs:
       MAX_FLASH_PCT: 70
       MAX_SRAM_PCT: 25
     steps:
-      - name: Checkout repository
+      - name: Checkout repository into Arduino sketch directory (My_mini_agent)
         uses: actions/checkout@v4
+        with:
+          path: My_mini_agent
 
       - name: Verify secrets.h is absent (CI uses secrets.example.h fallback)
         run: |
-          if [ -f "secrets.h" ]; then
+          if [ -f "My_mini_agent/secrets.h" ]; then
             echo "ERROR: secrets.h must NEVER be committed to the repository!"
             exit 1
           fi
@@ -82,7 +84,7 @@ jobs:
             --fqbn "$FQBN" \
             --warnings default \
             --output-dir build_ci \
-            . | tee build_output.log
+            My_mini_agent | tee build_output.log
 
           FLASH_LINE=$(grep -E "Sketch uses" build_output.log || true)
           SRAM_LINE=$(grep -E "Global variables use" build_output.log || true)
