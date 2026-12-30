@@ -2,6 +2,25 @@
 
 All notable changes to **OneTap OLED Pet (DeskBuddy)** are documented in this file.
 
+## [1.3.0] - 2026-12-30
+
+**DeskBuddy Phase 9 (`v2.0-P9`) — Autonomous Life Engine.**
+
+### Added
+- **Modular Autonomous Life Engine (`life/LifeTypes.h`, `life/LifeModule.h`, `life/Life.h`):**
+  - Non-blocking, zero-heap, rollover-safe autonomous state machine (`PAUSED`, `CALM_IDLE`, `ACTIVE`, `COOLDOWN`, `LOW_BATTERY`, `USER_PRIORITY`) with 10 context-aware behaviors (*Curious Look*, *Object Play*, *World Gaze*, *Memory Echo*, *Path Resonance*, *Bond Whisper*, *Rare Greeting*, *Env Spark*, *Arcade Hype*, *Calm Settle*).
+  - Reads real device state from existing Personality, Evolution Ascension & Path, Bond Resonance, Living World, Museum, Progression, Arcade, Boss, Ghost Rival, and Battery modules (zero duplicate managers, zero fabricated memories).
+  - Non-intrusive safety guarantees: immediate physical `GPIO4`/`GPIO5` interrupt (`onUserInterrupt`), never steals menus or starts games, active-game/boss protection, 2.5× low-battery cooldown throttling, strict buzzer restraint (`>=60s` cooldown, silent in Calm/Quiet/Low-Battery/Late-Night), and high Evolution/Bond adds variety without increasing cadence.
+  - Bounded 6-entry circular history ring (`LIFE_HISTORY_CAP = 6`, zero heap) and minimal isolated `"life_cfg"` NVS preference storage (`Lively` / `Calm` / `Paused` + `Quiet Audio`) accessible on OLED Settings (`STATE_SETTINGS_MENU`) and WebUI (`/api/life`, `/api/life/cfg`, `/api/life/nudge`).
+- **WebUI & CI Integration:**
+  - Scoped `.life-*` **Autonomous Life** panel inside Section 6 (`#sec-world`), preserving immutable homepage order `1..6` and all 28 fixed Phase 8 Cute Scenes.
+  - Added Suite 6 (`testPhase9AutonomousLife`) to `tests/test_logic.cpp` directly testing `life/LifeTypes.h` safety guards, cooldown math, personality weighting, anti-repeat, and `uint32_t` rollover safety.
+
+### Verified Metrics (`ESP32-C3 SuperMini`, Core `4.0.0`, `huge_app`)
+- Flash: `1,902,319 / 3,145,728 B` (`60%`)
+- Static SRAM: `55,408 / 327,680 B` (`16%`)
+- Runtime Free Heap (Wi-Fi + mDNS + BLE active): `~45.8 KB` (`maxBlk = 31.7 KB`)
+
 ## [1.2.0] - 2026-12-30
 
 **DeskBuddy Phase 8 (`v2.0-P8`) — Evolution Ascension, Bond Resonance & Cute Scenes WebUI Rendering Fix.**

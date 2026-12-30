@@ -40,6 +40,7 @@
 #include "legacy/Legacy.h"
 #include "ghost/Ghost.h"
 #include "backup/Backup.h"
+#include "life/Life.h"
 #include "web_companion.h"
 
 Adafruit_SSD1306           oled(OLED_WIDTH, OLED_HEIGHT, &Wire, -1, 600000UL, 400000UL);
@@ -79,6 +80,7 @@ LegacyMod::LegacyUI               legacyUI;
 GhostMod::GhostModule             ghost;
 BackupMod::BackupModule           backup;
 BackupMod::BackupUI               backupUI;
+LifeMod::LifeModule               life;
 WebCompanion               webUI;
 
 enum AppState : uint8_t {
@@ -1334,9 +1336,56 @@ const char* settingsMenuLabel(uint8_t idx) {
     case 0: return sound.isMuted() ? "Sound: OFF" : "Sound: ON";
     case 1: return settingAutoMood ? "AutoMood: ON" : "AutoMood: OFF";
     case 2: return settingDimMode  ? "Dim Screen: ON" : "Dim Screen: OFF";
-    case 3: return "Reset High Scores";
+    case 3:
+      return (life.mode() == LifeMod::LIFE_OFF)
+        ? "Auto Life: PAUSED"
+        : ((life.mode() == LifeMod::LIFE_CALM) ? "Auto Life: CALM" : "Auto Life: LIVELY");
+    case 4: return "Reset High Scores";
     default: return "< Back";
   }
+}
+
+LifeMod::LifeContext buildLifeContext(uint32_t nowMs) {
+  LifeMod::LifeContext c;
+  BatteryMod::BatteryState bs = battery.state();
+  EvolutionMod::EvolutionSnapshot es = evolution.snapshot();
+  LegacyMod::LegacySnapshot ls = legacy.snapshot();
+  WorldMod::WorldSnapshot ws = world.snapshot();
+  ArcadeMod::ArcadeSnapshot as = arcade.snapshot();
+  BossMod::BossSnapshot bossS = boss.snapshot();
+
+  c.inPetHome       = (appState == STATE_PET);
+  c.userInputActive = physicalHeldNow || (lastPhysicalInputMs != 0 && (uint32_t)(nowMs - lastPhysicalInputMs) < 1500UL);
+  c.inGameOrBoss    = (appState == STATE_GAME_PLAY) || (appState == STATE_GAME_2P_PLAY) ||
+                      (appState == STATE_BOSS && boss.inCombat()) || (appState == STATE_BACKUP_CONFIRM);
+  c.screenLocked    = settingLocked;
+  c.quickSleep      = quickSleepMode;
+  c.secretActive    = custom.isSecretActive();
+  c.lowBattery      = (bs == BatteryMod::BATT_LOW_WARNING);
+  c.criticalBattery = (bs == BatteryMod::BATT_CRITICAL_SHUTDOWN);
+  c.wifiOnline      = wifiMgr.isOnline();
+  c.bleOnline       = music.isConnected();
+  c.lateNight       = isLateNightHour();
+
+  c.personality      = (uint8_t)personality.active();
+  c.evoStage         = (uint8_t)es.stage;
+  c.ascRank          = (uint8_t)es.ascension;
+  c.evoPath          = (uint8_t)es.path;
+  c.bondLevel        = (uint8_t)ls.bondLevel;
+  c.resonanceRank    = (uint8_t)ls.resonanceRank;
+  c.synergyMask      = ls.synergyMask;
+
+  c.worldArea        = (uint8_t)ws.currentArea;
+  c.storyMask        = legacy.rawData().storyMask;
+  c.worldSecrets     = ws.discoveryCount;
+  c.exhibitsUnlocked = ls.exhibitsUnlocked;
+  c.tiersUnlocked    = progression.totalTiersUnlocked();
+  c.cupsCompleted    = as.cupsCompleted;
+  c.bossesCleared    = bossS.clearedCount;
+  c.ghostWins        = ghost.snapshot().totalGhostWins;
+  c.returnCount      = personality.memory().returnCount;
+  c.idleDurationMs   = (lastPhysicalInputMs == 0) ? nowMs : (uint32_t)(nowMs - lastPhysicalInputMs);
+  return c;
 }
 
 void scanI2CAndInitOLED() {
@@ -2104,6 +2153,48 @@ void processSerialLine(const String& cmd) {
                   isWebGamePaused() ? 1 : 0, (int)appState);
     return;
   }
+  if (cmd == "life" || cmd.startsWith("life ")) {
+    String arg = (cmd.length() > 5) ? cmd.substring(5) : "status";
+    arg.trim(); arg.toLowerCase();
+    uint32_t now = millis();
+    if (arg == "json") {
+      char buf[WebCompanion::LIFE_JSON_BUF_SIZE];
+      int len = webUI.formatLifeJson(buf, sizeof(buf));
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[LIFE-JSON] buf=%u len=%d truncated=%s\n%s\n",
+                    (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+    } else if (arg.startsWith("mode ")) {
+      String mv = arg.substring(5); mv.trim();
+      int32_t m = -1;
+      if      (mv == "0" || mv == "off" || mv == "paused") m = 0;
+      else if (mv == "1" || mv == "calm")                  m = 1;
+      else if (mv == "2" || mv == "lively")                m = 2;
+      bool ok = life.setModeStrict(m, now);
+      Serial.printf("[LIFE-CLI] mode(%s) -> %s (active=%s)\n",
+                    mv.c_str(), ok ? "OK" : "REJECTED", LifeMod::lifeModeName(life.mode()));
+    } else if (arg.startsWith("quiet ")) {
+      bool q = (arg.substring(6).toInt() != 0);
+      life.setQuietAudio(q);
+      Serial.printf("[LIFE-CLI] quiet -> %d\n", life.quietAudio() ? 1 : 0);
+    } else if (arg == "nudge" || arg.startsWith("nudge ")) {
+      int32_t fk = (arg.length() > 6) ? arg.substring(6).toInt() : -1;
+      bool ok = life.triggerSafeNudge(buildLifeContext(now), now, fk);
+      Serial.printf("[LIFE-CLI] nudge(%ld) -> %s state=%s evt=%s detail='%s'\n",
+                    (long)fk, ok ? "STARTED" : "BLOCKED_BY_GUARD",
+                    LifeMod::lifeStateName(life.state()),
+                    life.isActiveAct() ? LifeMod::autoEventName(life.activeKind()) : "None",
+                    life.activeDetail());
+    } else {
+      LifeMod::LifeContext lc = buildLifeContext(now);
+      Serial.printf("[LIFE-CLI] mode=%s quiet=%d state=%s active=%d evt=%s total=%u seen=0x%x lowB=%d inGame=%d\n",
+                    LifeMod::lifeModeName(life.mode()), life.quietAudio() ? 1 : 0,
+                    LifeMod::lifeStateName(life.state()), life.isActiveAct() ? 1 : 0,
+                    life.isActiveAct() ? LifeMod::autoEventName(life.activeKind()) : "None",
+                    (unsigned)life.totalActs(), (unsigned)life.seenMask(),
+                    lc.lowBattery ? 1 : 0, lc.inGameOrBoss ? 1 : 0);
+    }
+    return;
+  }
   if (cmd == "backup" || cmd.startsWith("backup ")) {
     String arg = (cmd.length() > 7) ? cmd.substring(7) : "status";
     arg.trim(); arg.toLowerCase();
@@ -2320,6 +2411,9 @@ void updatePetMode(const TouchEvents& ev, const ButtonEvents& btn, float dt, uin
     eyes.update(dt, nowMs);
     eyes.draw(oled, nowMs, menuProg, false);
     custom.renderHomeOverlays(oled, activeMainAnim == ANIM_EMOTION, nowMs);
+    if (activeMainAnim == ANIM_EMOTION && !ev.down && !quickSleepMode) {
+      life.renderOverlay(oled, nowMs, !progression.hasActiveToast(nowMs));
+    }
   }
 
   // Keep compact Battery mini-bar & top-right Wi-Fi + BLE icons anchored cleanly!
@@ -2462,6 +2556,21 @@ void setup() {
     backupUI.begin(&backup, &sound);
     webUI.setBackup(&backup);
   }
+  {
+    LifeMod::LifeModule::Refs lRefs;
+    lRefs.eyes   = &eyes;
+    lRefs.sound  = &sound;
+    lRefs.evo    = &evolution;
+    lRefs.pers   = &personality;
+    lRefs.prog   = &progression;
+    lRefs.world  = &world;
+    lRefs.arcade = &arcade;
+    lRefs.boss   = &boss;
+    lRefs.legacy = &legacy;
+    lRefs.ghost  = &ghost;
+    life.begin(lRefs);
+    webUI.setLife(&life, buildLifeContext);
+  }
 
   WebCompanion::Hooks webHooks;
   webHooks.onMode        = onWebMode;
@@ -2503,8 +2612,8 @@ void setup() {
   lastFrameUs    = micros();
 
   Serial.println(F("\n========================================"));
-  Serial.println(F("  DeskBuddy v2.0-P8 - Ready! (60 FPS)"));
-  Serial.println(F("  Ascension + Bond Resonance + Cute Fix"));
+  Serial.println(F("  DeskBuddy v2.0-P9 - Ready! (60 FPS)"));
+  Serial.println(F("  Autonomous Life + Context Awareness"));
   Serial.println(F("========================================"));
 }
 
@@ -2542,13 +2651,16 @@ void loop() {
   TouchEvents  ev  = touch.update(nowMs);
   ButtonEvents btn = navBtn.update(nowMs);
 
-  // Device-First Physical Input Priority Tracking (always overrides incoming remote commands!)
+  // Device-First Physical Input Priority Tracking (always overrides incoming remote commands & autonomous acts!)
   physicalHeldNow = (ev.down || btn.down);
   if (physicalHeldNow || ev.tap || ev.selectHold || ev.exitHold || ev.hold800 ||
       btn.shortPress || btn.hold800) {
     lastPhysicalInputMs = nowMs;
+    life.onUserInterrupt(nowMs);
     personality.noteUserActivity(nowMs, appState == STATE_PET);
   }
+
+  life.update(buildLifeContext(nowMs), nowMs);
 
   switch (appState) {
     case STATE_PET:
@@ -2923,7 +3035,7 @@ void loop() {
       break;
 
     case STATE_SETTINGS_MENU: {
-      const uint8_t cnt = 5;
+      const uint8_t cnt = 6;
       if (ev.exitHold || btn.shortPress) { sound.play(SFX_MENU_BACK); enterState(STATE_MAIN_MENU, 17); break; }
       if (ev.tap)      { menuSel = (menuSel + 1) % cnt; sound.play(SFX_MENU_TICK); }
       if (ev.selectHold) {
@@ -2941,6 +3053,9 @@ void loop() {
           applyContrast();
           sound.play(SFX_MENU_SELECT);
         } else if (menuSel == 3) {
+          life.cycleMode(nowMs);
+          sound.play(SFX_MENU_SELECT);
+        } else if (menuSel == 4) {
           games.resetHighScores();
           sound.play(SFX_WIN);
         } else {

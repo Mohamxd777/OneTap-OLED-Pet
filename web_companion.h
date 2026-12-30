@@ -17,6 +17,7 @@
 #include "legacy/Legacy.h"
 #include "ghost/Ghost.h"
 #include "backup/Backup.h"
+#include "life/Life.h"
 #include "webui/WebUiAssets.h"
 #include "eyes.h"
 
@@ -59,6 +60,9 @@ public:
   static constexpr size_t GHOST_JSON_BUF_SIZE       = 1152;
   static constexpr size_t BACKUP_JSON_BUF_SIZE      = 640;
   static constexpr size_t EVO_JSON_BUF_SIZE         = 512;
+  static constexpr size_t LIFE_JSON_BUF_SIZE        = 768;
+
+  using LifeContextCb      = LifeMod::LifeContext (*)(uint32_t nowMs);
 
   using ModeCallback       = void (*)(const char* mode);
   using EmoCallback        = void (*)(uint8_t emo);
@@ -116,6 +120,7 @@ public:
   void setLegacy(LegacyMod::LegacyModule* legacy) { legacy_ = legacy; }
   void setGhost(GhostMod::GhostModule* ghost)     { ghost_  = ghost; }
   void setBackup(BackupMod::BackupModule* backup) { backup_ = backup; }
+  void setLife(LifeMod::LifeModule* life, LifeContextCb ctxCb) { life_ = life; lifeCtxCb_ = ctxCb; }
 
   int formatLegacyJson(char* buf, size_t cap) const {
     if (!legacy_) return snprintf(buf, cap, "{}");
@@ -135,6 +140,11 @@ public:
   int formatEvolutionJson(char* buf, size_t cap) const {
     if (!evolution_) return snprintf(buf, cap, "{}");
     return evolution_->formatEvolutionJson(buf, cap);
+  }
+
+  int formatLifeJson(char* buf, size_t cap) const {
+    if (!life_) return snprintf(buf, cap, "{}");
+    return life_->formatLifeJson(buf, cap, millis());
   }
 
   void begin(Lyrics::LyricsModule* lyrics, WifiMod::WifiManager* wifi,
@@ -246,6 +256,52 @@ public:
       char buf[LEGACY_JSON_BUF_SIZE];
       formatLegacyJson(buf, sizeof(buf));
       server_.send(200, "application/json", buf);
+    });
+
+    // Dedicated Phase 9 Autonomous Life endpoints (Device-First guarded!)
+    server_.on("/api/life", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      char buf[LIFE_JSON_BUF_SIZE];
+      formatLifeJson(buf, sizeof(buf));
+      server_.send(200, "application/json", buf);
+    });
+
+    server_.on("/api/life/cfg", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
+      if (!life_) { server_.send(500, "text/plain", "ERR"); return; }
+      if (server_.hasArg("m")) {
+        int32_t m = -1;
+        if (!parseStrictNonNegInt(server_.arg("m"), m) || !life_->setModeStrict(m, millis())) {
+          server_.send(400, "text/plain", "Invalid life mode (0=Paused, 1=Calm, 2=Lively)");
+          return;
+        }
+        server_.send(200, "text/plain", String("Autonomous Life -> ") + LifeMod::lifeModeName(life_->mode()));
+        return;
+      }
+      if (server_.hasArg("q")) {
+        int32_t q = -1;
+        if (!parseStrictNonNegInt(server_.arg("q"), q) || (q != 0 && q != 1)) {
+          server_.send(400, "text/plain", "Invalid quiet flag (0|1)");
+          return;
+        }
+        life_->setQuietAudio(q == 1);
+        server_.send(200, "text/plain", q == 1 ? "Autonomous Audio: Quiet" : "Autonomous Audio: Soft Chirps");
+        return;
+      }
+      server_.send(400, "text/plain", "Use m=0..2 or q=0|1");
+    });
+
+    server_.on("/api/life/nudge", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
+      if (!life_ || !lifeCtxCb_) { server_.send(500, "text/plain", "ERR"); return; }
+      uint32_t now = millis();
+      if (!life_->triggerSafeNudge(lifeCtxCb_(now), now, -1)) {
+        server_.send(409, "text/plain", "Autonomous Life guarded (paused, busy, or low battery)");
+        return;
+      }
+      server_.send(200, "text/plain", String("Autonomous Act -> ") + LifeMod::autoEventName(life_->activeKind()));
     });
 
     // Dedicated Phase 8 Evolution Ascension & Path endpoints (Device-First guarded!)
@@ -757,6 +813,8 @@ private:
   LegacyMod::LegacyModule*           legacy_      = nullptr;
   GhostMod::GhostModule*             ghost_       = nullptr;
   BackupMod::BackupModule*           backup_      = nullptr;
+  LifeMod::LifeModule*               life_        = nullptr;
+  LifeContextCb                      lifeCtxCb_   = nullptr;
   Hooks                              hooks_;
   bool                           started_           = false;
   bool                           mdnsStarted_       = false;

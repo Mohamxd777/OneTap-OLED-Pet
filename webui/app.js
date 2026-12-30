@@ -247,6 +247,7 @@ const S = {
   legacy: null,
   ghost: null,
   evo: null,
+  life: null,
   backup: null,
   animCards: [],
   animObs: null,
@@ -1842,6 +1843,47 @@ function renderAscension(){
   }
 }
 
+window.toggleLifeQuiet = function(){
+  const cur = !!(S.life && S.life.quiet);
+  cmd('/api/life/cfg?q=' + (cur ? 0 : 1));
+};
+
+function renderLife(){
+  const lf = S.life || {mode:2,modeName:'Lively',quiet:false,state:'CALM_IDLE',active:false,evt:'None',detail:'',nextSec:0,total:0,seenMask:0,lowBatt:false,hist:[]};
+  const st = lf.state || 'CALM_IDLE';
+  if ($('lifeStateBadge')) {
+    $('lifeStateBadge').textContent = st;
+    $('lifeStateBadge').className = 'badge ' + (st==='ACTIVE'?'cy':(st==='PAUSED'||st==='LOW_BATTERY'?'amber':(st==='USER_PRIORITY'?'vio':'mint')));
+  }
+  if ($('lifeModeBadge')) $('lifeModeBadge').textContent = lf.modeName || 'Lively';
+  if ($('btnLifeLively')) $('btnLifeLively').className = (lf.mode===2?'btn-mint ':'') + 'btn-sm';
+  if ($('btnLifeCalm'))   $('btnLifeCalm').className   = (lf.mode===1?'btn-mint ':'') + 'btn-sm';
+  if ($('btnLifeOff'))    $('btnLifeOff').className    = (lf.mode===0?'btn-amber ':'') + 'btn-sm';
+  if ($('btnLifeQuiet'))  $('btnLifeQuiet').textContent = lf.quiet ? 'Audio: Quiet' : 'Audio: Soft';
+
+  if ($('lifeStats')) {
+    let seen = 0, m = lf.seenMask || 0;
+    while (m) { m &= (m - 1); seen++; }
+    $('lifeStats').innerHTML = [
+      ['Current Act', lf.active ? (lf.evt || 'Active') : 'Calm Idle'],
+      ['Next Cycle', lf.mode === 0 ? 'Paused' : (lf.active ? 'Running' : ((lf.nextSec || 0) + 's'))],
+      ['Acts Today', lf.total || 0],
+      ['Variety Seen', seen + '/10']
+    ].map(x => `<div class="stat-tile"><div class="stat-n" style="font-size:13px">${x[1]}</div><div class="stat-l">${x[0]}</div></div>`).join('');
+  }
+  if ($('lifeSub')) {
+    $('lifeSub').textContent = lf.active && lf.detail
+      ? ('Now: ' + lf.evt + ' · "' + lf.detail + '" (yields instantly to GPIO4/GPIO5)')
+      : ('Context-aware companion behavior · Battery guard: ' + (lf.lowBatt ? 'LOW-POWER THROTTLED' : 'Normal') + '.');
+  }
+  if ($('lifeHist')) {
+    const h = lf.hist || [];
+    $('lifeHist').innerHTML = h.length
+      ? h.map(x => `<div class="life-item"><div class="msn-top"><span>${x.n}</span><span class="mono" style="font-size:10px">${x.ago}s ago</span></div><div class="sec-sub" style="margin:0">${x.d}</div></div>`).join('')
+      : '<div class="muted" style="font-size:11px">No autonomous events recorded yet — DeskBuddy acts naturally while idle on Home.</div>';
+  }
+}
+
 function renderLyrics(){
   const st = S.status || {};
   const cur = st.presetIdx ?? 0;
@@ -2112,15 +2154,16 @@ async function seqRefresh(all){
   try {
     const st = await fetchJson('/api/status');
     applyStatus(st);
-    if (all || (pollTick % 9 === 0)) applyCustom(await fetchJson('/api/custom'));
-    if (all || (pollTick % 9 === 1)) applyArcade(await fetchJson('/api/arcade'));
-    if (all || (pollTick % 9 === 2)) { S.boss = await fetchJson('/api/boss'); renderArcade(); renderProgression(); }
-    if (all || (pollTick % 9 === 3)) { S.world = await fetchJson('/api/world'); renderPersonalityAndWorld(); }
-    if (all || (pollTick % 9 === 4)) { S.prog = await fetchJson('/api/progression'); renderProgression(); }
-    if (all || (pollTick % 9 === 5)) { S.legacy = await fetchJson('/api/legacy'); renderLegacy(); }
-    if (all || (pollTick % 9 === 6)) { S.ghost = await fetchJson('/api/ghost'); if (S.arcadeTab === 'ghost') renderArcade(); }
-    if (all || (pollTick % 9 === 7)) { S.backup = await fetchJson('/api/backup/status'); renderBackup(); }
-    if (all || (pollTick % 9 === 8)) { S.evo = await fetchJson('/api/evolution'); renderAscension(); renderLegacy(); }
+    if (all || (pollTick % 10 === 0)) applyCustom(await fetchJson('/api/custom'));
+    if (all || (pollTick % 10 === 1)) applyArcade(await fetchJson('/api/arcade'));
+    if (all || (pollTick % 10 === 2)) { S.boss = await fetchJson('/api/boss'); renderArcade(); renderProgression(); }
+    if (all || (pollTick % 10 === 3)) { S.world = await fetchJson('/api/world'); renderPersonalityAndWorld(); }
+    if (all || (pollTick % 10 === 4)) { S.prog = await fetchJson('/api/progression'); renderProgression(); }
+    if (all || (pollTick % 10 === 5)) { S.legacy = await fetchJson('/api/legacy'); renderLegacy(); }
+    if (all || (pollTick % 10 === 6)) { S.ghost = await fetchJson('/api/ghost'); if (S.arcadeTab === 'ghost') renderArcade(); }
+    if (all || (pollTick % 10 === 7)) { S.backup = await fetchJson('/api/backup/status'); renderBackup(); }
+    if (all || (pollTick % 10 === 8)) { S.evo = await fetchJson('/api/evolution'); renderAscension(); renderLegacy(); }
+    if (all || (pollTick % 10 === 9)) { S.life = await fetchJson('/api/life'); renderLife(); }
     if (all) renderAnimGallery();
     pollTick++;
   } catch (e) {
@@ -2142,6 +2185,7 @@ renderStudio();
 renderPersonalityAndWorld();
 renderProgression();
 renderAscension();
+renderLife();
 renderLyrics();
 renderBackup();
 requestAnimationFrame(renderHeroCanvas);
@@ -2150,8 +2194,8 @@ requestAnimationFrame(renderHeroCanvas);
 if (window.__MOCK_DATA__) {
   const m = window.__MOCK_DATA__;
   applyStatus(m.status); applyCustom(m.custom); applyArcade(m.arcade);
-  S.boss = m.boss; S.world = m.world; S.prog = m.prog; S.legacy = m.legacy; S.ghost = m.ghost; S.backup = m.backup; S.evo = m.evo;
-  renderAnimGallery(); renderArcade(); renderPersonalityAndWorld(); renderProgression(); renderAscension(); renderLegacy(); renderBackup();
+  S.boss = m.boss; S.world = m.world; S.prog = m.prog; S.legacy = m.legacy; S.ghost = m.ghost; S.backup = m.backup; S.evo = m.evo; S.life = m.life;
+  renderAnimGallery(); renderArcade(); renderPersonalityAndWorld(); renderProgression(); renderAscension(); renderLegacy(); renderLife(); renderBackup();
 } else {
   seqRefresh(true);
   setInterval(() => seqRefresh(false), 5500);

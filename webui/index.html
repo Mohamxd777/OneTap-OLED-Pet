@@ -188,6 +188,26 @@
 
     <div id="worldGrid" class="grid-games"></div>
 
+    <!-- Autonomous Life Engine (Phase 9 — Scoped inside Remaining Features #sec-world) -->
+    <div class="panel life-box" id="lifePanel">
+      <div class="life-head">
+        <div>
+          <h3 style="margin:0">Autonomous Life <span id="lifeStateBadge" class="badge mint">CALM_IDLE</span> <span id="lifeModeBadge" class="badge cy">Lively</span></h3>
+          <div id="lifeSub" class="sec-sub">Context-aware independent companion behavior — physical GPIO4/GPIO5 input always has priority.</div>
+        </div>
+        <div class="actions-row">
+          <button id="btnLifeLively" class="btn-sm" onclick="cmd('/api/life/cfg?m=2')">Lively</button>
+          <button id="btnLifeCalm" class="btn-sm" onclick="cmd('/api/life/cfg?m=1')">Calm</button>
+          <button id="btnLifeOff" class="btn-sm" onclick="cmd('/api/life/cfg?m=0')">Pause</button>
+          <button id="btnLifeQuiet" class="btn-sm" onclick="toggleLifeQuiet()">Audio: Soft</button>
+          <button class="btn-pri btn-sm" onclick="cmd('/api/life/nudge')">Nudge</button>
+        </div>
+      </div>
+      <div id="lifeStats" class="life-stats"></div>
+      <div class="meta-k">Recent Autonomous Events (Real Device History)</div>
+      <div id="lifeHist" class="life-hist"></div>
+    </div>
+
     <!-- Living Legacy: Bond System, Living Museum & Story Chapters (Scoped inside Remaining Features) -->
     <div class="panel leg-box" id="legacyPanel">
       <div class="leg-head">

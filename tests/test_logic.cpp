@@ -26,6 +26,7 @@
 #include "../backup/BackupTypes.h"
 #include "../evolution/EvolutionTypes.h"
 #include "../legacy/LegacyTypes.h"
+#include "../life/LifeTypes.h"
 
 namespace {
 
@@ -297,6 +298,56 @@ void testPhase8AscensionAndResonance() {
          "Migrated LegacyBlob checksum is valid");
 }
 
+// ----------------------------------------------------------------------------
+// 6. Phase 9: Autonomous Life Guards, Cooldowns, Personality & Rollover Safety
+// ----------------------------------------------------------------------------
+void testPhase9AutonomousLife() {
+  std::printf("\n--- Suite 6: Phase 9 Autonomous Life Engine ---\n");
+
+  LifeMod::LifeContext ctx{};
+  ctx.inPetHome = true;
+
+  // Non-intrusive safety guards
+  expect(LifeMod::evaluateGuardState(LifeMod::LIFE_OFF, ctx) == LifeMod::LSTATE_PAUSED,
+         "Paused mode blocks autonomous activity");
+
+  ctx.userInputActive = true;
+  expect(LifeMod::evaluateGuardState(LifeMod::LIFE_LIVELY, ctx) == LifeMod::LSTATE_BUSY_GUARD,
+         "Physical user input takes immediate priority");
+  ctx.userInputActive = false;
+
+  ctx.inGameOrBoss = true;
+  expect(LifeMod::evaluateGuardState(LifeMod::LIFE_LIVELY, ctx) == LifeMod::LSTATE_BUSY_GUARD,
+         "Active game/boss blocks autonomous activity");
+  ctx.inGameOrBoss = false;
+
+  ctx.lowBattery = true;
+  expect(LifeMod::evaluateGuardState(LifeMod::LIFE_LIVELY, ctx) == LifeMod::LSTATE_LOW_POWER,
+         "Low battery enters LOW_BATTERY guard");
+  LifeMod::AutoEventKind lowEvt = LifeMod::chooseAutonomousEvent(ctx, LifeMod::AEVT_LOOK_AROUND, 1);
+  expect(lowEvt == LifeMod::AEVT_CALM_SETTLE, "Low battery restricts to calm lightweight behavior");
+  uint32_t lowCd = LifeMod::computeCooldownMs(LifeMod::LIFE_LIVELY, ctx);
+  ctx.lowBattery = false;
+  uint32_t normCd = LifeMod::computeCooldownMs(LifeMod::LIFE_LIVELY, ctx);
+  expect(lowCd >= normCd * 2, "Low battery throttles cooldown >= 2x");
+
+  // Higher Evolution & Bond do NOT artificially speed up cadence!
+  LifeMod::LifeContext highCtx = ctx;
+  highCtx.ascRank = 5; highCtx.resonanceRank = 5;
+  expect(LifeMod::computeCooldownMs(LifeMod::LIFE_LIVELY, highCtx) == normCd,
+         "High Evolution/Resonance does not spam higher frequency");
+
+  // Personality influences chosen event & anti-repeat works
+  LifeMod::LifeContext compCtx = ctx; compCtx.personality = 3; // Competitive
+  LifeMod::AutoEventKind eComp = LifeMod::chooseAutonomousEvent(compCtx, LifeMod::AEVT_CALM_SETTLE, 0);
+  expect(eComp == LifeMod::AEVT_ARCADE_HYPE, "Competitive personality favors Arcade Hype");
+  LifeMod::AutoEventKind eNext = LifeMod::chooseAutonomousEvent(compCtx, eComp, 0);
+  expect(eNext != eComp, "Anti-repeat prevents identical back-to-back autonomous events");
+
+  // Rollover-safe uint32_t elapsed math across 0xFFFFFFFF -> 0x00000000
+  expect(LifeMod::elapsedMs(100UL, 0xFFFFFFF0UL) == 116UL, "Rollover-safe uint32_t elapsedMs works");
+}
+
 } // namespace
 
 int main() {
@@ -309,6 +360,7 @@ int main() {
   testBondAndLegacyInvariants();
   testGhostRivalLogic();
   testPhase8AscensionAndResonance();
+  testPhase9AutonomousLife();
 
   std::printf("\n============================================================\n");
   std::printf("  Unit Test Result: %d passed, %d failed\n", g_pass, g_fail);

@@ -347,6 +347,17 @@ button:disabled{opacity:.42;cursor:not-allowed;transform:none}
   .asc-paths,.asc-mlist,.res-syn-grid{grid-template-columns:1fr}
 }
 
+/* ===== PHASE 9 SCOPED AUTONOMOUS LIFE (.life-*) ===== */
+.life-box{margin-top:12px;display:flex;flex-direction:column;gap:9px}
+.life-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.life-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.life-hist{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.life-item{background:rgba(8,14,26,.82);border:1px solid var(--line);border-radius:10px;padding:7px 9px;display:flex;flex-direction:column;gap:2px}
+@media (max-width:520px){
+  .life-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .life-hist{grid-template-columns:1fr}
+}
+
 /* ===== MODAL (GAME DETAIL) ===== */
 .modal-bg{
   position:fixed;inset:0;z-index:70;background:rgba(3,7,14,.78);backdrop-filter:blur(8px);

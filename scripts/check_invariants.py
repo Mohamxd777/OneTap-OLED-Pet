@@ -134,6 +134,7 @@ def main():
             "sec-arcade",
             "sec-studio",
             "sec-world",
+            "lifePanel",
             "sec-progress",
             "ascPanel",
             "sec-dj",
