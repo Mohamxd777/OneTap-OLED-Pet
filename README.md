@@ -10,7 +10,7 @@ An ultra-responsive, **60 FPS** interactive OLED desk companion built for the **
 - **14 Animated Expressions** (`eyes.h`): Normal, Happy, Love/Cuddle, Annoyed, Angry, Sad, Surprised, Sleepy, Suspicious, Dizzy, Wink, Starry, Cool, Shy — with organic blinking, gaze tracking, and touch/cuddle reactions.
 - **28 Procedural Cute Scenes**: Reading, Workout, Coffee, Music Vibe, Night Sleep, Gamer, Hacker, Chef, Pizza, Rainy Cozy, Sunny Beach, Space Rocket, Heartbeat, Zen Meditate, Party, Spooky Ghost, Power Charge, DJ Party, Vinyl Scratch, EQ Wave, Laser Pulse, Cassette Spin, Retro Scope, Dancing Robot, Neon City, Ocean Wave, Shooting Stars, and Retro Game.
 - **8 Original Pixel-Art Animal Scenes** (`animals/`): Handcrafted 1-bit `PROGMEM` sprites (Penguin, Cat, Dog, Rabbit, Duck, Fox, Owl, Bear) led by the signature **Penguin Winter Scene** (DeskBuddy wrapped in a woven winter scarf watching penguins slide, slip, and play in snowfall).
-- **Customization Studio** (`customization/`): 5 Themes (`Classic`, `Winter Ice`, `Forest`, `Space`, `Retro`), 6 Accessories (`None`, `Winter Scarf`, `Winter Beanie`, `Shades`, `DJ Phones`, `Elite Crown`), 5 Eye Styles (`Classic`, `Sparkle`, `Cozy`, `Cyber`, `Royal`), Idle Mix/Frequency controls, and 6 rare local Secret Events.
+- **Customization & Identity Studio** (`customization/`): 6 Curated Identity Presets (`Cozy`, `Playful`, `Explorer`, `Champion`, `Dreamer`, `Celestial`) + custom override, 12 Structured Expressions, 6 Greeting Styles, 3 Reaction Intensities, 6 Ambient Visual Effects, 8 Favorite Idle Animations, 5 Themes, 6 Accessories, 5 Eye Styles, and 6 rare local Secret Events.
 
 ### Arcade Center, Boss Battles & Championships
 - **11 Solo 1P Games** (`games.h`): Flappy Bird, Chrome Dino, Ping Pong 1P, Snake, Breakout, Space Blaster, Meteor Dodge, Reaction Test, DJ Beat Drop, Tennis 1P, and Memory Sequence (with NVS high scores).
@@ -18,17 +18,21 @@ An ultra-responsive, **60 FPS** interactive OLED desk companion built for the **
 - **3 Multi-Phase Boss Battles** (`boss/`): *Glitch Bug* (60 HP), *Frost Golem* (90 HP), and *Mega DJ Bot* (120 HP) with strike/parry mechanics, combo tracking, and unlockable *Desk Legend* ending.
 - **Arcade Championships & Modifiers** (`arcade/`): 1P 3-Round Cup, 1P 5-Round Grand Prix, 2P 3-Round Versus Cup, and 3-Boss Rush Gauntlet with calibrated cross-game scoring, 7 compatible modifiers (`Classic`, `Speed Rush`, `Reverse Ctrl`, `One-Life`, `Random Diff`, `Survival`, `Boss Rush`), separate modified-mode records, and an unlockable 5-page **Secret Developer Vault**.
 
-### Evolution, Personality AI & Living World
-- **Evolution Progression** (`evolution/`): Earn XP from games, focus sessions, discoveries, and achievements to evolve from **Baby Bot → Buddy Bot → Elite Bot**.
+### Evolution, Bond, Autonomous Life & Living World
+- **Evolution Ascension & Paths** (`evolution/`): Earn XP from games, focus sessions, discoveries, and achievements to evolve from **Baby Bot → Buddy Bot → Elite Bot**, then ascend through 5 post-max ranks (**Awakened → Enhanced → Transcendent → Celestial → Eternal**) with 4 specialization paths (`Guardian`, `Explorer`, `Champion`, `Dreamer`).
+- **Living Legacy & Bond Resonance** (`legacy/`): 5-level Bond progression extending into **Bond Resonance** tiers, 14-exhibit Living Museum, and 5 interactive Story Chapters.
+- **Autonomous Life Engine** (`life/`): Non-blocking, context-aware idle behavior (10 actions driven by Personality, Evolution, Bond, Living World, and Battery) with instant physical-input priority and strict buzzer restraint.
 - **4 On-Device Personalities & Memory** (`personality/`): `Playful`, `Focused`, `Sleepy`, and `Competitive` with 100% local NVS memory (recent games/bosses, session streaks, organic behavioral traits, and rarity-tiered reactions — zero cloud dependency).
-- **5-Area Living World** (`world/`): *Cozy Meadow*, *Penguin Glacier*, *Whisper Woods*, *Neon DJ Plaza*, and *Starlight Peak* with unlockable areas, animated weather, interactive residents, and 5 hidden discoveries.
-- **14 Achievements & 3 Daily Missions** (`progression/`): Persistent idempotent unlocks and daily mission rotation stored in isolated NVS namespaces with rate-limited debounced writes.
+- **5-Area Living World & Dynamic Events** (`world/`): *Cozy Meadow*, *Penguin Glacier*, *Whisper Woods*, *Neon DJ Plaza*, and *Starlight Peak* with unlockable areas, animated weather, 5 hidden discoveries, and 15 area-specific temporary World Events across 5 rarities.
+- **14 Achievements (56 Mastery Tiers) & Daily Missions** (`progression/`): Bronze/Silver/Gold/Platinum mastery tiers across 14 achievements + 3 daily missions stored in isolated NVS namespaces with rate-limited debounced writes.
+- **Personal Ghost Rival** (`ghost/`): Compete against your own best pace curves across 9 compatible 1P games with separate Ghost records.
 
-### Audio, Lyrics DJ, Connectivity & Desk Utilities
+### Audio, Smart Desk, Diagnostics, Connectivity & Utilities
 - **Local PROGMEM Lyrics DJ** (`lyrics/`): 8 built-in synced `.lrc` tracks with Arabic RTL glyph shaping + English LTR rendering, smooth Morph/Slide/Fade transitions, BPM sync, and a Circular Audio Visualizer with an animated DJ DeskBuddy.
-- **BLE HID Media Control** (`music.h`): Controls phone music playback (Play/Pause, Next, Previous, Volume Up/Down) via Bluetooth Low Energy Consumer Control (`Mini Agent`) simultaneously alongside Wi-Fi.
+- **Smart Desk Mode & BLE HID Media Control** (`smartdesk/`, `music.h`): 4 configurable Desk Profiles (`Work`, `Study`, `Gaming`, `Relax`) + all 6 valid BLE Consumer Control HID actions (Play/Pause, Next, Previous, Volume Up, Volume Down, Mute) simultaneously alongside Wi-Fi.
+- **Hardware Health & Diagnostics** (`diagnostics/`): Honest 5-state health classifier (`Unknown` / `Healthy` / `Attention` / `Warning` / `Critical`), live heap/Flash/uptime/I2C/Wi-Fi/BLE/ADC telemetry, safe hardware self-tests, and a bounded 8-entry anti-flood error history.
 - **Non-Blocking Wi-Fi Manager & Captive Portal** (`wifi/`): Async 2.4 GHz scanning, multi-network NVS failover (`wifi_cfg`), exponential backoff, and an automatic phone-friendly AP portal (`/wifi`) — passwords are never logged or exposed.
-- **Visual-First WebUI Companion** (`webui/`, `web_companion.h`): Single-request gzipped `PROGMEM` web app (`http://miniagent.local`) featuring a live 128×64 OLED canvas mirror, visual Animation & Arcade galleries, Customization Studio with Preview-vs-Apply, real NVS stats, and HTTP `409 Conflict` physical-input priority protection.
+- **Visual-First WebUI Companion** (`webui/`, `web_companion.h`): Single-request gzipped `PROGMEM` web app (`http://miniagent.local`, `52.5 KB` gzipped / `0 B` SRAM) featuring a crisp 128×64 OLED canvas mirror, 50 visual animation thumbnails (all 28 Cute Scenes verified against `eyes.h`), Visual Arcade Center, Identity & Customization Studio, Living World Events, Autonomous Life, Evolution Ascension & 56-tier Mastery, Smart Desk Mode, Hardware Diagnostics, Save & Restore Center, and HTTP `409 Conflict` physical-input priority protection.
 - **Smart Battery Subsystem** (`battery/`): Filtered ADC LiPo sensing, expressive DJ charging/low-battery OLED animations, and graceful heavy-task pause before critical shutdown.
 - **Desk Utilities** (`apps.h`): NTP-synced Desk Clock, Pomodoro 25-min Focus Timer, Stopwatch, Daily Motivational Quotes, and 6 Fun Tools (3D Starfield, Matrix Rain, Breathing Zen, Jukebox EQ, Pixel Art Gallery, Tap Tempo BPM).
 
@@ -117,11 +121,12 @@ Once connected to Wi-Fi, open **`http://miniagent.local`** (or the device IP sho
 - **Device-First Priority:** While physical input is active or a protected game is running, non-game remote endpoints return **HTTP `409 Conflict`** so browser clicks never hijack physical gameplay.
 - **Core Endpoints:**
   - `GET /` — Gzipped `PROGMEM` visual companion UI (`Content-Encoding: gzip`)
-  - `GET /api/status`, `/api/custom`, `/api/arcade`, `/api/boss`, `/api/world`, `/api/progression` — Fixed-buffer JSON telemetry (zero heap churn)
+  - `GET /api/status`, `/api/custom`, `/api/arcade`, `/api/boss`, `/api/world`, `/api/world/events`, `/api/life`, `/api/progression`, `/api/desk`, `/api/diag`, `/api/backup/status` — Fixed-buffer JSON telemetry (zero heap churn)
   - `GET /api/emo?e=0..13`, `/api/scene?s=1..28`, `/api/animal?i=0..7`, `/api/mode?m=...` — Live expressions, scenes & modes
   - `GET /api/game?m=1p|2p&i=...`, `/api/game/ctrl?a=pause|resume|restart|exit`, `/api/boss/start?i=0..2` — Arcade & Boss controls
-  - `GET /api/arcade/start?f=1..4`, `/api/arcade/mod?m=0..6` — Championships & Modifiers
-  - `GET /api/custom/set?...`, `/api/personality?p=0..3`, `/api/world/visit?a=0..4`, `/api/sample?i=0..7|nav=next|prev|rand`
+  - `GET /api/arcade/start?f=1..4`, `/api/arcade/mod?m=0..6`, `/api/ghost` — Championships, Modifiers & Ghost Rival
+  - `GET /api/custom/set?...`, `/api/personality?p=0..3`, `/api/world/visit?a=0..4`, `/api/world/event/roll`, `/api/sample?i=0..7|nav=next|prev|rand`
+  - `GET /api/desk/profile?p=0..3`, `/api/desk/media?a=0..5`, `/api/diag/run` — Smart Desk & Safe Hardware Diagnostics
   - `GET /wifi`, `/api/wifi/*` — Captive portal & network management
 
 ---
@@ -140,27 +145,31 @@ web_companion.h        # Local HTTP server, mDNS recovery, fixed-buffer JSON & 4
 webui/                 # Visual-first HTML/CSS/JS source, sprite extractor & gzipped PROGMEM header
 animals/               # 21 1-bit PROGMEM animal sprites & 8 scenes (incl. Penguin Winter)
 arcade/                # Championships, 7 compatible modifiers & 5-page Secret Developer Vault
-backup/                # Phase 7 local Save & Restore Center (DB_BAK v1, FNV-1a CRC, GPIO4 confirm)
+backup/                # Local Save & Restore Center (DB_BAK v1, FNV-1a CRC, GPIO4 confirm)
 battery/               # Filtered LiPo ADC telemetry, DJ charging/low animations & fail-safes
 boss/                  # 3-Boss Arena combat engine & NVS records
-customization/         # Themes, accessories, eye styles, idle preferences & 6 secret events
-evolution/             # Baby/Buddy/Elite stages, XP leveling & debounced NVS persistence
-ghost/                 # Phase 6 Personal Ghost Rival (9 compatible 1P games, 2.5s pace curves)
-legacy/                # Phase 5 Living Legacy (5-level Bond, 14-exhibit Museum, 5 Story Chapters)
+customization/         # Identity Studio (6 presets, 12 expressions, ambient FX) + themes/accessories
+diagnostics/           # Hardware Health & Diagnostics engine, safe self-tests & 8-slot error log
+evolution/             # Baby/Buddy/Elite + 5 Ascension ranks & 4 specialization paths
+ghost/                 # Personal Ghost Rival (9 compatible 1P games, 2.5s pace curves)
+legacy/                # Living Legacy (5-level Bond + Resonance, 14-exhibit Museum, 5 Story Chapters)
+life/                  # Autonomous Life context-aware idle engine (10 behaviors, buzzer restraint)
 lyrics/                # Local 8-song PROGMEM LRC parser, Arabic RTL shaper & Circular DJ Visualizer
 personality/           # 4 local personalities, NVS habit memory & rarity-tiered reactions
 progression/           # 14 4-tier Mastery achievements (56 tiers) & 3 daily missions (v4->v5 NVS)
+smartdesk/             # Smart Desk Mode (4 profiles, 6 BLE Consumer Control actions, OLED hub)
 wifi/                  # Async 2.4 GHz scanner, multi-SSID NVS failover & AP captive portal
-world/                 # 5-area Living World map, weather & hidden discoveries
-scripts/               # CI hardware invariant, asset sync & secret-leak checker
-tests/                 # Host-compiled C++17 regression logic test suite
+world/                 # 5-area Living World map, weather, secrets & 15 dynamic World Events
+scripts/               # CI hardware invariant, asset sync & secret-leak checker (43 checks)
+tests/                 # Host-compiled C++17 regression logic test suite (10 suites, 139 tests)
 .github/workflows/     # Automated ESP32-C3 Core 4.0.0 CI Regression Lab
 ```
 
-**Measured ESP32-C3 SuperMini Footprint (`v2.0-P7`):**
-- **Flash:** `1,869,953 / 3,145,728 B` (**59%** of `huge_app`)
-- **Static SRAM:** `54,776 / 327,680 B` (**16%**)
-- **Live Runtime Heap (Wi-Fi STA + mDNS + BLE simultaneous):** `~46.8 KB` free heap, `34.8 KB` max contiguous block
+**Measured ESP32-C3 SuperMini Footprint (`v1.8.0` / `v2.0-P14`):**
+- **Flash:** `1,952,875 / 3,145,728 B` (**62%** of `huge_app`)
+- **Static SRAM:** `56,080 / 327,680 B` (**17%**)
+- **Gzipped PROGMEM WebUI:** `52,462 B` (`199,132 B` raw, `0 B` SRAM)
+- **Live Runtime Heap (Wi-Fi STA + mDNS + BLE simultaneous):** `~43.3 KB` free heap, `29.7 KB` max contiguous block
 - **Rendering:** Non-blocking 60 FPS OLED loop with zero render-loop heap allocations and zero NVS writes inside render paths.
 
 ---
@@ -169,8 +178,8 @@ tests/                 # Host-compiled C++17 regression logic test suite
 
 - **Local Progression Backups:** Export/inspect/validate/stage all 10 progression sections (`DB_BAK v1`, `ESP32C3_V2`) directly from the WebUI **Save & Restore Center** (`#sec-dj`). Wi-Fi credentials (`wifi_cfg`) and `secrets.h` are never exported. Restores require double-checksum validation and **non-bypassable physical `GPIO4` hold confirmation** on the OLED, automatically creating a pre-restore Safety Snapshot (`bak_safe`).
 - **Automated CI (`.github/workflows/deskbuddy-ci.yml`):** Every push/PR to `main` runs:
-  1. `python3 scripts/check_invariants.py` (exact GPIO lock, BLE Consumer Control, `WIFI_POWER_8_5dBm`, Core `4.0.0` pin, `WebUiAssets.h` sync, zero secret leaks).
-  2. `g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/test_logic.cpp` (Backup codec/CRC, 4-tier achievements & migration, Bond/Legacy, Ghost Rival).
+  1. `python3 scripts/check_invariants.py` (43 checks: exact GPIO lock, BLE Consumer Control, `WIFI_POWER_8_5dBm`, Core `4.0.0` pin, `WebUiAssets.h` sync, homepage section invariants, zero secret leaks).
+  2. `g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/test_logic.cpp` (10 suites / 139 tests covering Backup codec/CRC, 4-tier achievements & migration, Bond/Legacy, Ghost Rival, Ascension/Resonance, Autonomous Life, World Events, Identity Studio, Hardware Diagnostics, and Smart Desk).
   3. Full `arduino-cli` ESP32-C3 Core `4.0.0` build enforcing Flash ≤ 70% and SRAM ≤ 25%.
 
 ---
