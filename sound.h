@@ -105,7 +105,8 @@ public:
     if (muted_) stop();
   }
 
-  bool isMuted() const { return muted_; }
+  bool isMuted() const  { return muted_; }
+  bool isActive() const { return active_; }
 
   void stop() {
     noTone(PIN_BUZZER);

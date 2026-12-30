@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "../evolution/EvolutionTypes.h"
+#include "FormsTypes.h"
 
 // ============================================================================
 // customization/CustomizationTypes.h
@@ -41,26 +42,39 @@ inline EvolutionMod::EvolutionStage requiredStageForEye(EyeStyle e) {
   return EvolutionMod::EVO_BABY;
 }
 
-// --- 2. Accessories (PRESERVED) ---
+// --- 2. Accessories (6 Original Preserved + 6 Phase 17 Expanded = 12 Total!) ---
 enum AccessoryId : uint8_t {
-  ACC_NONE         = 0, // Clean face (Baby+)
-  ACC_WINTER_SCARF = 1, // Cozy knitted winter scarf w/ fluttering fringe (Baby+)
-  ACC_BEANIE       = 2, // Warm knitted beanie hat w/ pom-pom (Baby+)
-  ACC_SHADES       = 3, // Sleek pixel sunglasses (Baby+)
-  ACC_HEADPHONES   = 4, // DJ headphones (Buddy+)
-  ACC_CROWN        = 5, // Gleaming Elite crown (Elite+)
-  ACC_COUNT        = 6
+  ACC_NONE            = 0,  // Clean face (Baby+)
+  ACC_WINTER_SCARF    = 1,  // Cozy knitted winter scarf w/ fluttering fringe (Baby+)
+  ACC_BEANIE          = 2,  // Warm knitted beanie hat w/ pom-pom (Baby+)
+  ACC_SHADES          = 3,  // Sleek pixel sunglasses (Baby+)
+  ACC_HEADPHONES      = 4,  // DJ headphones (Buddy+)
+  ACC_CROWN           = 5,  // Gleaming Elite crown (Elite+)
+  // Phase 17 Additions (zero duplicates with existing 0..5!)
+  ACC_WIZARD_HAT      = 6,  // Pointed wizard hat w/ expression-reactive star (3 World Sec or Buddy+)
+  ACC_ANGEL_HALO      = 7,  // Floating bobbing halo w/ love/happy glow (Bond Lv3+)
+  ACC_DEVIL_HORNS     = 8,  // Curved horns w/ playful angry/wink twitch (1+ Boss)
+  ACC_FLOWER_CROWN    = 9,  // 3-blossom pixel garland w/ blooming center (1 World Sec or Winter Brz)
+  ACC_SPACE_HELMET    = 10, // Rounded visor rim + blinking comm antenna (1 Secret Dim or Elite)
+  ACC_BUTTERFLY_WINGS = 11, // Animated outer-edge wings (5+ Ach or Bond Lv4+)
+  ACC_COUNT           = 12
 };
 
 inline const char* accessoryName(AccessoryId a) {
   switch (a) {
-    case ACC_NONE:         return "None";
-    case ACC_WINTER_SCARF: return "Winter Scarf";
-    case ACC_BEANIE:       return "Winter Beanie";
-    case ACC_SHADES:       return "Shades";
-    case ACC_HEADPHONES:   return "DJ Phones";
-    case ACC_CROWN:        return "Elite Crown";
-    default:               return "None";
+    case ACC_NONE:            return "None";
+    case ACC_WINTER_SCARF:    return "Winter Scarf";
+    case ACC_BEANIE:          return "Winter Beanie";
+    case ACC_SHADES:          return "Shades";
+    case ACC_HEADPHONES:      return "DJ Phones";
+    case ACC_CROWN:           return "Elite Crown";
+    case ACC_WIZARD_HAT:      return "Wizard Hat";
+    case ACC_ANGEL_HALO:      return "Angel Halo";
+    case ACC_DEVIL_HORNS:     return "Devil Horns";
+    case ACC_FLOWER_CROWN:    return "Flower Crown";
+    case ACC_SPACE_HELMET:    return "Space Helmet";
+    case ACC_BUTTERFLY_WINGS: return "Butterfly Wings";
+    default:                  return "None";
   }
 }
 
@@ -68,6 +82,54 @@ inline EvolutionMod::EvolutionStage requiredStageForAccessory(AccessoryId a) {
   if (a == ACC_CROWN)      return EvolutionMod::EVO_ELITE;
   if (a == ACC_HEADPHONES) return EvolutionMod::EVO_BUDDY;
   return EvolutionMod::EVO_BABY;
+}
+
+// Phase 17 Challenge/Discovery unlock rule for all 12 accessories (preserves 0..5 unchanged!)
+inline bool isAccessoryUnlockedForContext(AccessoryId a, const FormUnlockContext& c) {
+  switch (a) {
+    case ACC_NONE: case ACC_WINTER_SCARF: case ACC_BEANIE: case ACC_SHADES:
+      return true;
+    case ACC_HEADPHONES:      return c.evoStage >= (uint8_t)EvolutionMod::EVO_BUDDY;
+    case ACC_CROWN:           return c.evoStage >= (uint8_t)EvolutionMod::EVO_ELITE;
+    case ACC_WIZARD_HAT:      return (c.worldSecrets >= 3U) || (c.evoStage >= (uint8_t)EvolutionMod::EVO_BUDDY);
+    case ACC_ANGEL_HALO:      return (c.bondLevel >= 2U);
+    case ACC_DEVIL_HORNS:     return (c.bossesCleared >= 1U);
+    case ACC_FLOWER_CROWN:    return (c.worldSecrets >= 1U) || (c.winterAchTier >= 1U);
+    case ACC_SPACE_HELMET:    return (c.dimsDiscovered >= 1U) || (c.evoStage >= (uint8_t)EvolutionMod::EVO_ELITE);
+    case ACC_BUTTERFLY_WINGS: return (c.achCount >= 5U) || (c.bondLevel >= 3U);
+    default:                  return false;
+  }
+}
+
+// Strict monochrome OLED bounding boxes for all 12 accessories (verified inside [0..127] x [0..63])
+inline OledRectBounds accessoryOledBounds(AccessoryId a) {
+  switch (a) {
+    case ACC_WINTER_SCARF:    return { 16, 41, 112, 63 };
+    case ACC_BEANIE:          return { 28,  0,  99, 10 };
+    case ACC_SHADES:          return { 16, 17, 112, 32 };
+    case ACC_HEADPHONES:      return {  4,  2, 123, 41 };
+    case ACC_CROWN:           return { 48,  0,  79, 12 };
+    case ACC_WIZARD_HAT:      return { 40,  0,  88, 11 };
+    case ACC_ANGEL_HALO:      return { 48,  0,  80,  7 };
+    case ACC_DEVIL_HORNS:     return { 26,  1, 101, 11 };
+    case ACC_FLOWER_CROWN:    return { 34,  0,  94,  9 };
+    case ACC_SPACE_HELMET:    return {  4,  0, 123, 52 };
+    case ACC_BUTTERFLY_WINGS: return {  1, 20, 126, 45 };
+    default:                  return {  0,  0,   0,  0 };
+  }
+}
+
+// Form + Accessory visual compatibility rule:
+// Butterfly Wings and Apex Champion both ornament outer edges (x=1..13 & 114..126),
+// so resolveEffectiveAccessory() falls back safely without erasing user's saved accessory!
+inline bool isAccessoryCompatibleWithForm(AccessoryId a, AlternateFormId f) {
+  if (a == ACC_BUTTERFLY_WINGS && f == FORM_CHAMPION) return false;
+  return true;
+}
+
+inline AccessoryId resolveEffectiveAccessory(AccessoryId a, AlternateFormId f) {
+  if ((uint8_t)a >= ACC_COUNT) return ACC_NONE;
+  return isAccessoryCompatibleWithForm(a, f) ? a : ACC_NONE;
 }
 
 // --- 3. Themes (PRESERVED) ---

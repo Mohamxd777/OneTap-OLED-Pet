@@ -23,7 +23,7 @@ namespace CustomMod {
 
 class CustomizationUI {
 public:
-  static constexpr uint8_t ROW_COUNT = 13;
+  static constexpr uint8_t ROW_COUNT = 15;
 
   void begin(CustomizationModule* mod, SoundEngine* sfx, EyeEngine* eyes = nullptr) {
     mod_  = mod;
@@ -55,19 +55,21 @@ public:
     if (ev.selectHold) {
       // Only sets dirty flag in RAM — ZERO NVS writes inside render/UI loop!
       switch (sel_) {
-        case 0:  mod_->cyclePreset(nowMs);        triggerPreview(nowMs, identityPresetName(mod_->presetId())); break;
-        case 1:  mod_->cycleExpression(nowMs);    triggerPreview(nowMs, expressionName(mod_->preferredExpression())); break;
-        case 2:  mod_->cycleTheme(nowMs);         break;
-        case 3:  mod_->cycleAccessory(nowMs);     break;
-        case 4:  mod_->cycleEyeStyle(nowMs);      break;
-        case 5:  mod_->cycleAmbient(nowMs);       break;
-        case 6:  mod_->cycleGreeting(nowMs);      break;
-        case 7:  mod_->cycleIntensity(nowMs);     break;
-        case 8:  mod_->cycleFavoriteIdle(nowMs);  break;
-        case 9:  mod_->setAnimalsEnabled(!mod_->animalsEnabled(), nowMs); break;
-        case 10: mod_->setSecretEventsEnabled(!mod_->secretEventsEnabled(), nowMs); break;
-        case 11: mod_->cycleIdleCategory(nowMs);  break;
-        case 12: mod_->cycleAnimFreq(nowMs);      break;
+        case 0:  mod_->cycleForm(nowMs);          triggerPreview(nowMs, formName(mod_->activeForm())); break;
+        case 1:  mod_->cyclePreset(nowMs);        triggerPreview(nowMs, identityPresetName(mod_->presetId())); break;
+        case 2:  mod_->cycleExpression(nowMs);    triggerPreview(nowMs, expressionName(mod_->preferredExpression())); break;
+        case 3:  mod_->cycleTheme(nowMs);         break;
+        case 4:  mod_->cycleAccessory(nowMs);     triggerPreview(nowMs, accessoryName(mod_->accessory())); break;
+        case 5:  mod_->setRareAccessoryVariant(!mod_->rareAccessoryVariant(), nowMs); break;
+        case 6:  mod_->cycleEyeStyle(nowMs);      break;
+        case 7:  mod_->cycleAmbient(nowMs);       break;
+        case 8:  mod_->cycleGreeting(nowMs);      break;
+        case 9:  mod_->cycleIntensity(nowMs);     break;
+        case 10: mod_->cycleFavoriteIdle(nowMs);  break;
+        case 11: mod_->setAnimalsEnabled(!mod_->animalsEnabled(), nowMs); break;
+        case 12: mod_->setSecretEventsEnabled(!mod_->secretEventsEnabled(), nowMs); break;
+        case 13: mod_->cycleIdleCategory(nowMs);  break;
+        case 14: mod_->cycleAnimFreq(nowMs);      break;
         default: break;
       }
       if (sfx_) sfx_->play(SFX_MENU_SELECT);
@@ -112,7 +114,7 @@ private:
   void renderPreview(Adafruit_SSD1306& oled, uint32_t nowMs) {
     eyes_->update(0.016f, nowMs);
     eyes_->draw(oled, nowMs, 0.0f, false);
-    mod_->renderHomeOverlays(oled, true, nowMs);
+    mod_->renderHomeOverlays(oled, true, nowMs, (uint8_t)eyes_->getEmotion());
     oled.fillRect(0, 53, 128, 11, SSD1306_BLACK);
     oled.drawFastHLine(0, 53, 128, SSD1306_WHITE);
     oled.setTextSize(1);
@@ -149,19 +151,21 @@ private:
 
       oled.setCursor(4, y);
       switch (idx) {
-        case 0:  oled.print(F("Preset: ")); oled.print(identityPresetName(mod_->presetId())); break;
-        case 1:  oled.print(F("Expr: "));   oled.print(expressionName(mod_->preferredExpression())); break;
-        case 2:  oled.print(F("Thm: "));    oled.print(themeName(mod_->theme())); break;
-        case 3:  oled.print(F("Acc: "));    oled.print(accessoryName(mod_->accessory())); break;
-        case 4:  oled.print(F("Eye: "));    oled.print(eyeStyleName(mod_->eyeStyle())); break;
-        case 5:  oled.print(F("FX: "));     oled.print(ambientEffectName(mod_->ambientEffect())); break;
-        case 6:  oled.print(F("Greet: "));  oled.print(greetingStyleName(mod_->greetingStyle())); break;
-        case 7:  oled.print(F("React: "));  oled.print(reactionIntensityName(mod_->reactionIntensity())); break;
-        case 8:  oled.print(F("Fav: "));    oled.print(favoriteIdleName(mod_->favoriteIdle())); break;
-        case 9:  oled.print(F("Animals: "));oled.print(mod_->animalsEnabled() ? F("ON") : F("OFF")); break;
-        case 10: oled.print(F("Secrets: "));oled.print(mod_->secretEventsEnabled() ? F("ON") : F("OFF")); break;
-        case 11: oled.print(F("Idle: "));   oled.print(idleCategoryName(mod_->idleCategory())); break;
-        case 12: oled.print(F("Freq: "));   oled.print(animFreqName(mod_->animFreq())); break;
+        case 0:  oled.print(F("Form: "));   oled.print(formName(mod_->activeForm())); break;
+        case 1:  oled.print(F("Preset: ")); oled.print(identityPresetName(mod_->presetId())); break;
+        case 2:  oled.print(F("Expr: "));   oled.print(expressionName(mod_->preferredExpression())); break;
+        case 3:  oled.print(F("Thm: "));    oled.print(themeName(mod_->theme())); break;
+        case 4:  oled.print(F("Acc: "));    oled.print(accessoryName(mod_->accessory())); break;
+        case 5:  oled.print(F("AccVar: ")); oled.print(mod_->rareAccessoryVariant() ? F("RARE") : F("STD")); break;
+        case 6:  oled.print(F("Eye: "));    oled.print(eyeStyleName(mod_->eyeStyle())); break;
+        case 7:  oled.print(F("FX: "));     oled.print(ambientEffectName(mod_->ambientEffect())); break;
+        case 8:  oled.print(F("Greet: "));  oled.print(greetingStyleName(mod_->greetingStyle())); break;
+        case 9:  oled.print(F("React: "));  oled.print(reactionIntensityName(mod_->reactionIntensity())); break;
+        case 10: oled.print(F("Fav: "));    oled.print(favoriteIdleName(mod_->favoriteIdle())); break;
+        case 11: oled.print(F("Animals: "));oled.print(mod_->animalsEnabled() ? F("ON") : F("OFF")); break;
+        case 12: oled.print(F("Secrets: "));oled.print(mod_->secretEventsEnabled() ? F("ON") : F("OFF")); break;
+        case 13: oled.print(F("Idle: "));   oled.print(idleCategoryName(mod_->idleCategory())); break;
+        case 14: oled.print(F("Freq: "));   oled.print(animFreqName(mod_->animFreq())); break;
       }
 
       if (isSel && ev.down && ev.heldMs > 60 && ev.heldMs < TOUCH_SELECT_HOLD_MS) {

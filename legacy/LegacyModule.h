@@ -29,6 +29,16 @@ namespace LegacyMod {
 
 class LegacyModule {
 public:
+  using BondMilestoneCb = void (*)(uint8_t bondLvl, uint32_t nowMs);
+  using ResMilestoneCb  = void (*)(uint8_t resRank, uint32_t nowMs);
+  using StoryUnlockCb   = void (*)(uint8_t chIdx, uint32_t nowMs);
+
+  void setMilestoneCallbacks(BondMilestoneCb bondCb, ResMilestoneCb resCb, StoryUnlockCb storyCb) {
+    bondCb_  = bondCb;
+    resCb_   = resCb;
+    storyCb_ = storyCb;
+  }
+
   void begin(EvolutionMod::EvolutionModule* evo,
              PersonalityMod::PersonalityModule* pers,
              ProgressionMod::ProgressionModule* prog,
@@ -275,6 +285,7 @@ private:
         changed = true; urgent = true;
         uint16_t xp = BOND_LEVELS[lv].milestoneXp;
         if (evo_ && xp > 0) evo_->awardXp(xp, BOND_LEVELS[lv].name, nowMs);
+        if (bondCb_) bondCb_(lv, nowMs);
         Serial.printf("[BOND] LEVEL UP -> %s (+%u XP, pts=%u)\n",
                       BOND_LEVELS[lv].name, (unsigned)xp, (unsigned)data_.bondPoints);
         if (allowReaction && pers_) pers_->setCaption(BOND_LEVELS[lv].name, nowMs, 3000UL);
@@ -304,6 +315,7 @@ private:
         changed = true; urgent = true;
         uint16_t xp = STORY_CHAPTERS[ch].xpReward;
         if (evo_ && xp > 0) evo_->awardXp(xp, STORY_CHAPTERS[ch].title, nowMs);
+        if (storyCb_) storyCb_(ch, nowMs);
         Serial.printf("[STORY] Chapter %u UNLOCKED: '%s' (+%u XP)\n",
                       (unsigned)(ch + 1), STORY_CHAPTERS[ch].title, (unsigned)xp);
       }
@@ -372,6 +384,7 @@ private:
         changed = true; urgent = true;
         uint16_t xp = RESONANCE_RANKS[r].rewardXp;
         if (evo_ && xp > 0) evo_->awardXp(xp, RESONANCE_RANKS[r].name, nowMs);
+        if (resCb_) resCb_(r, nowMs);
       }
     }
 
@@ -446,6 +459,9 @@ private:
   WorldMod::WorldModule*             world_         = nullptr;
   ArcadeMod::ArcadeModule*           arcade_        = nullptr;
   GhostMod::GhostModule*             ghost_         = nullptr;
+  BondMilestoneCb                    bondCb_        = nullptr;
+  ResMilestoneCb                     resCb_         = nullptr;
+  StoryUnlockCb                      storyCb_       = nullptr;
   LegacyStorage                      storage_;
   LegacyBlob                         data_;
   uint32_t                           lastEvalMs_    = 0;

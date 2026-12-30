@@ -158,6 +158,104 @@ def main():
         check("Smart Desk defines 4 profiles, 6 Consumer Control media actions & safe recovery",
               has_4_prof and has_6_med and has_recov)
 
+    tl_t = read_text(os.path.join("timeline", "TimelineTypes.h"))
+    tl_s = read_text(os.path.join("timeline", "TimelineStorage.h"))
+    check("timeline/TimelineTypes.h exists", tl_t is not None)
+    if tl_t and tl_s:
+        has_cap  = "TIMELINE_CAPACITY  = 32" in tl_t and "POSTCARD_COUNT     = 12" in tl_t
+        has_mig  = ("struct TimelineBlobV0" in tl_t) and ("migrateTimelineV0ToV1" in tl_t)
+        has_ns   = 'NVS_NAMESPACE       = "time_v1"' in tl_s
+        has_prot = "findEvictionCandidate" in tl_t and "MFLAG_PERMANENT" in tl_t
+        check("Timeline defines 32-slot bounded store, 12 postcards, time_v1 NVS & V0->V1 migration",
+              has_cap and has_mig and has_ns and has_prot)
+
+    dim_t = read_text(os.path.join("dimensions", "DimensionTypes.h"))
+    dim_s = read_text(os.path.join("dimensions", "DimensionStorage.h"))
+    check("dimensions/DimensionTypes.h exists", dim_t is not None)
+    if dim_t and dim_s:
+        has_4dim = "DIM_COUNT          = 4" in dim_t and "DIM_POINTS_PER_DIM = 3" in dim_t
+        has_dmig = ("struct DimensionBlobV0" in dim_t) and ("migrateDimensionV0ToV1" in dim_t)
+        has_dns  = 'NVS_NAMESPACE      = "dim_v1"' in dim_s
+        has_rule = "meetsUnlockCondition" in dim_t and "discoverDimensionInBlob" in dim_t
+        check("Secret Dimensions define 4 realms, 3 pts/realm, dim_v1 NVS & V0->V1 migration",
+              has_4dim and has_dmig and has_dns and has_rule)
+
+    frm_t = read_text(os.path.join("customization", "FormsTypes.h"))
+    frm_s = read_text(os.path.join("customization", "FormsStorage.h"))
+    check("customization/FormsTypes.h exists", frm_t is not None)
+    if frm_t and frm_s and cust_t:
+        has_6frm = "FORM_COUNT     = 6" in frm_t and "FORM_PHANTOM  = 5" in frm_t
+        has_12ac = "ACC_COUNT           = 12" in cust_t and "resolveEffectiveAccessory" in cust_t
+        has_fmig = ("struct FormBlobV0" in frm_t) and ("migrateFormV0ToV1" in frm_t)
+        has_fns  = 'NVS_NAMESPACE     = "form_v1"' in frm_s
+        check("Alternate Forms & Accessories define 6 forms, 12 accessories, form_v1 NVS & V0->V1 migration",
+              has_6frm and has_12ac and has_fmig and has_fns)
+
+    cnt_t = read_text(os.path.join("contracts", "ContractTypes.h"))
+    cnt_s = read_text(os.path.join("contracts", "ContractStorage.h"))
+    check("contracts/ContractTypes.h exists", cnt_t is not None)
+    if cnt_t and cnt_s:
+        has_3slt = "CONTRACT_SLOTS     = 3" in cnt_t and "OBJ_COUNT          = 5" in cnt_t
+        has_val  = "validateContract" in cnt_t and "generateContractBoardInBlob" in cnt_t
+        has_cmig = ("struct ContractBlobV0" in cnt_t) and ("migrateContractV0ToV1" in cnt_t)
+        has_cns  = 'NVS_NAMESPACE      = "cnt_v1"' in cnt_s
+        check("Arcade Contracts define 3 slots, 5 objectives, validator, cnt_v1 NVS & V0->V1 migration",
+              has_3slt and has_val and has_cmig and has_cns)
+
+    cst_t = read_text(os.path.join("constellation", "ConstellationTypes.h"))
+    cst_s = read_text(os.path.join("constellation", "ConstellationStorage.h"))
+    check("constellation/ConstellationTypes.h exists", cst_t is not None)
+    if cst_t and cst_s:
+        has_12st = "CONST_NODE_COUNT   = 12" in cst_t and "STAR_APEX_POLARIS     = 11" in cst_t
+        has_dag  = "graphHasCycle" in cst_t and "validateConstellationGraph" in cst_t
+        has_rst  = "resetBranchChoicesInBlob" in cst_t and "selectBranchChoiceInBlob" in cst_t
+        has_smig = ("struct ConstellationBlobV0" in cst_t) and ("migrateConstellationV0ToV1" in cst_t)
+        has_sns  = 'NVS_NAMESPACE      = "cst_v1"' in cst_s
+        check("Constellation System defines 12-star DAG, cycle check, reversible builds, cst_v1 NVS & V0->V1 migration",
+              has_12st and has_dag and has_rst and has_smig and has_sns)
+
+    hl_t = read_text(os.path.join("highlights", "HighlightTypes.h"))
+    hl_s = read_text(os.path.join("highlights", "HighlightStorage.h"))
+    ino  = read_text("My_mini_agent.ino")
+    check("highlights/HighlightTypes.h exists", hl_t is not None)
+    if hl_t and hl_s and ino:
+        has_hl8  = "HIGHLIGHT_CAPACITY   = 16" in hl_t and "HL_TYPE_COUNT         = 8" in hl_t
+        has_hcap = "captureHighlightInBlob" in hl_t and "migrateHighlightV0ToV1" in hl_t
+        has_hns  = 'NVS_NAMESPACE      = "hl_v1"' in hl_s
+        no_oled  = ("LegacyUI" not in ino) and ("TimelineUI" not in ino) and \
+                   ("DimensionUI" not in ino) and ("ConstellationUI" not in ino) and \
+                   ("HighlightUI" not in ino) and ("renderHomeStarlight" not in ino)
+        check("Highlight Replay defines 8 types, 16-slot store, hl_v1 NVS, V0->V1 migration & OLED load reduction",
+              has_hl8 and has_hcap and has_hns and no_oled)
+
+    rec_t = read_text(os.path.join("recovery", "RecoveryTypes.h"))
+    rec_s = read_text(os.path.join("recovery", "RecoveryStorage.h"))
+    check("recovery/RecoveryTypes.h exists", rec_t is not None)
+    if rec_t and rec_s and ino:
+        has_rcmb = "SAFE_COMBO_HOLD_MS   = 1200UL" in rec_t and "BOOT_LOOP_THRESHOLD  = 3" in rec_t
+        has_r4st = "CHK_NOT_CHECKED" in rec_t and "CHK_PASS" in rec_t and "CHK_WARNING" in rec_t and "CHK_FAILURE" in rec_t
+        has_rmig = "evaluatePhysicalSafeCombo" in rec_t and "migrateRecoveryV0ToV1" in rec_t
+        has_rns  = 'NVS_NAMESPACE = "rec_v1"' in rec_s and "RecoveryUI" not in ino
+        check("Recovery & Safe Mode define dual-input guard, 4-state diagnostics, rec_v1 NVS & V0->V1 migration",
+              has_rcmb and has_r4st and has_rmig and has_rns)
+
+    st_px = read_text(os.path.join("studio", "PixelWorkshopTypes.h"))
+    st_ms = read_text(os.path.join("studio", "MusicStudioTypes.h"))
+    st_mc = read_text(os.path.join("studio", "MailboxCalendarTypes.h"))
+    st_kp = read_text(os.path.join("studio", "KnowledgePairingTypes.h"))
+    st_sq = read_text(os.path.join("studio", "DeskSequenceTypes.h"))
+    check("studio/ Phase 22 backend type headers exist",
+          all(x is not None for x in (st_px, st_ms, st_mc, st_kp, st_sq)))
+    if st_px and st_ms and st_mc and st_kp and st_sq and ino:
+        has_px = "PX_FRAME_BYTES      = (PX_OLED_WIDTH * PX_OLED_HEIGHT) / 8U" in st_px and "colorSupported" in st_px
+        has_ms = "MELODY_MAX_NOTES     = 24" in st_ms and "MELODY_MAX_TOTAL_MS  = 12000" in st_ms
+        has_mc = "MAIL_CAPACITY       = 8" in st_mc and "evaluateCalendarRemindersInBlob" in st_mc
+        has_kp = "KNOWLEDGE_CARD_COUNT = 24" in st_kp and "formatSafeQrPayload" in st_kp
+        has_sq = "SEQ_ERR_CONFLICT_409" in st_sq and "validateDeskSequence" in st_sq
+        has_fs = 'LittleFS.begin(true, "/littlefs",' in ino and '"spiffs")' in ino
+        check("Creative Studio & Services define 128x64 LittleFS Pixel, Music, Mail/Cal, Knowledge, QR Pair & Sequences",
+              has_px and has_ms and has_mc and has_kp and has_sq and has_fs)
+
     # 8. WebUI Immutable Visual-First Homepage Order + Gzipped Asset Consistency
     idx_html = read_text(os.path.join("webui", "index.html"))
     check("webui/index.html exists", idx_html is not None)

@@ -137,9 +137,11 @@
       <button class="tab" data-atab="cup" onclick="setArcadeTab('cup')">Tournaments (4)</button>
       <button class="tab" data-atab="mod" onclick="setArcadeTab('mod')">Modifiers (7)</button>
       <button class="tab" data-atab="ghost" onclick="setArcadeTab('ghost')">Ghost Rival (9)</button>
+      <button class="tab" data-atab="contracts" onclick="setArcadeTab('contracts')">Contracts (3)</button>
     </div>
     <div id="ghostBanner" class="gh-banner hidden"></div>
     <div id="arcadeGrid" class="grid-games"></div>
+    <div id="p23ContractsPanel" class="p23-panel hidden"></div>
   </section>
 
   <!-- ==================== 5. THEMES & CUSTOMIZATION STUDIO ==================== -->
@@ -158,6 +160,7 @@
         <button class="tab" data-stab="expr" onclick="setStudioTab('expr')">Expressions (12)</button>
         <button class="tab" data-stab="thm" onclick="setStudioTab('thm')">Themes (5)</button>
         <button class="tab" data-stab="acc" onclick="setStudioTab('acc')">Accessories (6)</button>
+        <button class="tab" data-stab="forms" onclick="setStudioTab('forms')">Alt Forms &amp; 12 Acc</button>
         <button class="tab" data-stab="eye" onclick="setStudioTab('eye')">Eye Styles (5)</button>
         <button class="tab" data-stab="idle" onclick="setStudioTab('idle')">Effects &amp; Prefs</button>
         <button class="tab" data-stab="ani" onclick="setStudioTab('ani')">Animals &amp; Winter (8)</button>
@@ -218,6 +221,18 @@
       <div id="wevtHist" class="life-hist"></div>
     </div>
 
+    <!-- Secret Dimensions (Phase 16 — Website-First inside #sec-world) -->
+    <div class="panel p23-box" id="p23DimensionsPanel">
+      <div class="p23-head">
+        <div>
+          <h3 style="margin:0">Secret Dimensions <span id="p23DimBadge" class="badge vio">0/4 Discovered</span> <span class="badge cy">Website-First</span></h3>
+          <div class="sec-sub">Hidden multi-system realms — clues stay spoiler-free until unlocked.</div>
+        </div>
+        <button class="btn-sm" onclick="P23.loadDimensions()">Refresh</button>
+      </div>
+      <div id="p23DimGrid" class="p23-grid2">Loading Secret Dimensions...</div>
+    </div>
+
     <!-- Autonomous Life Engine (Phase 9 — Scoped inside Remaining Features #sec-world) -->
     <div class="panel life-box" id="lifePanel">
       <div class="life-head">
@@ -242,15 +257,11 @@
     <div class="panel leg-box" id="legacyPanel">
       <div class="leg-head">
         <div>
-          <h3 style="margin:0">The Living Legacy <span id="legBondBadge" class="badge mint">New Companion</span> <span id="legExhBadge" class="badge vio">0/14 Museum</span> <span id="legStoryBadge" class="badge amber">1/5 Story</span></h3>
-          <div id="legSub" class="sec-sub">Persistent companionship Bond, collectible Living Museum &amp; 5-Chapter World Story.</div>
-        </div>
-        <div class="actions-row">
-          <button class="btn-sm" onclick="cmd('/api/mode?m=bond')">OLED Bond</button>
-          <button class="btn-sm" onclick="cmd('/api/mode?m=museum')">OLED Museum</button>
-          <button class="btn-sm" onclick="cmd('/api/mode?m=story')">OLED Story</button>
+          <h3 style="margin:0">The Living Legacy <span id="legBondBadge" class="badge mint">New Companion</span> <span id="legExhBadge" class="badge vio">0/18 Museum</span> <span id="legStoryBadge" class="badge amber">1/5 Story</span> <span class="badge cy">Website-First</span></h3>
+          <div id="legSub" class="sec-sub">Persistent companionship Bond, collectible Living Museum, permanent discoveries &amp; 5-Chapter World Story (rendered cleanly in WebUI to keep OLED fast).</div>
         </div>
       </div>
+      <div id="p23LegacySummary" class="p23-chips" style="margin-bottom:8px"></div>
       <div id="legTabs" class="tabs">
         <button class="tab act" data-ltab="bond" onclick="setLegacyTab('bond')">Bond &amp; Resonance</button>
         <button class="tab" data-ltab="museum" onclick="setLegacyTab('museum')">Living Museum (18)</button>
@@ -324,6 +335,74 @@
       </div>
       <div id="achGrid" class="achm-grid"></div>
     </div>
+
+    <!-- Constellation Interactive Map (Phase 19 — Website-First inside #sec-progress) -->
+    <div class="panel p23-box" id="p23ConstellationPanel" style="margin-top:12px">
+      <div class="p23-head">
+        <div>
+          <h3 style="margin:0">Constellation Map <span id="p23ConstBadge" class="badge cy">0/12 Stars</span> <span class="badge vio">Website-First</span></h3>
+          <div class="sec-sub">Connected cross-system milestone DAG &amp; reversible Action/Spirit build choices (rendered in browser, zero OLED load).</div>
+        </div>
+        <div class="actions-row">
+          <button class="btn-sm" onclick="P23.loadConstellation()">Refresh</button>
+          <button class="btn-amber btn-sm" onclick="P23.resetConstellation()">Reset Build Focus</button>
+        </div>
+      </div>
+      <div id="p23ConstSvgWrap" class="p23-const-wrap"></div>
+      <div id="p23ConstDetail" class="p23-detail">Select any star to inspect prerequisites, unlock status, rewards, or activate a branch choice.</div>
+      <div id="p23ConstList" class="p23-const-mobile"></div>
+    </div>
+
+    <!-- Memory Timeline & Digital Postcards (Phase 15 — Website-First inside #sec-progress) -->
+    <div class="panel p23-box" id="p23TimelinePanel" style="margin-top:12px">
+      <div class="p23-head">
+        <div>
+          <h3 style="margin:0">Memory Timeline &amp; Digital Postcards <span id="p23TlBadge" class="badge mint">0 Memories</span> <span id="p23PcBadge" class="badge amber">0/12 Postcards</span></h3>
+          <div class="sec-sub">Chronological life milestones &amp; collectible souvenir postcards (distinct from Museum exhibits &amp; Achievements).</div>
+        </div>
+        <div class="actions-row">
+          <input id="p23TlSearch" class="p23-inp" type="search" placeholder="Search memories..." oninput="P23.renderTimelineLocal()">
+          <button class="btn-sm" onclick="P23.loadTimeline()">Refresh</button>
+        </div>
+      </div>
+      <div id="p23TlTabs" class="tabs">
+        <button class="tab act" data-tflt="0" onclick="P23.setTlFilter(0)">All</button>
+        <button class="tab" data-tflt="3" onclick="P23.setTlFilter(3)">Permanent</button>
+        <button class="tab" data-tflt="2" onclick="P23.setTlFilter(2)">Rare+</button>
+        <button class="tab" data-tflt="4" onclick="P23.setTlFilter(4)">Evolution</button>
+        <button class="tab" data-tflt="5" onclick="P23.setTlFilter(5)">Boss</button>
+        <button class="tab" data-tflt="6" onclick="P23.setTlFilter(6)">World</button>
+        <button class="tab" data-tflt="7" onclick="P23.setTlFilter(7)">Bond</button>
+        <button class="tab" data-tflt="8" onclick="P23.setTlFilter(8)">Arcade</button>
+        <button class="tab" data-tflt="cards" onclick="P23.setTlFilter('cards')">Postcards (12)</button>
+      </div>
+      <div id="p23TlBody" class="p23-list">Loading Memory Timeline...</div>
+    </div>
+
+    <!-- Highlight Replay (Phase 20 — Website-First inside #sec-progress) -->
+    <div class="panel p23-box" id="p23HighlightsPanel" style="margin-top:12px">
+      <div class="p23-head">
+        <div>
+          <h3 style="margin:0">Highlight Replay <span id="p23HlBadge" class="badge vio">0/16 Highlights</span> <span class="badge cy">Browser Stage</span></h3>
+          <div class="sec-sub">Compact event metadata replayed in-browser using DeskBuddy's existing character sprites (no video streams, no OLED playback).</div>
+        </div>
+        <div class="actions-row">
+          <select id="p23HlFilter" class="p23-inp" onchange="P23.loadHighlights()">
+            <option value="-1">All Types</option><option value="0">Boss</option><option value="1">Tournament</option>
+            <option value="2">Evolution</option><option value="3">Dimension</option><option value="4">Achievement</option>
+            <option value="5">Contract</option><option value="6">Constellation</option><option value="7">Legacy</option>
+          </select>
+          <button class="btn-sm" onclick="P23.loadHighlights()">Refresh</button>
+        </div>
+      </div>
+      <div class="p23-hl-layout">
+        <div id="p23HlList" class="p23-list">Loading Highlights...</div>
+        <div class="p23-hl-stage">
+          <canvas id="p23HlCanvas" width="256" height="128"></canvas>
+          <div id="p23HlStageCap" class="sec-sub" style="margin-top:6px">Select any highlight card to replay in browser.</div>
+        </div>
+      </div>
+    </div>
   </section>
 
   <!-- 6C. Lyrics DJ, Fun Tools & System Health -->
@@ -389,6 +468,26 @@
       </div>
     </div>
 
+    <!-- Creative Studio & Companion Services Hub (Phase 22 — Website-First inside #sec-dj) -->
+    <div class="panel p23-box" id="p23CreativeHub" style="margin-bottom:12px">
+      <div class="p23-head">
+        <div>
+          <h3 style="margin:0">Creative Studio &amp; Companion Services <span class="badge mint">LittleFS + Browser</span></h3>
+          <div class="sec-sub">Pixel Workshop, Character Photo Booth, Music Studio, Mailbox, Mini Calendar, Knowledge Cards, QR Pairing &amp; Desk Command Sequences.</div>
+        </div>
+      </div>
+      <div id="p23StudioTabs" class="tabs">
+        <button class="tab act" data-cstab="pixel" onclick="P23.setCreativeTab('pixel')">Pixel Workshop</button>
+        <button class="tab" data-cstab="booth" onclick="P23.setCreativeTab('booth')">Photo Booth</button>
+        <button class="tab" data-cstab="music" onclick="P23.setCreativeTab('music')">Music Studio</button>
+        <button class="tab" data-cstab="mail" onclick="P23.setCreativeTab('mail')">Mailbox</button>
+        <button class="tab" data-cstab="cal" onclick="P23.setCreativeTab('cal')">Calendar &amp; Cards</button>
+        <button class="tab" data-cstab="pair" onclick="P23.setCreativeTab('pair')">QR Pairing</button>
+        <button class="tab" data-cstab="seq" onclick="P23.setCreativeTab('seq')">Command Sequences</button>
+      </div>
+      <div id="p23CreativeBody"></div>
+    </div>
+
     <!-- Smart Desk Integration (Phase 13 — Scoped inside Remaining Features #sec-dj) -->
     <div class="panel desk-box" id="deskPanel">
       <div class="desk-head">
@@ -441,6 +540,24 @@
       <div id="diagTests" class="diag-tests"></div>
       <div class="meta-k">Bounded Diagnostic Error History (Max 8, Zero Credentials)</div>
       <div id="diagErrs" class="life-hist"></div>
+
+      <!-- Recovery & Safe Mode (Phase 21 — Scoped inside #diagPanel) -->
+      <div class="p23-rec-wrap" id="p23RecoveryBox">
+        <div class="p23-head">
+          <div>
+            <h3 style="margin:0">Recovery &amp; Safe Mode <span id="p23RecModeBadge" class="badge mint">NORMAL</span> <span id="p23RecIsoBadge" class="badge">ISO 0x00</span></h3>
+            <div class="sec-sub">Structured 4-state startup diagnostics (PASS/WARNING/FAILURE/NOT_CHECKED) &amp; explicit two-step confirmed safe config recovery (never wipes progression).</div>
+          </div>
+          <div class="actions-row">
+            <button class="btn-pri btn-sm" onclick="P23.runRecoveryCheck()">Run Recovery Checks</button>
+            <button class="btn-amber btn-sm" onclick="P23.stageRecovery('cfg')">Restore Safe Config</button>
+            <button class="btn-sm" onclick="P23.stageRecovery('safe')">Boot Safe Mode</button>
+            <button class="btn-mint btn-sm" onclick="P23.stageRecovery('normal')">Restart Normal</button>
+          </div>
+        </div>
+        <div id="p23RecConfirmBar" class="bak-confirm hidden" style="margin:8px 0"></div>
+        <div id="p23RecChecks" class="diag-tests">Loading recovery diagnostics...</div>
+      </div>
     </div>
 
     <!-- Save & Restore Center (Phase 7 — Scoped inside Remaining Features) -->

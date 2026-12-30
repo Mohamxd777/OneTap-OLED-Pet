@@ -44,6 +44,14 @@ public:
     AVIEW_RESULTS
   };
 
+  using CupCompleteCb = void (*)(uint8_t formatId, uint32_t nowMs);
+  using SecretVaultCb = void (*)(uint32_t nowMs);
+
+  void setTimelineCallbacks(CupCompleteCb cupCb, SecretVaultCb vaultCb) {
+    cupCb_   = cupCb;
+    vaultCb_ = vaultCb;
+  }
+
   void begin(SoundEngine* sfx,
              EvolutionMod::EvolutionModule* evo,
              PersonalityMod::PersonalityModule* pers,
@@ -214,6 +222,7 @@ public:
     data_.secretUnlocked = 1;
     storage_.markChanged(data_, nowMs, true);
     if (prog_) prog_->onSecretRoomDiscovered(nowMs);
+    if (vaultCb_) vaultCb_(nowMs);
     if (sfx_)  sfx_->play(SFX_WIN);
     Serial.println(F("[SECRET-ROOM] UNLOCKED via legitimate progression!"));
     return true;
@@ -371,10 +380,12 @@ private:
       cupXpAwarded_ = (fmt == TOURN_1P_5ROUND || fmt == TOURN_BOSS_RUSH) ? 75 : 45;
       if (evo_)  evo_->awardXp(cupXpAwarded_, "ArcadeCup", nowMs);
       if (prog_) prog_->onTournamentCompleted(nowMs);
+      if (cupCb_) cupCb_((uint8_t)fmt, nowMs);
       // Completing your first cup unlocks the Secret Developer Room legitimately!
       if (!data_.secretUnlocked) {
         data_.secretUnlocked = 1;
         if (prog_) prog_->onSecretRoomDiscovered(nowMs);
+        if (vaultCb_) vaultCb_(nowMs);
       }
       if (pers_) {
         PersonalityMod::PersonalityReaction r =
@@ -571,7 +582,9 @@ private:
   PersonalityMod::PersonalityModule* pers_  = nullptr;
   ProgressionMod::ProgressionModule* prog_  = nullptr;
   BossMod::BossModule*               boss_  = nullptr;
-  WorldMod::WorldModule*             world_ = nullptr;
+  WorldMod::WorldModule*             world_   = nullptr;
+  CupCompleteCb                      cupCb_   = nullptr;
+  SecretVaultCb                      vaultCb_ = nullptr;
   ArcadeStorage                      storage_;
   ArcadeBlob                         data_;
 

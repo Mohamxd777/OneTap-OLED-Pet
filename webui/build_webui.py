@@ -63,8 +63,16 @@ def generate():
         html = f.read().replace("\r\n", "\n")
     with open(os.path.join(WEBUI, "styles.css"), "r", encoding="utf-8") as f:
         css = f.read().replace("\r\n", "\n")
+    p23_css_path = os.path.join(WEBUI, "p23.css")
+    if os.path.exists(p23_css_path):
+        with open(p23_css_path, "r", encoding="utf-8") as f:
+            css += "\n" + f.read().replace("\r\n", "\n")
     with open(os.path.join(WEBUI, "app.js"), "r", encoding="utf-8") as f:
         js = f.read().replace("\r\n", "\n")
+    p23_js_path = os.path.join(WEBUI, "p23.js")
+    if os.path.exists(p23_js_path):
+        with open(p23_js_path, "r", encoding="utf-8") as f:
+            js += "\n" + f.read().replace("\r\n", "\n")
 
     # Light safe CSS minification (comments + extra whitespace)
     css_min = re.sub(r"/\*.*?\*/", "", css, flags=re.S)

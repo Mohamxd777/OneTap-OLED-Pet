@@ -14,12 +14,19 @@
 #include "boss/Boss.h"
 #include "world/World.h"
 #include "arcade/Arcade.h"
-#include "legacy/Legacy.h"
+#include "legacy/LegacyModule.h"
 #include "ghost/Ghost.h"
 #include "backup/Backup.h"
 #include "life/Life.h"
 #include "diagnostics/Diagnostics.h"
 #include "smartdesk/SmartDesk.h"
+#include "timeline/TimelineModule.h"
+#include "dimensions/DimensionModule.h"
+#include "contracts/ContractModule.h"
+#include "constellation/ConstellationModule.h"
+#include "highlights/HighlightModule.h"
+#include "recovery/RecoveryModule.h"
+#include "studio/Studio.h"
 #include "webui/WebUiAssets.h"
 #include "eyes.h"
 
@@ -132,6 +139,28 @@ public:
   void setSmartDesk(SmartDeskMod::SmartDeskModule* sd, DeskProfileCb pCb, DeskStateCb sCb) {
     desk_ = sd; deskProfileCb_ = pCb; deskStateCb_ = sCb;
   }
+
+  struct Phase23Backends {
+    TimelineMod::TimelineModule*           timeline      = nullptr;
+    DimensionMod::DimensionModule*         dims          = nullptr;
+    ContractMod::ContractModule*           contracts     = nullptr;
+    ConstellationMod::ConstellationModule* constellation = nullptr;
+    HighlightMod::HighlightModule*         highlights    = nullptr;
+    RecoveryMod::RecoveryModule*           recovery      = nullptr;
+    StudioMod::PixelWorkshopModule*        pixelShop     = nullptr;
+    StudioMod::MusicStudioModule*          musicStudio   = nullptr;
+    StudioMod::MailboxCalendarModule*      mailCal       = nullptr;
+    StudioMod::KnowledgePairingModule*     knowPair      = nullptr;
+    StudioMod::DeskSequenceModule*         deskSeq       = nullptr;
+    RecoveryMod::RecoveryModule::RestoreSafeCfgCb restoreCfgCb = nullptr;
+    void (*runRecoveryCheckCb)()           = nullptr;
+    bool (*isGameplayActiveCb)()           = nullptr;
+    bool (*isAudioBusyCb)()                = nullptr;
+    bool (*isAudioMutedCb)()               = nullptr;
+    void (*onShowPixelOnPetCb)()           = nullptr;
+  };
+
+  void setPhase23Backends(const Phase23Backends& b) { p23_ = b; }
 
   int formatLegacyJson(char* buf, size_t cap) const {
     if (!legacy_) return snprintf(buf, cap, "{}");
@@ -727,6 +756,7 @@ public:
     });
 
     server_.onNotFound([this]() {
+      if (handlePhase23Api()) return;
       if (wifi_ && wifi_->isPortalOpen()) {
         server_.sendHeader("Location", "http://192.168.4.1/wifi", true);
         server_.send(302, "text/plain", "");
@@ -915,6 +945,538 @@ private:
     out = v;
     return true;
   }
+
+  static int hexNibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    return -1;
+  }
+
+  static uint16_t decodeHexBytes(const String& hex, uint8_t* out, uint16_t maxOut) {
+    size_t n = hex.length();
+    if (n == 0 || (n & 1U) != 0 || (n / 2U) > maxOut) return 0;
+    for (size_t i = 0; i < n; i += 2) {
+      int hi = hexNibble(hex[i]), lo = hexNibble(hex[i + 1]);
+      if (hi < 0 || lo < 0) return 0;
+      out[i / 2] = (uint8_t)((hi << 4) | lo);
+    }
+    return (uint16_t)(n / 2);
+  }
+
+  // Single zero-heap dispatcher for all 28 Phase 15-22 routes (avoids 28 WebServer::on heap allocations)
+  __attribute__((noinline)) bool handlePhase23Api() {
+    const String& uri = server_.uri();
+    if (!uri.startsWith("/api/")) return false;
+    const HTTPMethod m = server_.method();
+    const bool isGet  = (m == HTTP_GET);
+    const bool isPost = (m == HTTP_POST);
+    char buf[1024];
+
+    // --- Phase 15: Memory Timeline & Digital Postcards ---
+    if (isGet && uri == "/api/timeline") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.timeline) { server_.send(503, "application/json", "{\"err\":\"unavail\"}"); return true; }
+      int32_t flt = 0, off = 0, lim = 8;
+      if (server_.hasArg("flt")) parseStrictNonNegInt(server_.arg("flt"), flt);
+      if (server_.hasArg("off")) parseStrictNonNegInt(server_.arg("off"), off);
+      if (server_.hasArg("lim")) parseStrictNonNegInt(server_.arg("lim"), lim);
+      if (flt >= (int32_t)TimelineMod::FILTER_COUNT) flt = 0;
+      p23_.timeline->formatTimelineJson(buf, sizeof(buf), (TimelineMod::MemoryFilter)flt, (uint8_t)off, (uint8_t)lim, true);
+      server_.send(200, "application/json", buf);
+      return true;
+    }
+    if (isGet && uri == "/api/postcards") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.timeline) { server_.send(503, "application/json", "{\"err\":\"unavail\"}"); return true; }
+      int32_t off = 0, lim = 6;
+      if (server_.hasArg("off")) parseStrictNonNegInt(server_.arg("off"), off);
+      if (server_.hasArg("lim")) parseStrictNonNegInt(server_.arg("lim"), lim);
+      p23_.timeline->formatPostcardsJson(buf, 896, (uint8_t)off, (uint8_t)lim);
+      server_.send(200, "application/json", buf);
+      return true;
+    }
+
+    // --- Phase 16: Secret Dimensions ---
+    if (isGet && uri == "/api/dimensions") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.dims) { server_.send(503, "application/json", "{\"err\":\"unavail\"}"); return true; }
+      p23_.dims->formatDimensionsJson(buf, sizeof(buf));
+      server_.send(200, "application/json", buf);
+      return true;
+    }
+    if (isPost && uri == "/api/dimensions/act") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.dims) { server_.send(503, "application/json", "{\"ok\":false}"); return true; }
+      String op = server_.arg("op");
+      int32_t id = -1, pt = 0;
+      parseStrictNonNegInt(server_.arg("id"), id);
+      parseStrictNonNegInt(server_.arg("pt"), pt);
+      bool ok = false;
+      if      (op == "enter")   ok = p23_.dims->enterDimension(id, millis());
+      else if (op == "point")   ok = p23_.dims->inspectDiscoveryPoint(id, (uint8_t)pt, millis());
+      else if (op == "special") ok = p23_.dims->performSpecialInteraction(id, millis());
+      server_.send(ok ? 200 : 400, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false,\"err\":\"locked_or_invalid\"}");
+      return true;
+    }
+
+    // --- Phase 17: Alternate Forms & 12 Accessories ---
+    if (isGet && uri == "/api/forms") {
+      server_.sendHeader("Connection", "close");
+      if (!custom_) { server_.send(503, "application/json", "{\"err\":\"unavail\"}"); return true; }
+      custom_->formatFormsJson(buf, sizeof(buf));
+      server_.send(200, "application/json", buf);
+      return true;
+    }
+    if (isPost && uri == "/api/forms/set") {
+      server_.sendHeader("Connection", "close");
+      if (!custom_) { server_.send(503, "application/json", "{\"ok\":false}"); return true; }
+      if (rejectIfBusy(false)) return true;
+      bool ok = false;
+      if (server_.hasArg("revert")) {
+        ok = custom_->revertForm(millis());
+      } else if (server_.hasArg("var")) {
+        int32_t v = 0; parseStrictNonNegInt(server_.arg("var"), v);
+        custom_->setRareAccessoryVariant(v != 0, millis());
+        ok = true;
+      } else if (server_.hasArg("f")) {
+        int32_t fid = -1; parseStrictNonNegInt(server_.arg("f"), fid);
+        ok = custom_->setFormStrict(fid, millis());
+      }
+      server_.send(ok ? 200 : 400, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false,\"err\":\"locked_or_invalid\"}");
+      return true;
+    }
+
+    // --- Phase 18: Arcade Challenge Contracts ---
+    if (isGet && uri == "/api/contracts") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.contracts) { server_.send(503, "application/json", "{\"err\":\"unavail\"}"); return true; }
+      p23_.contracts->formatContractsJson(buf, 896);
+      server_.send(200, "application/json", buf);
+      return true;
+    }
+    if (isPost && uri == "/api/contracts/refresh") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.contracts) { server_.send(503, "application/json", "{\"ok\":false}"); return true; }
+      bool ok = p23_.contracts->refreshBoard(millis(), false);
+      server_.send(ok ? 200 : 400, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false,\"err\":\"all_active\"}");
+      return true;
+    }
+
+    // --- Phase 19: Constellation System ---
+    if (isGet && uri == "/api/constellation") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.constellation) { server_.send(503, "application/json", "{\"err\":\"unavail\"}"); return true; }
+      int32_t off = 0, lim = 6;
+      if (server_.hasArg("off")) parseStrictNonNegInt(server_.arg("off"), off);
+      if (server_.hasArg("lim")) parseStrictNonNegInt(server_.arg("lim"), lim);
+      p23_.constellation->formatConstellationJson(buf, 896, (uint8_t)off, (uint8_t)lim);
+      server_.send(200, "application/json", buf);
+      return true;
+    }
+    if (isPost && uri == "/api/constellation/branch") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.constellation) { server_.send(503, "application/json", "{\"ok\":false}"); return true; }
+      int32_t p = -1, v = -1;
+      parseStrictNonNegInt(server_.arg("p"), p);
+      parseStrictNonNegInt(server_.arg("v"), v);
+      bool ok = (p >= 0 && v >= 0) && p23_.constellation->selectBranch((uint8_t)p, (uint8_t)v, millis());
+      server_.send(ok ? 200 : 400, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false,\"err\":\"locked_or_invalid\"}");
+      return true;
+    }
+    if (isPost && uri == "/api/constellation/reset") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.constellation) { server_.send(503, "application/json", "{\"ok\":false}"); return true; }
+      bool ok = p23_.constellation->resetBuild(millis(), false);
+      server_.send(ok ? 200 : 400, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false,\"err\":\"cooldown_or_empty\"}");
+      return true;
+    }
+
+    // --- Phase 20: Highlight Replay ---
+    if (isGet && uri == "/api/highlights") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.highlights) { server_.send(503, "application/json", "{\"err\":\"unavail\"}"); return true; }
+      int8_t tf = -1;
+      if (server_.hasArg("t") && server_.arg("t") != "-1") {
+        int32_t v = 0; if (parseStrictNonNegInt(server_.arg("t"), v) && v < 8) tf = (int8_t)v;
+      }
+      int32_t off = 0, lim = 4;
+      if (server_.hasArg("off")) parseStrictNonNegInt(server_.arg("off"), off);
+      if (server_.hasArg("lim")) parseStrictNonNegInt(server_.arg("lim"), lim);
+      p23_.highlights->formatHighlightsJson(buf, 896, tf, (uint8_t)off, (uint8_t)lim);
+      server_.send(200, "application/json", buf);
+      return true;
+    }
+    if (isGet && uri == "/api/highlights/item") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.highlights) { server_.send(503, "application/json", "{\"ok\":false}"); return true; }
+      int32_t id = 0; parseStrictNonNegInt(server_.arg("id"), id);
+      p23_.highlights->formatHighlightItemJson(buf, 384, (uint32_t)id);
+      server_.send(200, "application/json", buf);
+      return true;
+    }
+
+    // --- Phase 21: Recovery & Safe Mode ---
+    if (isGet && uri == "/api/recovery/status") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.recovery) { server_.send(503, "application/json", "{\"err\":\"unavail\"}"); return true; }
+      p23_.recovery->formatStatusJson(buf, 512, millis());
+      server_.send(200, "application/json", buf);
+      return true;
+    }
+    if (isGet && uri == "/api/recovery/diagnostics") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.recovery) { server_.send(503, "application/json", "{\"err\":\"unavail\"}"); return true; }
+      if (server_.hasArg("run") && p23_.runRecoveryCheckCb) p23_.runRecoveryCheckCb();
+      p23_.recovery->formatDiagnosticsJson(buf, 896);
+      server_.send(200, "application/json", buf);
+      return true;
+    }
+    if (isPost && uri == "/api/recovery/stage") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.recovery) { server_.send(503, "application/json", "{\"ok\":false}"); return true; }
+      String op = server_.arg("op");
+      RecoveryMod::RecoveryOpKind k = RecoveryMod::ROP_NONE;
+      if      (op == "cfg")    k = RecoveryMod::ROP_RESTORE_SAFE_CFG;
+      else if (op == "safe")   k = RecoveryMod::ROP_ENTER_SAFE_MODE;
+      else if (op == "normal") k = RecoveryMod::ROP_RESTART_NORMAL;
+      uint32_t tok = p23_.recovery->stageOperation(k, millis());
+      snprintf(buf, 128, "{\"ok\":%s,\"op\":\"%s\",\"token\":%lu,\"ttlSec\":30}",
+               tok ? "true" : "false", RecoveryMod::opKindName(k), (unsigned long)tok);
+      server_.send(tok ? 200 : 400, "application/json", buf);
+      return true;
+    }
+    if (isPost && uri == "/api/recovery/confirm") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.recovery) { server_.send(503, "application/json", "{\"ok\":false}"); return true; }
+      int32_t tok = 0; parseStrictNonNegInt(server_.arg("tok"), tok);
+      bool ok = p23_.recovery->confirmOperation((uint32_t)tok, millis(), p23_.restoreCfgCb);
+      server_.send(ok ? 200 : 400, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false,\"err\":\"bad_or_expired_token\"}");
+      return true;
+    }
+    if (isPost && uri == "/api/recovery/cancel") {
+      server_.sendHeader("Connection", "close");
+      if (p23_.recovery) p23_.recovery->cancelPending();
+      server_.send(200, "application/json", "{\"ok\":true}");
+      return true;
+    }
+
+    // --- Phase 22A: Pixel Workshop ---
+    if (isGet && uri == "/api/pixel/status") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.pixelShop) { server_.send(503, "application/json", "{\"err\":\"unavail\"}"); return true; }
+      p23_.pixelShop->formatStatusJson(buf, 512);
+      server_.send(200, "application/json", buf);
+      return true;
+    }
+    if (isPost && uri == "/api/pixel/start") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.pixelShop) { server_.send(503, "application/json", "{\"ok\":false}"); return true; }
+      int32_t slot = 0, prof = 0, w = 128, h = 64, bytes = 1024;
+      parseStrictNonNegInt(server_.arg("slot"), slot);
+      parseStrictNonNegInt(server_.arg("prof"), prof);
+      parseStrictNonNegInt(server_.arg("w"), w);
+      parseStrictNonNegInt(server_.arg("h"), h);
+      parseStrictNonNegInt(server_.arg("bytes"), bytes);
+      uint32_t crc = (uint32_t)strtoul(server_.arg("crc").c_str(), nullptr, 16);
+      StudioMod::PixelTransferMeta pm{};
+      pm.slot = (uint8_t)slot; pm.profileId = (uint8_t)prof;
+      pm.width = (uint16_t)w; pm.height = (uint16_t)h; pm.totalBytes = (uint16_t)bytes;
+      pm.expectedCrc = crc;
+      StudioMod::sanitizeShortName(pm.name, StudioMod::PX_NAME_MAX, server_.arg("name").c_str(), "Artwork");
+      uint32_t xid = 0;
+      auto err = p23_.pixelShop->startTransfer(pm, millis(), &xid);
+      snprintf(buf, 128, "{\"ok\":%s,\"xferId\":%lu,\"err\":\"%s\"}",
+               (err == StudioMod::PX_OK) ? "true" : "false", (unsigned long)xid, StudioMod::pixelErrorName(err));
+      server_.send((err == StudioMod::PX_OK) ? 200 : ((err == StudioMod::PX_ERR_BUSY) ? 409 : 400), "application/json", buf);
+      return true;
+    }
+    if (isPost && uri == "/api/pixel/chunk") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.pixelShop) { server_.send(503, "application/json", "{\"ok\":false}"); return true; }
+      int32_t xid = 0, idx = 0;
+      parseStrictNonNegInt(server_.arg("xferId"), xid);
+      parseStrictNonNegInt(server_.arg("idx"), idx);
+      uint8_t raw[StudioMod::PX_CHUNK_BYTES];
+      uint16_t rlen = decodeHexBytes(server_.arg("hex"), raw, StudioMod::PX_CHUNK_BYTES);
+      auto err = (rlen == 0) ? StudioMod::PX_ERR_CHUNK_SIZE
+                             : p23_.pixelShop->writeChunk((uint32_t)xid, (uint8_t)idx, raw, rlen, millis());
+      snprintf(buf, 96, "{\"ok\":%s,\"err\":\"%s\"}",
+               (err == StudioMod::PX_OK) ? "true" : "false", StudioMod::pixelErrorName(err));
+      server_.send((err == StudioMod::PX_OK) ? 200 : 400, "application/json", buf);
+      return true;
+    }
+    if (isPost && uri == "/api/pixel/complete") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.pixelShop) { server_.send(503, "application/json", "{\"ok\":false}"); return true; }
+      int32_t xid = 0; parseStrictNonNegInt(server_.arg("xferId"), xid);
+      auto err = p23_.pixelShop->completeTransfer((uint32_t)xid, millis());
+      snprintf(buf, 96, "{\"ok\":%s,\"err\":\"%s\"}",
+               (err == StudioMod::PX_OK) ? "true" : "false", StudioMod::pixelErrorName(err));
+      server_.send((err == StudioMod::PX_OK) ? 200 : 400, "application/json", buf);
+      return true;
+    }
+    if (isPost && uri == "/api/pixel/act") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.pixelShop) { server_.send(503, "application/json", "{\"ok\":false}"); return true; }
+      String op = server_.arg("op");
+      int32_t slot = 0; parseStrictNonNegInt(server_.arg("slot"), slot);
+      if (op == "cancel") { p23_.pixelShop->cancelTransfer("api"); server_.send(200, "application/json", "{\"ok\":true}"); return true; }
+      if (op == "dismiss") { p23_.pixelShop->dismissDisplay(); server_.send(200, "application/json", "{\"ok\":true}"); return true; }
+      if (op == "delete") {
+        auto err = p23_.pixelShop->deleteSlot((uint8_t)slot);
+        server_.send((err == StudioMod::PX_OK) ? 200 : 400, "application/json", (err == StudioMod::PX_OK) ? "{\"ok\":true}" : "{\"ok\":false}");
+        return true;
+      }
+      if (op == "show") {
+        if (rejectIfBusy(false)) return true;
+        if (p23_.onShowPixelOnPetCb) p23_.onShowPixelOnPetCb();
+        auto err = p23_.pixelShop->showSlot((uint8_t)slot, true);
+        server_.send((err == StudioMod::PX_OK) ? 200 : 400, "application/json", (err == StudioMod::PX_OK) ? "{\"ok\":true}" : "{\"ok\":false}");
+        return true;
+      }
+      server_.send(400, "application/json", "{\"ok\":false,\"err\":\"bad_op\"}");
+      return true;
+    }
+
+    // --- Phase 22B: Music Studio ---
+    if (isGet && uri == "/api/musicstudio/status") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.musicStudio) { server_.send(503, "application/json", "{\"err\":\"unavail\"}"); return true; }
+      p23_.musicStudio->formatStatusJson(buf, 512);
+      server_.send(200, "application/json", buf);
+      return true;
+    }
+    if (isPost && uri == "/api/musicstudio/act") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.musicStudio) { server_.send(503, "application/json", "{\"ok\":false}"); return true; }
+      String op = server_.arg("op");
+      bool gAct = p23_.isGameplayActiveCb ? p23_.isGameplayActiveCb() : false;
+      bool sAct = p23_.isAudioBusyCb ? p23_.isAudioBusyCb() : false;
+      bool mut  = p23_.isAudioMutedCb ? p23_.isAudioMutedCb() : false;
+      if (op == "stop") { p23_.musicStudio->stop(true); server_.send(200, "application/json", "{\"ok\":true}"); return true; }
+      if (op == "play") {
+        int32_t idx = 0; bool isCust = server_.hasArg("custom");
+        parseStrictNonNegInt(isCust ? server_.arg("custom") : server_.arg("preset"), idx);
+        bool ok = isCust ? p23_.musicStudio->playCustom((uint8_t)idx, gAct, sAct, mut, millis())
+                         : p23_.musicStudio->playPreset((uint8_t)idx, gAct, sAct, mut, millis());
+        server_.send(ok ? 200 : 409, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false,\"err\":\"busy_or_invalid\"}");
+        return true;
+      }
+      if (op == "delete") {
+        int32_t s = 0; parseStrictNonNegInt(server_.arg("slot"), s);
+        bool ok = p23_.musicStudio->deleteCustom((uint8_t)s);
+        server_.send(ok ? 200 : 400, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
+        return true;
+      }
+      if (op == "save") {
+        int32_t s = 0, bpm = 120;
+        parseStrictNonNegInt(server_.arg("slot"), s);
+        parseStrictNonNegInt(server_.arg("bpm"), bpm);
+        StudioMod::MelodyTrack tr{};
+        StudioMod::sanitizeShortName(tr.name, sizeof(tr.name), server_.arg("name").c_str(), "Custom");
+        tr.tempoBpm = (uint16_t)bpm;
+        String seq = server_.arg("seq");
+        int pos = 0;
+        while (pos < (int)seq.length() && tr.noteCount < StudioMod::MELODY_MAX_NOTES) {
+          int comma = seq.indexOf(',', pos);
+          String tok = (comma < 0) ? seq.substring(pos) : seq.substring(pos, comma);
+          int c1 = tok.indexOf(':'), c2 = tok.indexOf(':', c1 + 1);
+          if (c1 > 0 && c2 > c1) {
+            tr.notes[tr.noteCount++] = {
+              (uint16_t)tok.substring(0, c1).toInt(),
+              (uint8_t)tok.substring(c1 + 1, c2).toInt(),
+              (uint8_t)tok.substring(c2 + 1).toInt()
+            };
+          }
+          if (comma < 0) break;
+          pos = comma + 1;
+        }
+        bool ok = p23_.musicStudio->saveCustom((uint8_t)s, tr);
+        server_.send(ok ? 200 : 400, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false,\"err\":\"invalid_melody\"}");
+        return true;
+      }
+      server_.send(400, "application/json", "{\"ok\":false}");
+      return true;
+    }
+
+    // --- Phase 22C & 22D: Companion Mailbox & Mini Calendar ---
+    if (isGet && uri == "/api/mailbox") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.mailCal) { server_.send(503, "application/json", "{\"err\":\"unavail\"}"); return true; }
+      int32_t off = 0, lim = 4;
+      if (server_.hasArg("off")) parseStrictNonNegInt(server_.arg("off"), off);
+      if (server_.hasArg("lim")) parseStrictNonNegInt(server_.arg("lim"), lim);
+      p23_.mailCal->formatMailboxJson(buf, 768, (uint8_t)off, (uint8_t)lim);
+      server_.send(200, "application/json", buf);
+      return true;
+    }
+    if (isPost && uri == "/api/mailbox/act") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.mailCal) { server_.send(503, "application/json", "{\"ok\":false}"); return true; }
+      String op = server_.arg("op");
+      bool ok = false; uint32_t id = 0;
+      if (op == "send") {
+        uint32_t sch = (uint32_t)server_.arg("sch").toInt();
+        ok = p23_.mailCal->addMessage(server_.arg("from").c_str(), server_.arg("txt").c_str(), sch, millis(), &id);
+      } else if (op == "ack") {
+        int32_t mid = 0; parseStrictNonNegInt(server_.arg("id"), mid);
+        ok = p23_.mailCal->markRead((uint32_t)mid, true);
+      } else if (op == "delete") {
+        int32_t mid = 0; parseStrictNonNegInt(server_.arg("id"), mid);
+        ok = p23_.mailCal->deleteMessage((uint32_t)mid);
+      }
+      snprintf(buf, 64, "{\"ok\":%s,\"id\":%lu}", ok ? "true" : "false", (unsigned long)id);
+      server_.send(ok ? 200 : 400, "application/json", buf);
+      return true;
+    }
+    if (isGet && uri == "/api/calendar") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.mailCal) { server_.send(503, "application/json", "{\"err\":\"unavail\"}"); return true; }
+      int32_t off = 0, lim = 4;
+      if (server_.hasArg("off")) parseStrictNonNegInt(server_.arg("off"), off);
+      if (server_.hasArg("lim")) parseStrictNonNegInt(server_.arg("lim"), lim);
+      p23_.mailCal->formatCalendarJson(buf, 768, (uint8_t)off, (uint8_t)lim);
+      server_.send(200, "application/json", buf);
+      return true;
+    }
+    if (isPost && uri == "/api/calendar/act") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.mailCal) { server_.send(503, "application/json", "{\"ok\":false}"); return true; }
+      String op = server_.arg("op");
+      bool ok = false; uint32_t id = 0;
+      if (op == "add") {
+        int32_t y = 0, mo = 0, d = 0, rem = 1;
+        parseStrictNonNegInt(server_.arg("y"), y);
+        parseStrictNonNegInt(server_.arg("m"), mo);
+        parseStrictNonNegInt(server_.arg("d"), d);
+        if (server_.hasArg("rem")) parseStrictNonNegInt(server_.arg("rem"), rem);
+        ok = p23_.mailCal->addEvent((uint16_t)y, (uint8_t)mo, (uint8_t)d,
+                                    server_.arg("t").c_str(), server_.arg("ds").c_str(), rem != 0, &id);
+      } else if (op == "complete") {
+        int32_t cid = 0, dn = 1;
+        parseStrictNonNegInt(server_.arg("id"), cid);
+        if (server_.hasArg("done")) parseStrictNonNegInt(server_.arg("done"), dn);
+        ok = p23_.mailCal->setCompleted((uint32_t)cid, dn != 0);
+      } else if (op == "delete") {
+        int32_t cid = 0; parseStrictNonNegInt(server_.arg("id"), cid);
+        ok = p23_.mailCal->deleteEvent((uint32_t)cid);
+      }
+      snprintf(buf, 64, "{\"ok\":%s,\"id\":%lu}", ok ? "true" : "false", (unsigned long)id);
+      server_.send(ok ? 200 : 400, "application/json", buf);
+      return true;
+    }
+
+    // --- Phase 22E & 22F: Knowledge Cards & QR Companion Pairing ---
+    if (isGet && uri == "/api/knowledge") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.knowPair) { server_.send(503, "application/json", "{\"ok\":false}"); return true; }
+      int32_t cid = -1;
+      if (server_.hasArg("id")) {
+        parseStrictNonNegInt(server_.arg("id"), cid);
+      } else {
+        int8_t cat = -1;
+        if (server_.hasArg("cat") && server_.arg("cat") != "-1") {
+          int32_t v = 0; if (parseStrictNonNegInt(server_.arg("cat"), v) && v < 6) cat = (int8_t)v;
+        }
+        cid = (int32_t)p23_.knowPair->nextRandomCard(cat);
+      }
+      p23_.knowPair->formatCardJson(buf, 320, cid);
+      server_.send(StudioMod::isValidKnowledgeCard(cid) ? 200 : 400, "application/json", buf);
+      return true;
+    }
+    if (isGet && uri == "/api/pair/status") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.knowPair) { server_.send(503, "application/json", "{\"err\":\"unavail\"}"); return true; }
+      const char* ip = wifi_ ? wifi_->getInfo().ipStr : "";
+      p23_.knowPair->formatPairingJson(buf, 320, ip, millis());
+      server_.send(200, "application/json", buf);
+      return true;
+    }
+    if (isPost && uri == "/api/pair/act") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.knowPair) { server_.send(503, "application/json", "{\"ok\":false}"); return true; }
+      String op = server_.arg("op");
+      if (op == "gen") {
+        p23_.knowPair->generateToken(millis());
+        const char* ip = wifi_ ? wifi_->getInfo().ipStr : "";
+        p23_.knowPair->formatPairingJson(buf, 320, ip, millis());
+        server_.send(200, "application/json", buf); return true;
+      }
+      if (op == "revoke") {
+        p23_.knowPair->revoke(server_.arg("all") == "1");
+        server_.send(200, "application/json", "{\"ok\":true}"); return true;
+      }
+      if (op == "verify") {
+        uint32_t sid = 0;
+        bool ok = p23_.knowPair->pairWithToken(server_.arg("t").c_str(), server_.arg("lbl").c_str(), millis(), &sid);
+        snprintf(buf, 64, "{\"ok\":%s,\"sid\":%lu}", ok ? "true" : "false", (unsigned long)sid);
+        server_.send(ok ? 200 : 400, "application/json", buf); return true;
+      }
+      server_.send(400, "application/json", "{\"ok\":false}");
+      return true;
+    }
+
+    // --- Phase 22G: Desk Command Sequences (strict HTTP 409 Conflict!) ---
+    if (isGet && uri == "/api/sequences/status") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.deskSeq) { server_.send(503, "application/json", "{\"err\":\"unavail\"}"); return true; }
+      p23_.deskSeq->formatStatusJson(buf, 512);
+      server_.send(200, "application/json", buf);
+      return true;
+    }
+    if (isPost && uri == "/api/sequences/act") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.deskSeq) { server_.send(503, "application/json", "{\"ok\":false}"); return true; }
+      String op = server_.arg("op");
+      int32_t s = 0; parseStrictNonNegInt(server_.arg("slot"), s);
+      if (op == "delete") {
+        bool ok = p23_.deskSeq->deleteSequence((uint8_t)s);
+        server_.send(ok ? 200 : 400, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
+        return true;
+      }
+      if (op == "run") {
+        const char* why = nullptr;
+        auto st = p23_.deskSeq->executeSlot((uint8_t)s, &why);
+        snprintf(buf, 128, "{\"ok\":%s,\"err\":\"%s\"}",
+                 (st == StudioMod::SEQ_OK) ? "true" : "false",
+                 (why && why[0]) ? why : StudioMod::seqExecStatusName(st));
+        server_.send((st == StudioMod::SEQ_OK) ? 200 : ((st == StudioMod::SEQ_ERR_CONFLICT_409) ? 409 : 400),
+                     "application/json", buf);
+        return true;
+      }
+      if (op == "save") {
+        StudioMod::DeskSequence sq{};
+        StudioMod::sanitizeShortName(sq.name, StudioMod::SEQ_NAME_MAX, server_.arg("name").c_str(), "Routine");
+        String steps = server_.arg("steps");
+        int pos = 0;
+        while (pos < (int)steps.length() && sq.stepCount < StudioMod::SEQ_MAX_STEPS) {
+          int comma = steps.indexOf(',', pos);
+          String tok = (comma < 0) ? steps.substring(pos) : steps.substring(pos, comma);
+          int col = tok.indexOf(':');
+          if (col > 0) {
+            sq.steps[sq.stepCount++] = {
+              (uint8_t)tok.substring(0, col).toInt(),
+              (uint8_t)tok.substring(col + 1).toInt()
+            };
+          }
+          if (comma < 0) break;
+          pos = comma + 1;
+        }
+        auto st = p23_.deskSeq->saveSequence((uint8_t)s, sq);
+        snprintf(buf, 96, "{\"ok\":%s,\"err\":\"%s\"}",
+                 (st == StudioMod::SEQ_OK) ? "true" : "false", StudioMod::seqExecStatusName(st));
+        server_.send((st == StudioMod::SEQ_OK) ? 200 : 400, "application/json", buf);
+        return true;
+      }
+      server_.send(400, "application/json", "{\"ok\":false}");
+      return true;
+    }
+
+    return false;
+  }
+
+  Phase23Backends                p23_;
 
   WebServer                      server_{80};
   Lyrics::LyricsModule*          lyrics_      = nullptr;

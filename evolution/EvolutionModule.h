@@ -23,8 +23,9 @@ namespace EvolutionMod {
 
 class EvolutionModule {
 public:
-  using LevelUpCb   = void (*)(uint16_t newLevel, EvolutionStage newStage, bool stageEvolved);
-  using AscensionCb = void (*)(AscensionRank newRank);
+  using LevelUpCb    = void (*)(uint16_t newLevel, EvolutionStage newStage, bool stageEvolved);
+  using AscensionCb  = void (*)(AscensionRank newRank);
+  using PathSwitchCb = void (*)(EvolutionPath newPath, uint32_t nowMs);
 
   static constexpr uint16_t MAX_LEVEL          = 99;
   static constexpr uint32_t MAX_TOTAL_XP       = 999999UL;
@@ -51,8 +52,9 @@ public:
                   (unsigned)progressPct_);
   }
 
-  void setLevelUpCallback(LevelUpCb cb)     { levelUpCb_ = cb; }
-  void setAscensionCallback(AscensionCb cb) { ascensionCb_ = cb; }
+  void setLevelUpCallback(LevelUpCb cb)       { levelUpCb_ = cb; }
+  void setAscensionCallback(AscensionCb cb)   { ascensionCb_ = cb; }
+  void setPathSwitchCallback(PathSwitchCb cb) { pathSwitchCb_ = cb; }
 
   void awardEvent(XpEvent evt, uint32_t nowMs) {
     uint16_t pts = defaultXpForEvent(evt);
@@ -141,6 +143,7 @@ public:
     }
     if (pathSwitches_ < 65000U) pathSwitches_++;
     syncStorage(nowMs);
+    if (pathSwitchCb_ && target != PATH_NONE) pathSwitchCb_(target, nowMs);
     Serial.printf("[EVO-PATH] Switched Path -> %s (%s, switches=%u)\n",
                   pathName(path_), EVOLUTION_PATHS[(uint8_t)path_].focus, (unsigned)pathSwitches_);
     return true;
@@ -266,6 +269,7 @@ private:
   EvolutionStorage storage_;
   LevelUpCb        levelUpCb_        = nullptr;
   AscensionCb      ascensionCb_      = nullptr;
+  PathSwitchCb     pathSwitchCb_     = nullptr;
   uint32_t         totalXp_          = 0;
   uint16_t         level_            = 1;
   EvolutionStage   stage_            = EVO_BABY;

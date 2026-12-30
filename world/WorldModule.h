@@ -34,6 +34,21 @@ namespace WorldMod {
 
 class WorldModule {
 public:
+  using WorldSecretCb    = void (*)(uint8_t areaIdx, uint8_t totalSecrets, uint32_t nowMs);
+  using WorldEventDiscCb = void (*)(uint8_t evtId, uint8_t rarityRaw, uint32_t nowMs);
+  using DimClueFn        = uint8_t (*)(uint8_t areaIdx);
+  using OpenRiftPortalCb = void (*)();
+
+  void setDiscoveryCallbacks(WorldSecretCb secCb, WorldEventDiscCb evtCb) {
+    secretCb_  = secCb;
+    evtDiscCb_ = evtCb;
+  }
+
+  void setDimensionClueProvider(DimClueFn clueFn, OpenRiftPortalCb portalCb) {
+    dimClueFn_   = clueFn;
+    openRiftCb_  = portalCb;
+  }
+
   void begin(SoundEngine* sfx,
              EvolutionMod::EvolutionModule* evo,
              PersonalityMod::PersonalityModule* pers,
@@ -239,6 +254,7 @@ public:
         data_.eventRewardMask |= ebit; // Exact-once claim BEFORE XP award (anti-farm!)
         storage_.markChanged(data_, nowMs, true);
         if (evo_ && ed.rewardXp > 0) evo_->awardXp(ed.rewardXp, ed.name, nowMs);
+        if (evtDiscCb_) evtDiscCb_(activeEvtId_, (uint8_t)ed.rarity, nowMs);
         if (sfx_) sfx_->play(SFX_WIN);
         Serial.printf("[WORLD-EVT] DISCOVERED #%u '%s' [%s] (+%u XP, total=%u/%u)\n",
                       (unsigned)activeEvtId_, ed.name, worldEventRarityName(ed.rarity),
@@ -257,6 +273,7 @@ public:
       const WorldAreaDef& def = WORLD_AREAS[(uint8_t)id];
       storage_.markChanged(data_, nowMs, true);
       if (evo_)  evo_->awardXp(def.discoveryXp, "WorldSecret", nowMs);
+      if (secretCb_) secretCb_((uint8_t)id, countAreaBits(data_.discoveryMask), nowMs);
       if (pers_) {
         PersonalityMod::PersonalityReaction r = pers_->react(PersonalityMod::PCTX_WORLD_DISCOVERY, nowMs, false);
         pers_->queueHomeReaction(r);
@@ -402,6 +419,11 @@ private:
       if (sfx_) sfx_->play(SFX_MENU_BACK);
       return true;
     }
+    if (ev.tripleTap && openRiftCb_) {
+      if (sfx_) sfx_->play(SFX_SURPRISED);
+      openRiftCb_();
+      return false;
+    }
     if (ev.tap) {
       mapCursor_ = (mapCursor_ + 1) % AREA_COUNT;
       if (sfx_) sfx_->play(SFX_MENU_TICK);
@@ -442,6 +464,17 @@ private:
         oled.drawPixel(NX[i], NY[i] - 8, SSD1306_WHITE);
         oled.drawPixel(NX[i] - 1, NY[i] - 7, SSD1306_WHITE);
         oled.drawPixel(NX[i] + 1, NY[i] - 7, SSD1306_WHITE);
+      }
+      // Subtle dimensional rift anomaly spark under host area nodes (never spoils exact rule!)
+      if (dimClueFn_) {
+        uint8_t cl = dimClueFn_(i);
+        if (cl >= 2 && ((nowMs / 320 + i) & 1) == 0) {
+          oled.drawPixel(NX[i], NY[i] + 6, SSD1306_WHITE);
+          if (cl >= 3) {
+            oled.drawPixel(NX[i] - 2, NY[i] + 6, SSD1306_WHITE);
+            oled.drawPixel(NX[i] + 2, NY[i] + 6, SSD1306_WHITE);
+          }
+        }
       }
     }
 
@@ -513,6 +546,18 @@ private:
         oled.printf("%s [%s]", areaName(id), weatherName(weather_));
       }
       oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
+    }
+
+    // Subtle environmental anomaly glint inside Living World host areas when a Secret Dimension hums
+    if (dimClueFn_) {
+      uint8_t cl = dimClueFn_((uint8_t)id);
+      if (cl >= 1 && ((nowMs / (cl >= 2 ? 260 : 520)) & 1) == 0) {
+        oled.drawPixel(118, 16, SSD1306_WHITE);
+        oled.drawPixel(120, 18, SSD1306_WHITE);
+        if (cl >= 2) {
+          oled.drawCircle(119, 17, 3, SSD1306_WHITE);
+        }
+      }
     }
 
     // Ground horizon
@@ -722,6 +767,10 @@ private:
   PersonalityMod::PersonalityModule* pers_ = nullptr;
   ProgressionMod::ProgressionModule* prog_ = nullptr;
   BossMod::BossModule*               boss_ = nullptr;
+  WorldSecretCb                      secretCb_   = nullptr;
+  WorldEventDiscCb                   evtDiscCb_  = nullptr;
+  DimClueFn                          dimClueFn_  = nullptr;
+  OpenRiftPortalCb                   openRiftCb_ = nullptr;
   WorldStorage                       storage_;
   WorldBlob                          data_;
 

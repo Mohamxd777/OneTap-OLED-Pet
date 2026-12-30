@@ -2,6 +2,46 @@
 
 All notable changes to **OneTap OLED Pet (DeskBuddy)** are documented in this file.
 
+## [2.0.0] - 2026-12-30
+
+**DeskBuddy Evolution Complete (`Phases 15–23`) — Website-First Systems, OLED Load Reduction, Recovery & Safe Mode, LittleFS Creative Studio & Companion Services, and Full WebUI Integration.**
+
+### Added
+- **Phase 15 — Memory Timeline & Digital Postcards (`timeline/`):**
+  - Bounded 32-slot chronological memory store (permanent milestone preservation + smart rotating eviction) and 12 collectible Digital Postcards stored in isolated `"time_v1"` NVS (checksummed, debounced), wired to existing Evolution, Bond, Boss, World, Arcade, and Achievement callbacks.
+- **Phase 16 — Secret Dimensions (`dimensions/`):**
+  - 4 hidden realms (*Astral Vault*, *Crystal Echo*, *Clockwork Rift*, *Starforge Sanctum*) in `"dim_v1"` NVS with spoiler-safe `???` masking, 3 discovery points per realm, special realm interactions, and authentic multi-system unlock conditions.
+- **Phase 17 — Alternate Forms & Accessories Expansion (`customization/FormsTypes.h`, `FormsStorage.h`):**
+  - 6 Alternate Character Forms (*Classic Form*, *Guardian Sentinel*, *Astral Explorer*, *Apex Champion*, *Starlight Dreamer*, *Chrono Phantom*) + 6 new rare unlockable accessories (expanding the original 6 to **12 total accessories**) with rare-variant toggle and `"form_v1"` NVS persistence.
+- **Phase 18 — Arcade Challenge Contracts (`contracts/`):**
+  - 3-slot dynamic Challenge Contract board across 5 real gameplay objectives (`cnt_v1` NVS) driven directly by existing game-completion callbacks without duplicating game or tournament managers.
+- **Phase 19 — Constellation System (`constellation/`):**
+  - 12-star connected-milestone DAG (`cst_v1` NVS) with compile/runtime cycle verification, reversible Action/Spirit build branches, and *Apex Polaris* mastery capstone.
+- **Phase 20 — Lightweight Highlight Replay & OLED Load Reduction (`highlights/`, `My_mini_agent.ino`):**
+  - 16-slot priority-retained 28-byte POD highlight store (`hl_v1` NVS) across 8 real event types for browser HTML5 Canvas replay.
+  - **OLED Load Reduction:** Removed heavy dedicated OLED dashboards (`LegacyUI`, `TimelineUI`, `DimensionUI`, `ConstellationUI`, `renderHomeStarlight()`) so Website-First systems never degrade 60 FPS OLED responsiveness.
+- **Phase 21 — Recovery & Safe Mode (`recovery/`):**
+  - Deliberate `GPIO4 + GPIO5` (≥ 1200 ms) boot Safe Mode entry, automatic 3-boot failure loop guard with 15 s healthy uptime disarm, nonessential module isolation, 8 structured 4-state diagnostic checks (`PASS`/`WARNING`/`FAILURE`/`NOT_CHECKED`), and mandatory two-step confirmation tokens for safe-config recovery (strictly protecting all user progression).
+- **Phase 22 — Creative Studio & Companion Services (`studio/`, LittleFS on 896 KB `spiffs` partition):**
+  - Mounted `LittleFS` cleanly on the unused `896 KB` `spiffs` partition (`0x310000`) **after** BLE + Wi-Fi initialization (zero large binary images ever stored in 20 KB NVS!).
+  - **Pixel Workshop:** `ssd1306_128x64_mono1` 1,024-byte chunked transfer (`8 × 128 B`) with incremental FNV-1a CRC verification and 4 atomic LittleFS artwork slots.
+  - **Music Studio:** 7 built-in presets + 4 custom 24-note buzzer melodies (`GPIO3`, non-blocking, active-gameplay & mute safe).
+  - **Companion Mailbox & Mini Calendar:** 8-slot inbox + 10-event calendar in LittleFS with reliable-clock guard (honest unsynced status, zero fabricated reminders).
+  - **24 Offline Knowledge Cards** (`PROGMEM`, 6 categories) & **Ephemeral QR Companion Pairing** (hardware-RNG 8-char tokens, 5-min TTL, zero Wi-Fi credentials).
+  - **Desk Command Sequences:** 4 multi-step local routines enforcing strict HTTP `409 Conflict` under physical input or active gameplay.
+- **Phase 23 — Final WebUI Integration, Zero-Heap API Router & Release Prep (`webui/p23.css`, `webui/p23.js`, `webui/index.html`, `webui/build_webui.py`, `web_companion.h`):**
+  - Integrated all 12 Website-First systems cleanly inside the immutable 6-section homepage (`#sec-device` → `#sec-character` → `#sec-animations` → `#sec-arcade` → `#sec-studio` → Remaining Features): Arcade Contracts, Alt Forms & 12 Acc, Secret Dimensions + Living Legacy, Interactive SVG Constellation Map + mobile list, Memory Timeline & 12 Digital Postcards, Browser Highlight Replay stage, 7-tab Creative Studio Hub (Pixel Workshop with PNG/JPG/WebP upload, 2:1 mouse+touch cropper, Floyd-Steinberg dither & local browser library; 512×320 PNG Photo Booth; Music Studio; Mailbox; Calendar & Knowledge Cards; Pure-JS QR Pairing; Desk Sequences), and Recovery & Safe Mode controls.
+  - Consolidated all 28 Phase 15–22 HTTP routes into a single zero-heap `handlePhase23Api()` dispatcher in `web_companion.h` (reclaiming `+11.5 KB` free heap, `+11.8 KB` contiguous block, `+28.9 KB` min-free watermark, and `12.8 KB` Flash).
+  - Expanded CI Regression Lab to **58 invariants** (`scripts/check_invariants.py`) and **18 C++17 logic suites** (`tests/test_logic.cpp`).
+
+### Verified Metrics (`ESP32-C3 SuperMini`, Core `4.0.0`, `huge_app`, `COM12`)
+- Flash: `2,152,341 / 3,145,728 B` (`68%` — below `70%` CI gate)
+- Static SRAM: `64,872 / 327,680 B` (`19%` — below `25%` CI gate)
+- Gzipped PROGMEM WebUI: `72,356 B` (`271,496 B` raw, `0 B` SRAM, 21 sprites)
+- LittleFS (`spiffs` partition): `36,864 / 917,504 B` used (`OK`)
+- Live Runtime Heap (Wi-Fi STA + mDNS + BLE + LittleFS simultaneous): `32,320 B` free heap, `19,444 B` max contiguous block, `29,160 B` min-free watermark
+- 4-Viewport Browser QA (`1280×900`, `1440×900`, `390×844`, `360×800`): `0` console errors, `0` horizontal overflow, immutable homepage order & all Phase 15–22 interactive modules verified.
+
 ## [1.8.0] - 2026-12-30
 
 **DeskBuddy Phase 14 (`v2.0-P14`) — Complete WebUI Integration, Cute Scenes Precision Repair & Frontend Optimization.**

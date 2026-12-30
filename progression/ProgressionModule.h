@@ -23,7 +23,8 @@ namespace ProgressionMod {
 
 class ProgressionModule {
 public:
-  using ToastCb = void (*)(const char* title, const char* sub, uint16_t xp, bool isAchievement);
+  using ToastCb           = void (*)(const char* title, const char* sub, uint16_t xp, bool isAchievement);
+  using AchievementTierCb = void (*)(uint8_t achId, uint8_t tierRaw, uint32_t nowMs);
 
   void begin(EvolutionMod::EvolutionModule* evo, PersonalityMod::PersonalityModule* pers) {
     evo_  = evo;
@@ -91,6 +92,7 @@ public:
   }
 
   void setToastCallback(ToastCb cb) { toastCb_ = cb; }
+  void setAchievementTierCallback(AchievementTierCb cb) { achTierCb_ = cb; }
 
   void service(uint32_t nowMs) {
     if (nowMs - lastTimePollMs_ >= 2000UL) {
@@ -554,6 +556,7 @@ private:
         storage_.markChanged(data_, nowMs, true);
         awardCentralXp(xp, def.name, nowMs);
         if (pers_) pers_->rememberMilestone(idx, nowMs);
+        if (achTierCb_) achTierCb_(idx, (uint8_t)tier, nowMs);
 
         Serial.printf("[ACH] TIER UP #%u '%s' -> %s (+%u XP, cur=%u/%u)\n",
                       (unsigned)idx, def.name, tierName(tier), (unsigned)xp,
@@ -699,6 +702,7 @@ private:
   ProgressionStorage                 storage_;
   ProgressionBlob                    data_;
   ToastCb                            toastCb_           = nullptr;
+  AchievementTierCb                  achTierCb_         = nullptr;
   uint32_t                           lastTimePollMs_    = 0;
   uint32_t                           lastWinterCountMs_ = 0;
   uint32_t                           pendingNextDayKey_ = 0;

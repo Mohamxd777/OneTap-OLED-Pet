@@ -5,6 +5,7 @@
 #include <math.h>
 #include "CustomizationTypes.h"
 #include "CustomizationStorage.h"
+#include "FormsStorage.h"
 #include "SecretEvents.h"
 #include "../animals/PenguinWinterScene.h"
 #include "../evolution/EvolutionModule.h"
@@ -29,22 +30,22 @@ public:
     evo_  = evo;
     pers_ = pers;
     storage_.load(data_);
+    formStorage_.load(formData_);
 
     enforceUnlockConstraints();
 
     uint32_t seed = (uint32_t)ESP.getEfuseMac() ^ micros() ^ 0xA51C3E11UL;
     secrets_.begin(seed);
 
-    Serial.printf("[CUST] Loaded: pre=%s expr=%s thm=%s acc=%s eye=%s fx=%s grt=%s int=%s fav=%s\n",
+    Serial.printf("[CUST] Loaded: form=%s pre=%s expr=%s thm=%s acc=%s(var=%d) eye=%s fx=%s\n",
+                  formName(activeForm()),
                   identityPresetName(data_.presetId),
                   expressionName((ExpressionId)data_.preferredExpr),
                   themeName((ThemeId)data_.theme),
                   accessoryName((AccessoryId)data_.accessory),
+                  formData_.rareAccVariant ? 1 : 0,
                   eyeStyleName((EyeStyle)data_.eyeStyle),
-                  ambientEffectName((AmbientEffectId)data_.ambientEffect),
-                  greetingStyleName((GreetingStyle)data_.greetingStyle),
-                  reactionIntensityName((ReactionIntensity)data_.reactionIntensity),
-                  favoriteIdleName((FavoriteIdleId)data_.favoriteIdle));
+                  ambientEffectName((AmbientEffectId)data_.ambientEffect));
   }
 
   // Feed live read-only progression signals (Bond, Resonance, Boss, World, Ach)
@@ -55,6 +56,49 @@ public:
     bossesCleared_ = bossesClr;
     worldSecrets_  = worldSec;
     achCount_      = achCnt;
+  }
+
+  // Extended Phase 17 read-only signals for Alternate Forms & Expanded Accessories
+  void setFormSignals(bool storyCh5, uint16_t cups, uint8_t platCnt,
+                      uint8_t focusTier, uint8_t winterTier, uint8_t bossTier,
+                      uint8_t dimsDisc) {
+    storyCh5Done_   = storyCh5;
+    cupsCompleted_  = cups;
+    platinumCount_  = platCnt;
+    focusAchTier_   = focusTier;
+    winterAchTier_  = winterTier;
+    bossAchTier_    = bossTier;
+    dimsDiscovered_ = dimsDisc;
+    // Refresh unlocked form bitmask opportunistically (does NOT change activeForm!)
+    uint8_t nextM = computeUnlockedFormMask(formData_.unlockedMask, formUnlockContext());
+    if (nextM != formData_.unlockedMask) {
+      formData_.unlockedMask = nextM;
+      formStorage_.markChanged(formData_, millis());
+    }
+    if (!signalsReady_) {
+      signalsReady_ = true;
+      enforceUnlockConstraints();
+    }
+  }
+
+  FormUnlockContext formUnlockContext() const {
+    FormUnlockContext c;
+    c.evoStage       = evo_ ? (uint8_t)evo_->stage() : 0;
+    c.ascRank        = evo_ ? (uint8_t)evo_->ascension() : 0;
+    c.evoPath        = evo_ ? (uint8_t)evo_->path() : 0;
+    c.bondLevel      = bondLevel_;
+    c.resonanceRank  = resonanceRank_;
+    c.storyCh5Done   = storyCh5Done_;
+    c.worldSecrets   = worldSecrets_;
+    c.bossesCleared  = bossesCleared_;
+    c.cupsCompleted  = cupsCompleted_;
+    c.achCount       = achCount_;
+    c.platinumCount  = platinumCount_;
+    c.focusAchTier   = focusAchTier_;
+    c.winterAchTier  = winterAchTier_;
+    c.bossAchTier    = bossAchTier_;
+    c.dimsDiscovered = dimsDiscovered_;
+    return c;
   }
 
   IdentityUnlockContext unlockContext() const {
@@ -74,8 +118,15 @@ public:
     secrets_.setTriggerCallback(cb);
   }
 
-  void service(uint32_t nowMs) { storage_.service(nowMs); }
-  bool flushIfDirty(uint32_t nowMs) { return storage_.flushIfDirty(nowMs); }
+  void service(uint32_t nowMs) {
+    storage_.service(nowMs);
+    formStorage_.service(nowMs);
+  }
+  bool flushIfDirty(uint32_t nowMs) {
+    bool a = storage_.flushIfDirty(nowMs);
+    bool b = formStorage_.flushIfDirty(nowMs);
+    return a || b;
+  }
 
   void updateSecrets(uint32_t nowMs, bool safeOnHome) {
     PersonalityMod::PersonalityType pt = pers_ ? pers_->active() : PersonalityMod::PERS_PLAYFUL;
@@ -101,7 +152,12 @@ public:
     return (uint8_t)currentEvoStage() >= (uint8_t)requiredStageForEye(e);
   }
   bool isAccessoryUnlocked(AccessoryId a) const {
-    return (uint8_t)currentEvoStage() >= (uint8_t)requiredStageForAccessory(a);
+    return isAccessoryUnlockedForContext(a, formUnlockContext());
+  }
+  bool isFormUnlockedNow(AlternateFormId f) const {
+    if (!isValidFormId((int32_t)f)) return false;
+    uint8_t m = computeUnlockedFormMask(formData_.unlockedMask, formUnlockContext());
+    return (m & (1U << (uint8_t)f)) != 0;
   }
   bool isThemeUnlocked(ThemeId t) const {
     return (uint8_t)currentEvoStage() >= (uint8_t)requiredStageForTheme(t);
@@ -248,6 +304,41 @@ public:
     return true;
   }
 
+  // --- Phase 17 Alternate Forms & Rare Accessory Variant Mutators (Reversible, Non-Destructive!) ---
+  bool setFormStrict(int32_t idx, uint32_t nowMs) {
+    if (!isValidFormId(idx)) return false;
+    uint32_t dk = readLocalDayKeyCust();
+    if (!switchFormInBlob(formData_, idx, formUnlockContext(), dk)) return false;
+    formStorage_.markChanged(formData_, nowMs);
+    Serial.printf("[FORM] Active -> %s (prev=%s, switches=%u, effAcc=%s)\n",
+                  formName(activeForm()), formName(prevForm()),
+                  (unsigned)formData_.switchCount, accessoryName(effectiveAccessory()));
+    return true;
+  }
+
+  bool revertForm(uint32_t nowMs) {
+    uint32_t dk = readLocalDayKeyCust();
+    if (!revertFormInBlob(formData_, formUnlockContext(), dk)) return false;
+    formStorage_.markChanged(formData_, nowMs);
+    Serial.printf("[FORM] Reverted -> %s (prev=%s)\n",
+                  formName(activeForm()), formName(prevForm()));
+    return true;
+  }
+
+  void cycleForm(uint32_t nowMs) {
+    uint8_t base = formData_.activeForm % FORM_COUNT;
+    for (uint8_t step = 1; step <= FORM_COUNT; step++) {
+      uint8_t cand = (base + step) % FORM_COUNT;
+      if (isFormUnlockedNow((AlternateFormId)cand)) { setFormStrict(cand, nowMs); return; }
+    }
+  }
+
+  bool setRareAccessoryVariant(bool on, uint32_t nowMs) {
+    formData_.rareAccVariant = on ? 1 : 0;
+    formStorage_.markChanged(formData_, nowMs);
+    return true;
+  }
+
   // Cycle helpers for OLED Customize menu (skips locked items cleanly!)
   void cyclePreset(uint32_t nowMs) {
     uint8_t base = (data_.presetId < PRESET_COUNT) ? data_.presetId : (PRESET_COUNT - 1);
@@ -321,6 +412,64 @@ public:
   ReactionIntensity reactionIntensity() const   { return (ReactionIntensity)data_.reactionIntensity; }
   AmbientEffectId   ambientEffect() const       { return (AmbientEffectId)data_.ambientEffect; }
   FavoriteIdleId    favoriteIdle() const        { return (FavoriteIdleId)data_.favoriteIdle; }
+  AlternateFormId   activeForm() const          { return (AlternateFormId)(formData_.activeForm % FORM_COUNT); }
+  AlternateFormId   prevForm() const            { return (AlternateFormId)(formData_.prevForm % FORM_COUNT); }
+  bool              rareAccessoryVariant() const{ return formData_.rareAccVariant != 0; }
+  AccessoryId       effectiveAccessory() const  { return resolveEffectiveAccessory(accessory(), activeForm()); }
+
+  // Form-aware behavior layer (reuses existing Personality & EyeEngine; falls back cleanly!)
+  uint8_t resolveFormHomeEmotion(uint8_t defaultEmo, bool specialAvailable = true) const {
+    return resolveFormEmotion(activeForm(), false, specialAvailable, defaultEmo);
+  }
+  uint8_t resolveFormTapEmotion(uint8_t defaultEmo, bool specialAvailable = true) const {
+    return resolveFormEmotion(activeForm(), true, specialAvailable, defaultEmo);
+  }
+  uint32_t scaleFormIdleDurationMs(uint32_t baseMs) const {
+    AlternateFormId f = activeForm();
+    if (f == FORM_STANDARD) return baseMs;
+    return (baseMs * (uint32_t)ALTERNATE_FORM_DEFS[(uint8_t)f].idlePacePct) / 100UL;
+  }
+  uint32_t scaleFormCuddleHoldMs(uint32_t baseMs) const {
+    AlternateFormId f = activeForm();
+    if (f == FORM_STANDARD) return baseMs;
+    return (baseMs * (uint32_t)ALTERNATE_FORM_DEFS[(uint8_t)f].cuddleBonusPct) / 100UL;
+  }
+  const char* activeFormCaption() const {
+    AlternateFormId f = activeForm();
+    return (f != FORM_STANDARD) ? ALTERNATE_FORM_DEFS[(uint8_t)f].caption : nullptr;
+  }
+
+  FormSnapshot formSnapshot() const {
+    uint8_t m = computeUnlockedFormMask(formData_.unlockedMask, formUnlockContext());
+    FormSnapshot s;
+    s.activeForm     = activeForm();
+    s.prevForm       = prevForm();
+    s.unlockedMask   = m;
+    s.unlockedCount  = popcount8Frm(m);
+    s.rareAccVariant = rareAccessoryVariant();
+    s.switchCount    = formData_.switchCount;
+    s.dirty          = formStorage_.isDirty();
+    s.nvsWriteCount  = formStorage_.writeCount();
+    return s;
+  }
+
+  // Fixed-buffer JSON prepared for Phase 23 GET /api/forms (zero heap!)
+  int formatFormsJson(char* buf, size_t cap) const {
+    FormSnapshot fs = formSnapshot();
+    uint16_t accMask = 0;
+    for (uint8_t i = 0; i < ACC_COUNT; i++) if (isAccessoryUnlocked((AccessoryId)i)) accMask |= (uint16_t)(1U << i);
+    return snprintf(buf, cap,
+      "{\"v\":%u,\"form\":%u,\"formName\":\"%s\",\"tag\":\"%s\",\"prev\":%u,"
+      "\"unlMask\":%u,\"unlCnt\":%u,\"tot\":%u,\"rareVar\":%s,\"sw\":%u,"
+      "\"acc\":%u,\"accName\":\"%s\",\"accEff\":%u,\"accMask\":%u,\"accTot\":%u}",
+      (unsigned)formData_.version, (unsigned)fs.activeForm, formName(fs.activeForm),
+      formShort(fs.activeForm), (unsigned)fs.prevForm,
+      (unsigned)fs.unlockedMask, (unsigned)fs.unlockedCount, (unsigned)FORM_COUNT,
+      fs.rareAccVariant ? "true" : "false", (unsigned)fs.switchCount,
+      (unsigned)data_.accessory, accessoryName(accessory()),
+      (unsigned)effectiveAccessory(), (unsigned)accMask, (unsigned)ACC_COUNT
+    );
+  }
 
   // Scale reaction hold time using active ReactionIntensity (real behavioral effect!)
   uint32_t scaleReactionHoldMs(uint32_t baseMs) const {
@@ -401,14 +550,15 @@ public:
     }
   }
 
-  // --- 60 FPS Zero-Heap Home Screen Overlays (Theme + Eye + Accessory + Ambient FX + Expr Aura + Secrets!) ---
-  void renderHomeOverlays(Adafruit_SSD1306& oled, bool isEmotionMode, uint32_t nowMs) const {
+  // --- 60 FPS Zero-Heap Home Screen Overlays (Theme + Form + Eye + Accessory + Ambient FX + Aura + Secrets!) ---
+  void renderHomeOverlays(Adafruit_SSD1306& oled, bool isEmotionMode, uint32_t nowMs, uint8_t currentEmo = 0) const {
     drawThemeOverlay(oled, theme(), nowMs);
     drawAmbientEffectOverlay(oled, ambientEffect(), nowMs);
 
     if (isEmotionMode) {
+      drawAlternateFormOverlay(oled, activeForm(), nowMs);
       drawEyeStyleOverlay(oled, eyeStyle(), nowMs);
-      drawAccessoryOverlay(oled, accessory(), nowMs);
+      drawAccessoryOverlay(oled, effectiveAccessory(), currentEmo, rareAccessoryVariant(), nowMs);
       drawExpressionAura(oled, EXPRESSION_DEFS[data_.preferredExpr % EXPR_COUNT].auraStyle, nowMs);
     }
 
@@ -418,10 +568,10 @@ public:
   // Fixed-buffer JSON serializer for GET /api/custom (zero heap churn!)
   int formatCustomizationJson(char* buf, size_t cap) const {
     IdentityUnlockContext uc = unlockContext();
-    uint8_t  eyeMask = 0, accMask = 0, thmMask = 0, preMask = 0, grtMask = 0, fxMask = 0;
-    uint16_t exprMask = 0;
+    uint8_t  eyeMask = 0, thmMask = 0, preMask = 0, grtMask = 0, fxMask = 0;
+    uint16_t accMask = 0, exprMask = 0;
     for (uint8_t i = 0; i < EYE_STYLE_COUNT; i++) if (isEyeUnlocked((EyeStyle)i))           eyeMask  |= (1U << i);
-    for (uint8_t i = 0; i < ACC_COUNT;       i++) if (isAccessoryUnlocked((AccessoryId)i))  accMask  |= (1U << i);
+    for (uint8_t i = 0; i < ACC_COUNT;       i++) if (isAccessoryUnlocked((AccessoryId)i))  accMask  |= (uint16_t)(1U << i);
     for (uint8_t i = 0; i < THEME_COUNT;     i++) if (isThemeUnlocked((ThemeId)i))          thmMask  |= (1U << i);
     for (uint8_t i = 0; i < PRESET_COUNT;    i++) if (isPresetUnlocked((IdentityPresetId)i, uc)) preMask |= (1U << i);
     for (uint8_t i = 0; i < EXPR_COUNT;      i++) if (isExpressionUnlocked((ExpressionId)i, uc)) exprMask |= (uint16_t)(1U << i);
@@ -461,9 +611,13 @@ public:
 
 private:
   void enforceUnlockConstraints() {
-    if (!isEyeUnlocked((EyeStyle)data_.eyeStyle))           data_.eyeStyle = EYE_CLASSIC;
-    if (!isAccessoryUnlocked((AccessoryId)data_.accessory)) data_.accessory = ACC_NONE;
-    if (!isThemeUnlocked((ThemeId)data_.theme))             data_.theme = THEME_CLASSIC;
+    if (!isEyeUnlocked((EyeStyle)data_.eyeStyle)) data_.eyeStyle = EYE_CLASSIC;
+    if (!isThemeUnlocked((ThemeId)data_.theme))   data_.theme    = THEME_CLASSIC;
+    if (data_.accessory >= ACC_COUNT) {
+      data_.accessory = ACC_NONE;
+    } else if (data_.accessory < 6 || signalsReady_) {
+      if (!isAccessoryUnlocked((AccessoryId)data_.accessory)) data_.accessory = ACC_NONE;
+    }
   }
 
   static void drawAmbientEffectOverlay(Adafruit_SSD1306& oled, AmbientEffectId fx, uint32_t nowMs) {
@@ -582,7 +736,73 @@ private:
     }
   }
 
-  static void drawAccessoryOverlay(Adafruit_SSD1306& oled, AccessoryId a, uint32_t nowMs) {
+  static uint32_t readLocalDayKeyCust() {
+    struct tm ti;
+    if (!getLocalTime(&ti, 0)) return 0;
+    int y = ti.tm_year + 1900, m = ti.tm_mon + 1, d = ti.tm_mday;
+    if (y < 2024 || y > 2099 || m < 1 || m > 12 || d < 1 || d > 31) return 0;
+    return (uint32_t)y * 10000UL + (uint32_t)m * 100UL + (uint32_t)d;
+  }
+
+  static void drawAlternateFormOverlay(Adafruit_SSD1306& oled, AlternateFormId f, uint32_t nowMs) {
+    if (f == FORM_STANDARD) return;
+    float t = nowMs * 0.003f;
+    bool pulse = ((nowMs / 360) & 1) == 0;
+    if (f == FORM_GUARDIAN) {
+      // Aegis Guardian: Twin protective corner shield emblems (strictly in outer margins x=2..11 & 116..125)
+      oled.drawLine(3, 24, 10, 24, SSD1306_WHITE);
+      oled.drawLine(3, 24, 3, 31, SSD1306_WHITE);
+      oled.drawLine(10, 24, 10, 31, SSD1306_WHITE);
+      oled.drawLine(3, 31, 6, 35, SSD1306_WHITE);
+      oled.drawLine(10, 31, 6, 35, SSD1306_WHITE);
+      oled.drawLine(117, 24, 124, 24, SSD1306_WHITE);
+      oled.drawLine(117, 24, 117, 31, SSD1306_WHITE);
+      oled.drawLine(124, 24, 124, 31, SSD1306_WHITE);
+      oled.drawLine(117, 31, 121, 35, SSD1306_WHITE);
+      oled.drawLine(124, 31, 121, 35, SSD1306_WHITE);
+      if (pulse) { oled.drawPixel(6, 28, SSD1306_WHITE); oled.drawPixel(121, 28, SSD1306_WHITE); }
+    } else if (f == FORM_EXPLORER) {
+      // Rift Pathfinder: Mini compass rose in bottom-right corner + subtle top scan arc
+      oled.drawCircle(118, 52, 5, SSD1306_WHITE);
+      int16_t nx = (int16_t)roundf(cosf(t) * 4.0f);
+      int16_t ny = (int16_t)roundf(sinf(t) * 4.0f);
+      oled.drawLine(118, 52, 118 + nx, 52 + ny, SSD1306_WHITE);
+      oled.drawFastHLine(4, 11, pulse ? 8 : 5, SSD1306_WHITE);
+      oled.drawFastHLine(116, 11, pulse ? 8 : 5, SSD1306_WHITE);
+    } else if (f == FORM_CHAMPION) {
+      // Apex Champion: Bold outer-edge victory wings (x=2..11 & 116..125, y=22..42)
+      int16_t lift = pulse ? -1 : 0;
+      oled.drawLine(2, 24 + lift, 11, 28, SSD1306_WHITE);
+      oled.drawLine(3, 30 + lift, 11, 33, SSD1306_WHITE);
+      oled.drawLine(5, 36 + lift, 11, 38, SSD1306_WHITE);
+      oled.drawLine(125, 24 + lift, 116, 28, SSD1306_WHITE);
+      oled.drawLine(124, 30 + lift, 116, 33, SSD1306_WHITE);
+      oled.drawLine(122, 36 + lift, 116, 38, SSD1306_WHITE);
+    } else if (f == FORM_DREAMER) {
+      // Astral Dreamer: Crescent moon (top-left) + softly bobbing dream star motes
+      oled.drawCircle(10, 18, 4, SSD1306_WHITE);
+      oled.fillCircle(12, 17, 3, SSD1306_BLACK);
+      int16_t dy = (int16_t)roundf(sinf(t * 0.9f) * 3.0f);
+      oled.drawPixel(118, 46 + dy, SSD1306_WHITE);
+      oled.drawPixel(121, 40 - dy, SSD1306_WHITE);
+      oled.drawPixel(8, 48 - dy, SSD1306_WHITE);
+    } else if (f == FORM_PHANTOM) {
+      // Rare Secret Form: Chrono Phantom — twin orbiting phase motes + dimensional corner ticks
+      int16_t ox = 64 + (int16_t)roundf(cosf(t * 1.4f) * 58.0f);
+      int16_t oy = 32 + (int16_t)roundf(sinf(t * 1.4f) * 24.0f);
+      oled.drawCircle(ox, oy, 2, SSD1306_WHITE);
+      oled.drawPixel(127 - ox, 63 - oy, SSD1306_WHITE);
+      oled.drawFastVLine(2, 18, pulse ? 10 : 6, SSD1306_WHITE);
+      oled.drawFastVLine(125, 36, pulse ? 10 : 6, SSD1306_WHITE);
+    }
+  }
+
+  static void drawAccessoryOverlay(Adafruit_SSD1306& oled, AccessoryId a,
+                                   uint8_t currentEmo, bool rareVar, uint32_t nowMs) {
+    bool happyLike = (currentEmo == 1 || currentEmo == 2 || currentEmo == 10 || currentEmo == 11 || currentEmo == 13);
+    bool fierceLike = (currentEmo == 3 || currentEmo == 4 || currentEmo == 10);
+    bool surprisedLike = (currentEmo == 6 || currentEmo == 11);
+
     if (a == ACC_WINTER_SCARF) {
       AnimalMod::drawCozyWinterScarf(oled, 64, 41, 46, 22, nowMs, false);
     } else if (a == ACC_BEANIE) {
@@ -615,6 +835,81 @@ private:
       oled.fillTriangle(58, 10 + bob, 64, 1 + bob, 70, 10 + bob, SSD1306_WHITE);
       oled.fillTriangle(69, 10 + bob, 74, 2 + bob, 78, 10 + bob, SSD1306_WHITE);
       oled.fillRect(50, 9 + bob, 29, 3, SSD1306_WHITE);
+    } else if (a == ACC_WIZARD_HAT) {
+      // Pointed brimmed Wizard Hat (x=40..88, y=0..10) + expression-reactive twinkling star
+      oled.fillRect(40, 0, 48, 11, SSD1306_BLACK);
+      oled.drawFastHLine(41, 10, 46, SSD1306_WHITE);
+      oled.drawFastHLine(45, 9, 38, SSD1306_WHITE);
+      oled.drawLine(50, 9, 64, 0, SSD1306_WHITE);
+      oled.drawLine(78, 9, 64, 0, SSD1306_WHITE);
+      uint32_t rate = (happyLike || surprisedLike) ? 140UL : 340UL;
+      if (((nowMs / rate) & 1) == 0) {
+        oled.drawFastHLine(62, 5, 5, SSD1306_WHITE);
+        oled.drawFastVLine(64, 3, 5, SSD1306_WHITE);
+      }
+      if (rareVar) {
+        oled.drawPixel(44, 4, SSD1306_WHITE);
+        oled.drawPixel(84, 4, SSD1306_WHITE);
+      }
+    } else if (a == ACC_ANGEL_HALO) {
+      // Floating glowing Angel Halo (x=48..80, y=1..6)
+      int16_t bob = ((nowMs / 320) & 1) ? 0 : 1;
+      oled.drawRoundRect(50, 1 + bob, 28, 5, 2, SSD1306_WHITE);
+      if (happyLike || rareVar) {
+        oled.drawPixel(46, 3 + bob, SSD1306_WHITE);
+        oled.drawPixel(81, 3 + bob, SSD1306_WHITE);
+      }
+      if (rareVar && ((nowMs / 240) & 1) == 0) {
+        oled.drawPixel(64, 0, SSD1306_WHITE);
+      }
+    } else if (a == ACC_DEVIL_HORNS) {
+      // Curved Devil Horns above outer brows (x=26..38 & 90..101, y=1..10)
+      int16_t tw = (fierceLike && ((nowMs / 180) & 1)) ? -1 : 0;
+      oled.fillTriangle(30, 10, 38, 10, 28, 2 + tw, SSD1306_WHITE);
+      oled.fillTriangle(90, 10, 98, 10, 100, 2 + tw, SSD1306_WHITE);
+      if (rareVar && ((nowMs / 220) & 1) == 0) {
+        oled.drawPixel(27, 1, SSD1306_WHITE);
+        oled.drawPixel(101, 1, SSD1306_WHITE);
+      }
+    } else if (a == ACC_FLOWER_CROWN) {
+      // 3-Blossom Flower Crown garland (x=34..94, y=1..8)
+      oled.drawFastHLine(38, 7, 52, SSD1306_WHITE);
+      static const int16_t FX[3] = { 44, 64, 84 };
+      for (uint8_t k = 0; k < 3; k++) {
+        int16_t r = (k == 1 && happyLike) ? 3 : 2;
+        oled.drawCircle(FX[k], 4, r, SSD1306_WHITE);
+        oled.drawPixel(FX[k], 4, SSD1306_WHITE);
+      }
+      if (rareVar && ((nowMs / 300) & 1) == 0) {
+        oled.drawPixel(35, 3, SSD1306_WHITE);
+        oled.drawPixel(93, 3, SSD1306_WHITE);
+      }
+    } else if (a == ACC_SPACE_HELMET) {
+      // Open-center rounded Space Helmet visor arc (x=4..123, y=1..52) + blinking comm antenna
+      oled.drawFastHLine(24, 1, 80, SSD1306_WHITE);
+      oled.drawLine(24, 1, 8, 12, SSD1306_WHITE);
+      oled.drawLine(104, 1, 120, 12, SSD1306_WHITE);
+      oled.drawFastVLine(8, 12, 34, SSD1306_WHITE);
+      oled.drawFastVLine(120, 12, 34, SSD1306_WHITE);
+      oled.drawLine(8, 46, 20, 52, SSD1306_WHITE);
+      oled.drawLine(120, 46, 108, 52, SSD1306_WHITE);
+      // Comm antenna on right side
+      oled.drawFastVLine(122, 6, 8, SSD1306_WHITE);
+      uint32_t blinkMs = surprisedLike ? 140UL : 420UL;
+      if (((nowMs / blinkMs) & 1) == 0) oled.fillCircle(122, 5, 1, SSD1306_WHITE);
+      if (rareVar) oled.drawLine(13, 14, 18, 10, SSD1306_WHITE);
+    } else if (a == ACC_BUTTERFLY_WINGS) {
+      // Delicate outer-edge Butterfly Wings (x=1..13 & 114..126, y=22..44)
+      uint32_t flapMs = happyLike ? 160UL : 340UL;
+      int16_t flap = ((nowMs / flapMs) & 1) ? 0 : 2;
+      oled.drawRoundRect(2 + flap, 22, 10 - flap, 10, 3, SSD1306_WHITE);
+      oled.drawRoundRect(4 + flap, 33, 8 - flap, 9, 3, SSD1306_WHITE);
+      oled.drawRoundRect(116, 22, 10 - flap, 10, 3, SSD1306_WHITE);
+      oled.drawRoundRect(116, 33, 8 - flap, 9, 3, SSD1306_WHITE);
+      if (rareVar && ((nowMs / 260) & 1) == 0) {
+        oled.drawPixel(1, 20, SSD1306_WHITE);
+        oled.drawPixel(126, 20, SSD1306_WHITE);
+      }
     }
   }
 
@@ -622,12 +917,22 @@ private:
   PersonalityMod::PersonalityModule* pers_ = nullptr;
   CustomizationStorage               storage_;
   CustomizationBlob                  data_;
+  FormsStorage                       formStorage_;
+  FormBlob                           formData_;
   SecretEventEngine                  secrets_;
-  uint8_t                            bondLevel_     = 0;
-  uint8_t                            resonanceRank_ = 0;
-  uint8_t                            bossesCleared_ = 0;
-  uint8_t                            worldSecrets_  = 0;
-  uint8_t                            achCount_      = 0;
+  uint8_t                            bondLevel_      = 0;
+  uint8_t                            resonanceRank_  = 0;
+  uint8_t                            bossesCleared_  = 0;
+  uint8_t                            worldSecrets_   = 0;
+  uint8_t                            achCount_       = 0;
+  bool                               storyCh5Done_   = false;
+  uint16_t                           cupsCompleted_  = 0;
+  uint8_t                            platinumCount_  = 0;
+  uint8_t                            focusAchTier_   = 0;
+  uint8_t                            winterAchTier_  = 0;
+  uint8_t                            bossAchTier_    = 0;
+  uint8_t                            dimsDiscovered_ = 0;
+  bool                               signalsReady_   = false;
 };
 
 } // namespace CustomMod

@@ -14,6 +14,7 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <Preferences.h>
+#include <LittleFS.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include <math.h>
@@ -37,12 +38,19 @@
 #include "boss/Boss.h"
 #include "world/World.h"
 #include "arcade/Arcade.h"
-#include "legacy/Legacy.h"
+#include "legacy/LegacyModule.h"
 #include "ghost/Ghost.h"
 #include "backup/Backup.h"
 #include "life/Life.h"
 #include "diagnostics/Diagnostics.h"
 #include "smartdesk/SmartDesk.h"
+#include "timeline/TimelineModule.h"
+#include "dimensions/DimensionModule.h"
+#include "contracts/Contracts.h"
+#include "constellation/ConstellationModule.h"
+#include "highlights/Highlights.h"
+#include "recovery/Recovery.h"
+#include "studio/Studio.h"
 #include "web_companion.h"
 
 Adafruit_SSD1306           oled(OLED_WIDTH, OLED_HEIGHT, &Wire, -1, 600000UL, 400000UL);
@@ -78,7 +86,6 @@ WorldMod::WorldModule             world;
 ArcadeMod::ArcadeModule           arcade;
 ArcadeMod::SecretRoomModule       secretRoom;
 LegacyMod::LegacyModule           legacy;
-LegacyMod::LegacyUI               legacyUI;
 GhostMod::GhostModule             ghost;
 BackupMod::BackupModule           backup;
 BackupMod::BackupUI               backupUI;
@@ -87,11 +94,24 @@ DiagMod::DiagnosticsModule        diag;
 DiagMod::DiagnosticsUI            diagUI;
 SmartDeskMod::SmartDeskModule     smartDesk;
 SmartDeskMod::SmartDeskUI         smartDeskUI;
+TimelineMod::TimelineModule       timeline;
+DimensionMod::DimensionModule     dimensions;
+ContractMod::ContractModule       contracts;
+ContractMod::ContractUI           contractUI;
+ConstellationMod::ConstellationModule constellation;
+HighlightMod::HighlightModule     highlights;
+RecoveryMod::RecoveryModule       recovery;
+StudioMod::PixelWorkshopModule    pixelShop;
+StudioMod::MusicStudioModule      musicStudio;
+StudioMod::MailboxCalendarModule  mailCal;
+StudioMod::KnowledgePairingModule knowPair;
+StudioMod::DeskSequenceModule     deskSeq;
 WebCompanion               webUI;
 
 bool     oledInitOk   = false;
 uint8_t  oledI2cAddr  = OLED_ADDR_PRIMARY;
 bool     nvsInitOk    = false;
+bool     studioFsOk   = false;
 
 enum AppState : uint8_t {
   STATE_PET = 0,
@@ -108,7 +128,6 @@ enum AppState : uint8_t {
   STATE_CUSTOMIZE,
   STATE_BOSS,
   STATE_WORLD,
-  STATE_LEGACY,
   STATE_CHAMPIONSHIP,
   STATE_SECRET_ROOM,
   STATE_GAMES_MODE,
@@ -128,7 +147,8 @@ enum AppState : uint8_t {
   STATE_CLOCK,
   STATE_BACKUP_CONFIRM,
   STATE_DIAGNOSTICS,
-  STATE_SMART_DESK
+  STATE_SMART_DESK,
+  STATE_CONTRACTS
 };
 
 AppState appState = STATE_PET;
@@ -238,7 +258,6 @@ static const char* const MAIN_MENU_ITEMS[] = {
   "Settings",
   "Boss Battles",
   "Living World",
-  "Living Legacy",
   "Back to Pet"
 };
 constexpr uint8_t MAIN_MENU_COUNT = sizeof(MAIN_MENU_ITEMS) / sizeof(MAIN_MENU_ITEMS[0]);
@@ -264,7 +283,6 @@ static const char* const MAIN_MENU_SUBS[] = {
   "Sound & Display",
   "3 Epic Boss Fights",
   "5 Areas & Secrets",
-  "Bond, Museum & Story",
   "Animated Eyes"
 };
 
@@ -319,17 +337,22 @@ void enterState(AppState s, int8_t defaultSel = 0) {
       moodReturnMs = (pr.holdMs > 0) ? (millis() + custom.scaleReactionHoldMs(pr.holdMs)) : 0;
     } else {
       pr = personality.react(PersonalityMod::PCTX_RETURN_HOME, millis(), isLateNightHour());
-      // Honor user's Identity Studio preferred expression & greeting style cleanly!
-      Emotion homeEmo = (custom.preferredExpression() != CustomMod::EXPR_CURIOUS)
-                          ? (Emotion)custom.preferredEmotionRaw()
-                          : pr.emotion;
+      // Honor user's Alternate Form & Identity Studio preferred expression & greeting style cleanly!
+      Emotion baseHome = (custom.preferredExpression() != CustomMod::EXPR_CURIOUS)
+                           ? (Emotion)custom.preferredEmotionRaw()
+                           : pr.emotion;
+      Emotion homeEmo = (Emotion)custom.resolveFormHomeEmotion((uint8_t)baseHome, true);
       eyes.setEmotion(homeEmo);
       moodReturnMs = (pr.holdMs > 0) ? (millis() + custom.scaleReactionHoldMs(pr.holdMs)) : 0;
       if (custom.greetingStyle() != CustomMod::GREET_WARM) {
         personality.setCaption(custom.activeGreetingText(), millis(), 2600UL);
+      } else if (custom.activeFormCaption()) {
+        personality.setCaption(custom.activeFormCaption(), millis(), 2400UL);
+      } else if (constellation.activeBuildCaption()) {
+        personality.setCaption(constellation.activeBuildCaption(), millis(), 2200UL);
       }
     }
-    nextAutoMoodMs = millis() + personality.scaleIdleDurationMs(5000);
+    nextAutoMoodMs = millis() + custom.scaleFormIdleDurationMs(personality.scaleIdleDurationMs(5000));
   } else if (s == STATE_MUSIC) {
     music.enter();
     progression.onFeatureUsed(ProgressionMod::FEAT_MUSIC, millis());
@@ -481,6 +504,11 @@ void flushAllModules(uint32_t nowMs) {
   arcade.flushIfDirty(nowMs);
   legacy.flushIfDirty(nowMs);
   ghost.flushIfDirty(nowMs);
+  timeline.flushIfDirty(nowMs);
+  dimensions.flushIfDirty(nowMs);
+  contracts.flushIfDirty(nowMs);
+  constellation.flushIfDirty(nowMs);
+  highlights.flushIfDirty(nowMs);
 }
 
 void onBackupNeedConfirm() {
@@ -491,6 +519,26 @@ void onBackupNeedConfirm() {
 
 void onBackupApplied() {
   sound.play(SFX_WIN);
+}
+
+// Phase 21 Safe Configuration Recovery Callback:
+// Restores SAFE DEFAULT CONFIGURATION ONLY ("mini_agent" config keys + runtime flags).
+// NEVER wipes or touches ANY player progression namespace or Wi-Fi credentials!
+bool applySafeDefaultConfigOnly(const RecoveryMod::SafeDefaultConfig& defs) {
+  settingAutoMood = defs.autoMood;
+  settingDimMode  = defs.dimMode;
+  settingLocked   = defs.locked;
+  quickSleepMode  = defs.quickSleep;
+  activeTempoBpm  = defs.tempoBpm;
+  sound.setMuted(defs.muted);
+  applyContrast();
+  if (nvsInitOk) {
+    prefs.putBool("automood", defs.autoMood);
+    prefs.putBool("dim",      defs.dimMode);
+    prefs.putBool("muted",    defs.muted);
+    prefs.putInt("fav_track", defs.favTrackIdx);
+  }
+  return nvsInitOk;
 }
 
 void onBatteryStateChange(BatteryMod::BatteryState newState,
@@ -555,21 +603,102 @@ void setQuickSleep(bool enable) {
 }
 
 void onEvolutionAscended(EvolutionMod::AscensionRank newRank) {
+  uint32_t now = millis();
   sound.play(SFX_WIN);
-  personality.setCaption(EvolutionMod::ascensionName(newRank), millis(), 3400UL);
+  personality.setCaption(EvolutionMod::ascensionName(newRank), now, 3400UL);
   PersonalityMod::PersonalityReaction er =
-    personality.react(PersonalityMod::PCTX_EVOLUTION_UP, millis(), isLateNightHour());
+    personality.react(PersonalityMod::PCTX_EVOLUTION_UP, now, isLateNightHour());
   personality.queueHomeReaction(er);
+  timeline.onAscensionMilestone((uint8_t)newRank, now);
+  highlights.onEvolutionEvent(1, (uint16_t)newRank, evolution.level(),
+                              (uint8_t)custom.activeForm(), timeline.rawData().nextSeq, now);
+}
+
+void onEvolutionPathSwitched(EvolutionMod::EvolutionPath newPath, uint32_t nowMs) {
+  timeline.onEvolutionPathChosen((uint8_t)newPath, nowMs);
+  if (newPath != EvolutionMod::PATH_NONE) {
+    highlights.onEvolutionEvent(2, (uint16_t)newPath, evolution.level(),
+                                (uint8_t)custom.activeForm(), timeline.rawData().nextSeq, nowMs);
+  }
 }
 
 void onEvolutionLevelUp(uint16_t newLevel, EvolutionMod::EvolutionStage newStage, bool stageEvolved) {
+  uint32_t now = millis();
   personality.setEvolutionContext((uint8_t)newStage, newLevel);
   sound.play(stageEvolved ? SFX_WIN : SFX_SCORE);
+  timeline.onEvolutionMilestone(newLevel, (uint8_t)newStage, stageEvolved, now);
   if (stageEvolved) {
-    progression.onEvolutionStageTransition(newStage, millis());
-    PersonalityMod::PersonalityReaction er = personality.react(PersonalityMod::PCTX_EVOLUTION_UP, millis(), isLateNightHour());
+    progression.onEvolutionStageTransition(newStage, now);
+    highlights.onEvolutionEvent(0, (uint16_t)newStage, newLevel,
+                                (uint8_t)custom.activeForm(), timeline.rawData().nextSeq, now);
+    PersonalityMod::PersonalityReaction er = personality.react(PersonalityMod::PCTX_EVOLUTION_UP, now, isLateNightHour());
     personality.queueHomeReaction(er);
   }
+}
+
+void onAchievementTierForTimeline(uint8_t achId, uint8_t tierRaw, uint32_t nowMs) {
+  if (achId == (uint8_t)ProgressionMod::ACH_WINTER_FRIEND) {
+    timeline.onWinterSceneFirstSeen(nowMs);
+  }
+  timeline.onAchievementTierUnlocked(achId, tierRaw, nowMs);
+  if (tierRaw >= 3U) {
+    highlights.onRareAchievement(achId, tierRaw, (uint8_t)custom.activeForm(),
+                                 timeline.rawData().nextSeq, nowMs);
+  }
+}
+
+void onWorldSecretForTimeline(uint8_t areaIdx, uint8_t totalSecrets, uint32_t nowMs) {
+  timeline.onWorldSecretDiscovered(areaIdx, totalSecrets, nowMs);
+}
+
+void onWorldEventForTimeline(uint8_t evtId, uint8_t rarityRaw, uint32_t nowMs) {
+  timeline.onWorldEventDiscovered(evtId, rarityRaw, nowMs);
+}
+
+void onCupCompleteForTimeline(uint8_t formatId, uint32_t nowMs) {
+  timeline.onTournamentCompleted(formatId, nowMs);
+  ArcadeMod::ArcadeSnapshot as = arcade.snapshot();
+  uint16_t bestSc = (formatId == (uint8_t)ArcadeMod::TOURN_1P_5ROUND) ? (uint16_t)as.bestScore5R : (uint16_t)as.bestScore3R;
+  highlights.onTournamentResult(formatId, bestSc, (uint8_t)custom.activeForm(),
+                                timeline.rawData().nextSeq, nowMs);
+}
+
+void onSecretVaultForTimeline(uint32_t nowMs) {
+  timeline.onSecretVaultUnlocked(nowMs);
+}
+
+void onBondForTimeline(uint8_t bondLvl, uint32_t nowMs) {
+  timeline.onBondLevelReached(bondLvl, nowMs);
+  if (bondLvl >= 2U) {
+    highlights.onLegacyMilestone(0, bondLvl, legacy.bondPoints(),
+                                 (uint8_t)custom.activeForm(), timeline.rawData().nextSeq, nowMs);
+  }
+}
+
+void onResonanceForTimeline(uint8_t resRank, uint32_t nowMs) {
+  timeline.onResonanceRankReached(resRank, nowMs);
+  if (resRank >= 1U) {
+    highlights.onLegacyMilestone(1, resRank, legacy.bondPoints(),
+                                 (uint8_t)custom.activeForm(), timeline.rawData().nextSeq, nowMs);
+  }
+}
+
+void onStoryForTimeline(uint8_t chIdx, uint32_t nowMs) {
+  timeline.onStoryChapterUnlocked(chIdx, nowMs);
+  if (chIdx == 4U) {
+    highlights.onLegacyMilestone(2, chIdx, legacy.bondPoints(),
+                                 (uint8_t)custom.activeForm(), timeline.rawData().nextSeq, nowMs);
+  }
+}
+
+void onDimensionForHighlight(uint8_t dimId, bool completed, uint32_t nowMs) {
+  highlights.onDimensionEvent(dimId, completed, (uint8_t)custom.activeForm(),
+                              timeline.rawData().nextSeq, nowMs);
+}
+
+void onConstellationForHighlight(bool firstStar, bool polaris, uint8_t totalLit, uint32_t nowMs) {
+  highlights.onConstellationMilestone(firstStar, polaris, totalLit,
+                                      (uint8_t)custom.activeForm(), timeline.rawData().nextSeq, nowMs);
 }
 
 void onProgressionToast(const char* title, const char* sub, uint16_t xp, bool isAchievement) {
@@ -601,7 +730,9 @@ void onPersonalityChanged(PersonalityMod::PersonalityType newType, PersonalityMo
 }
 
 void onGame1PStart(GameId id, uint8_t activeMod) {
-  ghost.beginRun(id, activeMod, millis());
+  uint32_t now = millis();
+  ghost.beginRun(id, activeMod, now);
+  contracts.onGameStarted((uint8_t)id, activeMod, now);
 }
 
 void onGame1PResult(bool won, bool newBest, int score) {
@@ -615,6 +746,15 @@ void onGame1PResult(bool won, bool newBest, int score) {
   games.setReactionTag(personality.gameResultTag(won, newBest));
   GhostMod::GhostRunSummary gs = ghost.finishRun(games.activeGame(), score, (uint8_t)usedMod, now);
   games.setGhostTag(gs.supported ? gs.banner : "");
+  bool beatGhost = (gs.supported && gs.outcome == GhostMod::GOUT_BEAT_GHOST);
+  if (won) timeline.onGameVictory(false, (uint8_t)games.activeGame(), beatGhost, now);
+  else if (beatGhost) timeline.recordCatalog(TimelineMod::EVT_FIRST_GHOST_WIN, now, (uint8_t)games.activeGame());
+  ContractMod::ContractEvalResult cntRes = contracts.onGameFinished((uint8_t)games.activeGame(), score, won, (uint8_t)usedMod, now);
+  if (cntRes.completedCount > 0) {
+    uint32_t cid = contracts.snapshot().nextContractId;
+    highlights.onContractCompleted(cid, (uint16_t)(score > 0 ? score : 0), cntRes.masterCleared,
+                                   (uint8_t)custom.activeForm(), timeline.rawData().nextSeq, now);
+  }
   personality.queueHomeReaction(r);
   bool perfReflex = (games.activeGame() == GAME_REACTION && won); // Verified <280ms Reaction win
   bool isModRun   = (usedMod != ArcadeMod::MOD_NONE);
@@ -652,6 +792,7 @@ void onGame2PResult(uint8_t winner, int p1Score, int p2Score) {
   bool perfReflex = (games2P.activeGame() == GAME2P_REFLEX) &&
                     ((winner == 1 && p2Score == 0) || (winner == 2 && p1Score == 0));
   progression.onGameCompleted(true, (uint8_t)games2P.activeGame(), hasWinner, false, perfReflex, now);
+  if (hasWinner) timeline.onGameVictory(true, (uint8_t)games2P.activeGame(), false, now);
   if (arcade.isTournamentActive() && arcade.activeFormat() == ArcadeMod::TOURN_2P_3ROUND) {
     arcade.onTournament2PRoundFinished(winner, now);
     enterState(STATE_CHAMPIONSHIP);
@@ -661,8 +802,15 @@ void onGame2PResult(uint8_t winner, int p1Score, int p2Score) {
 }
 
 void onBossResultForArcade(bool won) {
+  uint32_t now = millis();
+  if (won && boss.activePhase() == BossMod::BPHASE_VICTORY) {
+    BossMod::BossSnapshot bs = boss.snapshot();
+    timeline.onBossVictory((uint8_t)boss.activeBoss(), bs.clearedCount, now);
+    highlights.onBossVictory((uint8_t)boss.activeBoss(), bs.bestCombo, bs.clearedCount >= 3,
+                             (uint8_t)custom.activeForm(), timeline.rawData().nextSeq, now);
+  }
   if (arcade.isTournamentActive() && arcade.activeFormat() == ArcadeMod::TOURN_BOSS_RUSH) {
-    arcade.onBossRushStageFinished(won, millis());
+    arcade.onBossRushStageFinished(won, now);
     enterState(STATE_CHAMPIONSHIP);
   }
 }
@@ -679,13 +827,15 @@ void onPomodoroFocus(bool started, bool finished) {
       personality.react(PersonalityMod::PCTX_FOCUS_DONE, now, isLateNightHour());
     personality.queueHomeReaction(r);
     progression.onFocusSessionCompleted(now);
+    timeline.onFocusSessionCompleted(now);
     Serial.printf("[PERS-REACT] Focus DONE -> %s (%s)\n", emotionName(r.emotion), r.tag);
   }
 }
 
 void onSecretEventTriggered(CustomMod::SecretEventId id) {
-  (void)id;
-  progression.onSecretEventWitnessed(millis());
+  uint32_t now = millis();
+  progression.onSecretEventWitnessed(now);
+  timeline.onSecretEventWitnessed((uint8_t)id, now);
   sound.play(SFX_SURPRISED);
 }
 
@@ -819,10 +969,11 @@ void onWebMode(const char* mode) {
   else if (strcmp(mode, "cust") == 0)    { sound.play(SFX_MENU_OPEN); enterState(STATE_CUSTOMIZE); }
   else if (strcmp(mode, "boss") == 0)    { boss.enterHub(); sound.play(SFX_MENU_OPEN); enterState(STATE_BOSS); }
   else if (strcmp(mode, "world") == 0)   { world.enterMap(); sound.play(SFX_MENU_OPEN); enterState(STATE_WORLD); }
-  else if (strcmp(mode, "legacy") == 0)  { legacyUI.enter(LegacyMod::LegacyUI::VIEW_HUB); sound.play(SFX_MENU_OPEN); enterState(STATE_LEGACY); }
-  else if (strcmp(mode, "bond") == 0)    { legacyUI.enter(LegacyMod::LegacyUI::VIEW_BOND); sound.play(SFX_MENU_OPEN); enterState(STATE_LEGACY); }
-  else if (strcmp(mode, "museum") == 0)  { legacyUI.enter(LegacyMod::LegacyUI::VIEW_MUSEUM); sound.play(SFX_MENU_OPEN); enterState(STATE_LEGACY); }
-  else if (strcmp(mode, "story") == 0)   { legacyUI.enter(LegacyMod::LegacyUI::VIEW_STORY); sound.play(SFX_MENU_OPEN); enterState(STATE_LEGACY); }
+  else if (strcmp(mode, "legacy") == 0 || strcmp(mode, "bond") == 0 ||
+           strcmp(mode, "museum") == 0 || strcmp(mode, "story") == 0) {
+    // Phase 20 Website-First: Living Legacy renders in WebUI (no heavy OLED screen!)
+    legacy.refreshNow(millis());
+  }
   else if (strcmp(mode, "secret") == 0)  {
     if (arcade.isSecretRoomUnlocked() || arcade.unlockSecretRoom(millis())) {
       secretRoom.enter(millis());
@@ -834,6 +985,43 @@ void onWebMode(const char* mode) {
   else if (strcmp(mode, "diag") == 0)    { diagUI.enter(); sound.play(SFX_MENU_OPEN); enterState(STATE_DIAGNOSTICS); }
   else if (strcmp(mode, "desk") == 0)    { smartDeskUI.enter(); sound.play(SFX_MENU_OPEN); enterState(STATE_SMART_DESK); }
 }
+
+bool isGameplayActiveNow() {
+  return (appState == STATE_GAME_PLAY || appState == STATE_GAME_2P_PLAY ||
+          (appState == STATE_BOSS && boss.inCombat()));
+}
+
+void onSeqOledDim(bool dim) {
+  settingDimMode = dim;
+  if (nvsInitOk) prefs.putBool("dim", dim);
+  applyContrast();
+}
+
+void onSeqAutoMood(bool en) {
+  settingAutoMood = en;
+  if (nvsInitOk) prefs.putBool("automood", en);
+}
+
+bool onSeqMelodyPreset(uint8_t idx) {
+  return musicStudio.playPreset(idx, isGameplayActiveNow(), sound.isActive(), sound.isMuted(), millis());
+}
+
+bool onSeqPixelShow(uint8_t slot) {
+  if (checkWebRemoteAllowed(false) != nullptr) return false;
+  if (appState != STATE_PET) enterState(STATE_PET);
+  return pixelShop.showSlot(slot, true) == StudioMod::PX_OK;
+}
+
+void onRunRecoveryCheckFromWeb() {
+  int32_t fav = nvsInitOk ? prefs.getInt("fav_track", (int32_t)Lyrics::DEFAULT_PLAYLIST_IDX) : -1;
+  recovery.runNonDestructiveChecks(nvsInitOk, fav, activeTempoBpm,
+                                   wifiMgr.state() == WifiMod::WIFI_STATE_CONNECTED,
+                                   music.isConnected(), millis());
+}
+
+bool isAudioBusyForWeb()  { return sound.isActive(); }
+bool isAudioMutedForWeb() { return sound.isMuted(); }
+void onShowPixelOnPet()   { if (appState != STATE_PET) enterState(STATE_PET); }
 
 bool onWebDeskProfile(int32_t pid) {
   bool ok = smartDesk.applyProfileStrict(pid, millis(), settingDimMode, settingAutoMood);
@@ -1023,7 +1211,6 @@ const char* getWebActiveAnimName() {
     case STATE_CUSTOMIZE:    return "Customize";
     case STATE_BOSS:         return boss.inCombat() ? BossMod::bossName(boss.activeBoss()) : "Boss Arena";
     case STATE_WORLD:        return (world.activeView() == WorldMod::WVIEW_AREA) ? WorldMod::areaName(world.currentArea()) : "Living World";
-    case STATE_LEGACY:       return "Living Legacy";
     case STATE_CHAMPIONSHIP: return "Arcade Cup";
     case STATE_SECRET_ROOM:  return "Secret Vault";
     case STATE_MUSIC:        return "Music Remote";
@@ -1188,10 +1375,6 @@ void drawMainMenuIcon(uint8_t idx, int16_t cx, int16_t cy, uint32_t nowMs) {
       WorldMod::WorldModule::drawMainMenuIcon(oled, cx, cy, world.snapshot().discoveryCount, nowMs);
       break;
     }
-    case 20: { // Living Legacy: Pedestal + Glowing Trophy!
-      LegacyMod::LegacyUI::drawMainMenuIcon(oled, cx, cy, legacy.exhibitsUnlockedCount(), nowMs);
-      break;
-    }
     default: { // Back to Pet: Blinking mini eyes!
       EyeEngine::drawMiniEyes(oled, cx, cy, nowMs, false);
       break;
@@ -1319,6 +1502,7 @@ const char* gamesModeLabel(uint8_t idx) {
     case 2: return "Championship & Mods";
     case 3: return "Boss Arena (3 Boss)";
     case 4: return "Records & Stats";
+    case 5: return "Challenge Contracts";
     default: return "< Back";
   }
 }
@@ -1453,7 +1637,7 @@ void printStatus() {
   BossMod::BossSnapshot bs = boss.snapshot();
   WorldMod::WorldSnapshot ws = world.snapshot();
   ArcadeMod::ArcadeSnapshot as = arcade.snapshot();
-  Serial.println(F("=== SYSTEM STATUS v2.0-P2 ==="));
+  Serial.println(F("=== SYSTEM STATUS v2.0.0 ==="));
   Serial.printf("  Heap  : free=%lu maxBlk=%lu minFree=%lu\n",
                 (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap(),
                 (unsigned long)ESP.getMinFreeHeap());
@@ -1536,6 +1720,206 @@ void applyMainShowcaseItem(uint8_t idx, uint32_t nowMs) {
   } else {
     eyes.setScene((ActivityScene)it.param);
     Serial.printf("[SHOWCASE] %u/%u Scene: %s\n", idx + 1, MAIN_SHOWCASE_LEN, sceneName((ActivityScene)it.param));
+  }
+}
+
+// Phase 22 Creative Studio Serial CLI helpers — strictly `__attribute__((noinline))`
+// with bounded 128-byte streaming chunks so `processSerialLine()` NEVER bloats `loopTask` stack!
+__attribute__((noinline)) void runStudioPxTest(uint32_t now) {
+  uint8_t ch[StudioMod::PX_CHUNK_BYTES];
+  uint32_t crc = 2166136261UL;
+  for (uint8_t c = 0; c < StudioMod::PX_CHUNKS_PER_FRAME; c++) {
+    for (uint16_t i = 0; i < StudioMod::PX_CHUNK_BYTES; i++) {
+      uint16_t off = (uint16_t)(c * StudioMod::PX_CHUNK_BYTES + i);
+      ch[i] = ((off / 16U) & 1U) ? 0xAA : 0x55;
+    }
+    crc = StudioMod::fnv1aUpdate(crc, ch, sizeof(ch));
+  }
+  StudioMod::PixelTransferMeta m{};
+  m.slot = 0; m.profileId = 0; m.width = 128; m.height = 64; m.totalBytes = 1024; m.expectedCrc = crc;
+  strncpy(m.name, "CheckerTest", StudioMod::PX_NAME_MAX - 1);
+  uint32_t xid = 0;
+  auto eStart = pixelShop.startTransfer(m, now, &xid);
+  bool chunksOk = (eStart == StudioMod::PX_OK);
+  for (uint8_t c = 0; c < StudioMod::PX_CHUNKS_PER_FRAME && chunksOk; c++) {
+    for (uint16_t i = 0; i < StudioMod::PX_CHUNK_BYTES; i++) {
+      uint16_t off = (uint16_t)(c * StudioMod::PX_CHUNK_BYTES + i);
+      ch[i] = ((off / 16U) & 1U) ? 0xAA : 0x55;
+    }
+    chunksOk = (pixelShop.writeChunk(xid, c, ch, StudioMod::PX_CHUNK_BYTES, now) == StudioMod::PX_OK);
+  }
+  auto eDone = chunksOk ? pixelShop.completeTransfer(xid, now) : StudioMod::PX_ERR_CHUNK_ORDER;
+  auto eShow = pixelShop.showSlot(0, true);
+  bool disp  = pixelShop.isDisplaying();
+  pixelShop.dismissDisplay();
+  char buf[512];
+  int len = pixelShop.formatStatusJson(buf, sizeof(buf));
+  Serial.printf("[ST-PX] start=%s chunks=%d done=%s show=%s disp=%d jsonLen=%d trunc=%s\n%s\n",
+                StudioMod::pixelErrorName(eStart), chunksOk ? 1 : 0,
+                StudioMod::pixelErrorName(eDone), StudioMod::pixelErrorName(eShow),
+                disp ? 1 : 0, len, (len < 0 || (size_t)len >= sizeof(buf)) ? "YES" : "NO", buf);
+}
+
+__attribute__((noinline)) void runStudioSelftest() {
+  // Non-destructive on-chip test of ALL 7 Phase 22 pure C++17 engines (compact stack!)
+  StudioMod::PixelTransferSession ps{}; uint32_t xseq = 0;
+  StudioMod::PixelTransferMeta badSz{ 0, 0, 128, 64, 2048, 0, "Big" };
+  bool pxBad = (StudioMod::beginTransferState(ps, badSz, xseq, 100UL) == StudioMod::PX_ERR_OVERSIZED);
+  uint8_t ch[StudioMod::PX_CHUNK_BYTES]; memset(ch, 0x3C, sizeof(ch));
+  uint32_t goodCrc = 2166136261UL;
+  for (uint8_t i = 0; i < 8; i++) goodCrc = StudioMod::fnv1aUpdate(goodCrc, ch, sizeof(ch));
+  StudioMod::PixelTransferMeta okM{ 0, 0, 128, 64, 1024, goodCrc, "Ok" };
+  bool pxOk = (StudioMod::beginTransferState(ps, okM, xseq, 100UL) == StudioMod::PX_OK) &&
+              (StudioMod::acceptTransferChunkState(ps, xseq, 2, ch, 128, 110UL) == StudioMod::PX_ERR_CHUNK_ORDER) &&
+              (StudioMod::finalizeTransferState(ps, xseq, 120UL) == StudioMod::PX_ERR_INCOMPLETE);
+  StudioMod::beginTransferState(ps, okM, xseq, 200UL);
+  for (uint8_t i = 0; i < 8; i++) StudioMod::acceptTransferChunkState(ps, xseq, i, ch, 128, 210UL + i);
+  bool pxDone = (StudioMod::finalizeTransferState(ps, xseq, 250UL) == StudioMod::PX_OK);
+
+  StudioMod::MelodyTrack mBad{}; mBad.tempoBpm = 120; mBad.noteCount = 1; mBad.notes[0] = { 50, 2, 0 };
+  StudioMod::MelodyTrack mOk{};  mOk.tempoBpm = 120;  mOk.noteCount = 1;  mOk.notes[0] = { 440, 2, 0 };
+  bool musOk = (!StudioMod::validateMelodyTrack(mBad)) && StudioMod::validateMelodyTrack(mOk);
+
+  bool mailOk = StudioMod::validateTextStrict("Hi", StudioMod::MAIL_TEXT_MAX) &&
+                !StudioMod::validateTextStrict("", StudioMod::MAIL_TEXT_MAX) &&
+                !StudioMod::validateTextStrict("Bad\"Quote", StudioMod::MAIL_TEXT_MAX);
+  bool calOk  = StudioMod::isValidCalendarDate(2028, 2, 29) &&
+                !StudioMod::isValidCalendarDate(2026, 2, 29) &&
+                !StudioMod::isValidCalendarDate(2026, 4, 31);
+
+  StudioMod::KnowledgeHistory kh{};
+  uint8_t k1 = StudioMod::pickRandomKnowledgeCard(kh, 2, 7);
+  uint8_t k2 = StudioMod::pickRandomKnowledgeCard(kh, 2, 7);
+  bool knowOk = (k1 != 0xFF && k2 != 0xFF && k1 != k2 && !StudioMod::isValidKnowledgeCard(99));
+
+  StudioMod::PairingState pst{};
+  StudioMod::generatePairingTokenInState(pst, 0x12345678UL, 0x9ABCDEF0UL, 1000UL);
+  bool pairOk = StudioMod::isPairingTokenValidNow(pst, 2000UL) &&
+                !StudioMod::isPairingTokenValidNow(pst, 1000UL + StudioMod::PAIR_TOKEN_TTL_MS + 1UL);
+
+  StudioMod::DeskSequence sq{}; sq.stepCount = 2;
+  sq.steps[0] = { StudioMod::SEQ_ACT_SCENE, 2 };
+  sq.steps[1] = { StudioMod::SEQ_ACT_PIXEL_SHOW, 0 };
+  bool seqOk = (StudioMod::validateDeskSequence(sq) == StudioMod::SEQ_ERR_CONFLICTING);
+
+  bool allOk = pxBad && pxOk && pxDone && musOk && mailOk && calOk && knowOk && pairOk && seqOk;
+  Serial.printf("[STUDIO-SELFTEST] px=%d mus=%d mail=%d cal=%d know=%d pair=%d seq=%d -> %s\n",
+                (pxBad && pxOk && pxDone), musOk, mailOk, calOk, knowOk, pairOk, seqOk,
+                allOk ? "ALL_PASS" : "FAIL");
+}
+
+__attribute__((noinline)) void handleStudioSerialCmd(const String& cmd) {
+  String arg = (cmd.length() > 7) ? cmd.substring(7) : "status";
+  arg.trim(); arg.toLowerCase();
+  uint32_t now = millis();
+  if (arg == "pxtest") {
+    runStudioPxTest(now);
+  } else if (arg == "selftest") {
+    runStudioSelftest();
+  } else if (arg == "mtest") {
+    StudioMod::MelodyTrack tr{};
+    strncpy(tr.name, "DeskTune", sizeof(tr.name) - 1);
+    tr.tempoBpm = 140; tr.noteCount = 4;
+    tr.notes[0] = {523, 2, 1}; tr.notes[1] = {659, 2, 1};
+    tr.notes[2] = {784, 2, 1}; tr.notes[3] = {1047, 4, 0};
+    bool saved   = musicStudio.saveCustom(0, tr);
+    bool blkGame = !musicStudio.playCustom(0, true, false, false, now);
+    bool blkSfx  = !musicStudio.playCustom(0, false, true, false, now);
+    bool played  = musicStudio.playCustom(0, false, false, sound.isMuted(), now);
+    bool wasPlay = musicStudio.isPlaying();
+    musicStudio.stop(true);
+    bool stopped = !musicStudio.isPlaying();
+    char buf[512];
+    int len = musicStudio.formatStatusJson(buf, sizeof(buf));
+    Serial.printf("[ST-MUS] save=%d blkGame=%d blkSfx=%d play=%d/%d stop=%d jsonLen=%d trunc=%s\n%s\n",
+                  saved, blkGame, blkSfx, played, wasPlay, stopped,
+                  len, (len < 0 || (size_t)len >= sizeof(buf)) ? "YES" : "NO", buf);
+  } else if (arg == "mailtest") {
+    uint32_t id1 = 0, id2 = 0;
+    bool add1 = mailCal.addMessage("Phone", "Hello DeskBuddy!", 0, now, &id1);
+    bool dup  = !mailCal.addMessage("Phone", "Hello DeskBuddy!", 0, now + 1000UL, nullptr);
+    bool bad  = !mailCal.addMessage("Phone", "", 0, now, nullptr);
+    bool ack  = (id1 > 0) ? mailCal.markRead(id1, true) : false;
+    bool add2 = mailCal.addMessage("Web", "Temp Note", 0, now + 2000UL, &id2);
+    bool del2 = (id2 > 0) ? mailCal.deleteMessage(id2) : false;
+    char buf[768];
+    int len = mailCal.formatMailboxJson(buf, sizeof(buf), 0, 4);
+    Serial.printf("[ST-MAIL] add=%d(id=%lu) dupBlk=%d badRej=%d ack=%d del=%d jsonLen=%d trunc=%s\n%s\n",
+                  add1, (unsigned long)id1, dup, bad, ack, del2,
+                  len, (len < 0 || (size_t)len >= sizeof(buf)) ? "YES" : "NO", buf);
+  } else if (arg == "caltest") {
+    uint32_t cid = 0;
+    bool badD = !mailCal.addEvent(2026, 2, 30, "Impossible", "", true, nullptr);
+    bool okE  = mailCal.addEvent(2026, 12, 30, "Phase 22 Ship", "Studio backend ready", true, &cid);
+    bool comp = (cid > 0) ? mailCal.setCompleted(cid, true) : false;
+    char buf[768];
+    int len = mailCal.formatCalendarJson(buf, sizeof(buf), 0, 4);
+    Serial.printf("[ST-CAL] badDateRej=%d add=%d(id=%lu) comp=%d clkOk=%d jsonLen=%d trunc=%s\n%s\n",
+                  badD, okE, (unsigned long)cid, comp, mailCal.isClockReliable() ? 1 : 0,
+                  len, (len < 0 || (size_t)len >= sizeof(buf)) ? "YES" : "NO", buf);
+  } else if (arg == "knowtest") {
+    uint8_t c1 = knowPair.nextRandomCard(0);
+    uint8_t c2 = knowPair.nextRandomCard(0);
+    char buf1[320], bufBad[128];
+    int l1 = knowPair.formatCardJson(buf1, sizeof(buf1), (int32_t)c1);
+    int lb = knowPair.formatCardJson(bufBad, sizeof(bufBad), 99);
+    Serial.printf("[ST-KNOW] c1=%u c2=%u diff=%d l1=%d trunc=%s bad=%s\n%s\n",
+                  (unsigned)c1, (unsigned)c2, (c1 != c2) ? 1 : 0, l1,
+                  (l1 < 0 || (size_t)l1 >= sizeof(buf1)) ? "YES" : "NO", bufBad, buf1);
+    (void)lb;
+  } else if (arg == "pairtest") {
+    knowPair.generateToken(now);
+    char buf[320];
+    int len = knowPair.formatPairingJson(buf, sizeof(buf), wifiMgr.getInfo().ipStr, now);
+    bool noCred = (strstr(buf, "WIFI:") == nullptr) && (strstr(buf, "pass") == nullptr) &&
+                  (strstr(buf, "/pair?t=") != nullptr);
+    char tokCopy[StudioMod::PAIR_TOKEN_LEN + 1];
+    strncpy(tokCopy, knowPair.pairingState().token, StudioMod::PAIR_TOKEN_LEN);
+    tokCopy[StudioMod::PAIR_TOKEN_LEN] = '\0';
+    bool badRej = !knowPair.pairWithToken("BADTOKEN", "Test", now, nullptr);
+    uint32_t sid = 0;
+    bool okPair = knowPair.pairWithToken(tokCopy, "Phone", now, &sid);
+    bool repRej = !knowPair.pairWithToken(tokCopy, "Replay", now, nullptr);
+    knowPair.revoke(false);
+    Serial.printf("[ST-PAIR] credSafe=%d badRej=%d paired=%d(sid=%lu) replayRej=%d jsonLen=%d trunc=%s\n%s\n",
+                  noCred, badRej, okPair, (unsigned long)sid, repRej,
+                  len, (len < 0 || (size_t)len >= sizeof(buf)) ? "YES" : "NO", buf);
+  } else if (arg == "seqtest") {
+    StudioMod::DeskSequence good{};
+    strncpy(good.name, "FocusStart", StudioMod::SEQ_NAME_MAX - 1);
+    good.stepCount = 2;
+    good.steps[0] = { StudioMod::SEQ_ACT_DESK_PROFILE, 0 };
+    good.steps[1] = { StudioMod::SEQ_ACT_OLED_DIM, 0 };
+    auto stSave = deskSeq.saveSequence(0, good);
+    StudioMod::DeskSequence conf{};
+    conf.stepCount = 2;
+    conf.steps[0] = { StudioMod::SEQ_ACT_OLED_DIM, 0 };
+    conf.steps[1] = { StudioMod::SEQ_ACT_OLED_DIM, 1 };
+    bool confRej = (deskSeq.saveSequence(1, conf) == StudioMod::SEQ_ERR_CONFLICTING);
+    deskSeq.setReentrancyGuardForTest(true);
+    bool cycRej = (deskSeq.executeSlot(0) == StudioMod::SEQ_ERR_CIRCULAR);
+    deskSeq.setReentrancyGuardForTest(false);
+    uint32_t savedPhys = lastPhysicalInputMs;
+    lastPhysicalInputMs = now;
+    const char* why409 = nullptr;
+    bool c409 = (deskSeq.executeSlot(0, &why409) == StudioMod::SEQ_ERR_CONFLICT_409);
+    lastPhysicalInputMs = savedPhys;
+    char buf[512];
+    int len = deskSeq.formatStatusJson(buf, sizeof(buf));
+    Serial.printf("[ST-SEQ] save=%s confRej=%d cycRej=%d http409=%d jsonLen=%d trunc=%s\n%s\n",
+                  StudioMod::seqExecStatusName(stSave), confRej, cycRej, c409,
+                  len, (len < 0 || (size_t)len >= sizeof(buf)) ? "YES" : "NO", buf);
+  } else {
+    size_t tot = studioFsOk ? LittleFS.totalBytes() : 0;
+    size_t usr = studioFsOk ? LittleFS.usedBytes()  : 0;
+    Serial.printf("[STUDIO] LittleFS=%s used=%u/%u B | px=%u/4 mus=%u/4 mail=%u/8(unr=%u) cal=%u/10 seq=%u/4 pairSess=%u/4\n",
+                  studioFsOk ? "OK" : "FAIL", (unsigned)usr, (unsigned)tot,
+                  (unsigned)pixelShop.usedSlotCount(), (unsigned)musicStudio.customCount(),
+                  (unsigned)mailCal.mailCount(), (unsigned)mailCal.unreadCount(),
+                  (unsigned)mailCal.calCount(), (unsigned)deskSeq.usedCount(), (unsigned)knowPair.activeSessionCount());
+    char pBuf[512];
+    pixelShop.formatStatusJson(pBuf, sizeof(pBuf));
+    Serial.printf("[ST-PX-JSON] %s\n", pBuf);
   }
 }
 
@@ -1986,8 +2370,7 @@ void processSerialLine(const String& cmd) {
     arg.trim(); arg.toLowerCase();
     uint32_t now = millis();
     if (arg == "ui" || arg == "museum") {
-      legacyUI.enter(arg == "museum" ? LegacyMod::LegacyUI::VIEW_MUSEUM : LegacyMod::LegacyUI::VIEW_HUB);
-      enterState(STATE_LEGACY);
+      Serial.println(F("[WEB-FIRST] Living Legacy OLED UI removed in Phase 20 — use WebUI/API"));
     } else if (arg == "save") {
       bool wrote = legacy.flushIfDirty(now);
       LegacyMod::LegacySnapshot ls = legacy.snapshot();
@@ -2436,6 +2819,781 @@ void processSerialLine(const String& cmd) {
     }
     return;
   }
+  if (cmd == "contract" || cmd.startsWith("contract ")) {
+    String arg = (cmd.length() > 9) ? cmd.substring(9) : "status";
+    arg.trim(); arg.toLowerCase();
+    uint32_t now = millis();
+    if (arg == "ui") {
+      contractUI.enter();
+      enterState(STATE_CONTRACTS);
+      Serial.println(F("[CNT-CLI] Opened Arcade Challenge Contracts OLED UI"));
+    } else if (arg == "json") {
+      char buf[768];
+      int len = contracts.formatContractsJson(buf, sizeof(buf));
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[CNT-JSON] buf=%u len=%d truncated=%s\n%s\n",
+                    (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+    } else if (arg == "refresh") {
+      bool ok = contracts.refreshBoard(now, true);
+      Serial.printf("[CNT-CLI] refresh -> %s\n", ok ? "OK" : "SKIPPED");
+    } else if (arg.startsWith("sim ")) {
+      // Safe verified live-session simulator for slot 0..2: starts a real session & completes after valid duration
+      int slotIdx = arg.substring(4, 5).toInt();
+      if (slotIdx < 0 || slotIdx >= ContractMod::CONTRACT_SLOTS) slotIdx = 0;
+      const ContractMod::ChallengeContract& c = contracts.slot((uint8_t)slotIdx);
+      uint32_t fakeStart = (now > 5000UL) ? (now - 5000UL) : 0UL;
+      contracts.onGameStarted(c.gameId, c.requiredMod, fakeStart);
+      int score = (c.gameId == ContractMod::CG_REACTION) ? (int)c.targetVal : ((int)c.targetVal + 1);
+      bool won  = true;
+      ContractMod::ContractEvalResult r = contracts.onGameFinished(c.gameId, score, won, c.requiredMod, now);
+      Serial.printf("[CNT-CLI] sim slot=%d valid=%d comp=%u xp=%u mst=%d\n",
+                    slotIdx, r.sessionValid ? 1 : 0, (unsigned)r.completedCount,
+                    (unsigned)r.xpAwarded, r.masterCleared ? 1 : 0);
+    } else if (arg == "save") {
+      bool w = contracts.flushIfDirty(now);
+      ContractMod::ContractSnapshot cs = contracts.snapshot();
+      Serial.printf("[CNT-CLI] save -> %s (dirty=%d writes=%lu)\n",
+                    w ? "WROTE" : "SKIPPED (clean)", cs.dirty ? 1 : 0, (unsigned long)cs.nvsWriteCount);
+    } else if (arg == "selftest") {
+      // Non-destructive on-chip test of generator variety, validator impossibility rejection,
+      // difficulty monotonicity, anti-farming, invalid sessions, modifiers & V0->V1 migration!
+      ContractMod::ContractBlob b{};
+      ContractMod::generateContractBoardInBlob(b, 20261230UL, 42UL);
+      bool genOk = true;
+      for (uint8_t i = 0; i < ContractMod::CONTRACT_SLOTS; i++) {
+        if (!ContractMod::validateContract(b.slots[i])) genOk = false;
+      }
+      bool distinctG = (b.slots[0].gameId != b.slots[1].gameId) &&
+                       (b.slots[1].gameId != b.slots[2].gameId) &&
+                       (b.slots[0].gameId != b.slots[2].gameId);
+
+      // Impossible contracts MUST fail validateContract()
+      ContractMod::ChallengeContract bad1{1, ContractMod::CG_FLAPPY, ContractMod::OBJ_MOD_SCORE, 1, ContractMod::CMOD_REVERSE, 8, 0, 50, 0, 0, 0, 0, 0};
+      ContractMod::ChallengeContract bad2{2, ContractMod::CG_REACTION, ContractMod::OBJ_SCORE_TARGET, 1, ContractMod::CMOD_NONE, 250, 0, 50, 0, 0, 0, 0, 0};
+      ContractMod::ChallengeContract bad3{3, ContractMod::CG_SNAKE, ContractMod::OBJ_WIN_MATCH, 0, ContractMod::CMOD_NONE, 5, 0, 30, 0, 0, 0, 0, 0};
+      ContractMod::ChallengeContract bad4{4, ContractMod::CG_BREAKOUT, ContractMod::OBJ_SCORE_TARGET, 2, ContractMod::CMOD_NONE, 99, 0, 75, 0, 0, 0, 0, 0};
+      ContractMod::ChallengeContract bad5{5, ContractMod::CG_REACTION, ContractMod::OBJ_REACTION_UNDER, 2, ContractMod::CMOD_NONE, 40, 0, 75, 0, 0, 0, 0, 0};
+      bool impRej = !ContractMod::validateContract(bad1) && !ContractMod::validateContract(bad2) &&
+                    !ContractMod::validateContract(bad3) && !ContractMod::validateContract(bad4) &&
+                    !ContractMod::validateContract(bad5);
+
+      // Difficulty differentiation across all 11 games
+      bool diffOk = true;
+      for (uint8_t g = 0; g < ContractMod::CONTRACT_GAME_CNT; g++) {
+        uint16_t s = ContractMod::calibratedTargetFor(g, ContractMod::CDIFF_STANDARD);
+        uint16_t v = ContractMod::calibratedTargetFor(g, ContractMod::CDIFF_VETERAN);
+        uint16_t m = ContractMod::calibratedTargetFor(g, ContractMod::CDIFF_MASTER);
+        if (g == ContractMod::CG_REACTION) { if (!(s > v && v > m)) diffOk = false; }
+        else                               { if (!(s < v && v < m)) diffOk = false; }
+      }
+
+      // Invalid session, restart farming & duplicate reward protection
+      ContractMod::ActiveGameSession ss{};
+      auto rUnstarted = ContractMod::onSessionFinishInBlob(b, ss, b.slots[0].gameId, 999, true, b.slots[0].requiredMod, 5000UL);
+      ContractMod::onSessionStartInBlob(b, ss, b.slots[0].gameId, b.slots[0].requiredMod, 5000UL);
+      auto rTooFast = ContractMod::onSessionFinishInBlob(b, ss, b.slots[0].gameId, 999, true, b.slots[0].requiredMod, 5050UL);
+      bool invSessOk = (!rUnstarted.sessionValid) && (!rTooFast.sessionValid) && (rTooFast.xpAwarded == 0);
+
+      // Restart-farming attempt cap test on a 2-attempt limited contract
+      ContractMod::ContractBlob bLim{};
+      bLim.slots[0] = { 77, ContractMod::CG_FLAPPY, ContractMod::OBJ_LIMITED_TRY, ContractMod::CDIFF_MASTER,
+                        ContractMod::CMOD_NONE, 14, 0, 75, 2, 0, ContractMod::CSTATE_ACTIVE, 0, 0 };
+      ContractMod::ActiveGameSession s2{};
+      ContractMod::onSessionStartInBlob(bLim, s2, ContractMod::CG_FLAPPY, 0, 1000UL);
+      ContractMod::onSessionFinishInBlob(bLim, s2, ContractMod::CG_FLAPPY, 3, false, 0, 4000UL);
+      ContractMod::onSessionStartInBlob(bLim, s2, ContractMod::CG_FLAPPY, 0, 5000UL);
+      ContractMod::onSessionFinishInBlob(bLim, s2, ContractMod::CG_FLAPPY, 4, false, 0, 8000UL);
+      bool farmStop = (bLim.slots[0].state == ContractMod::CSTATE_EXPIRED);
+
+      // Duplicate completion & reward uniqueness test
+      ContractMod::ActiveGameSession s3{};
+      uint8_t tg = b.slots[0].gameId, tm = b.slots[0].requiredMod;
+      int goodSc = (tg == ContractMod::CG_REACTION) ? (int)b.slots[0].targetVal : ((int)b.slots[0].targetVal + 1);
+      ContractMod::onSessionStartInBlob(b, s3, tg, tm, 10000UL);
+      auto rPass1 = ContractMod::onSessionFinishInBlob(b, s3, tg, goodSc, true, tm, 15000UL);
+      ContractMod::onSessionStartInBlob(b, s3, tg, tm, 16000UL);
+      auto rPass2 = ContractMod::onSessionFinishInBlob(b, s3, tg, goodSc, true, tm, 20000UL);
+      bool dupGuard = rPass1.sessionValid && (rPass1.completedCount == 1) && (rPass1.xpAwarded == 30) &&
+                      (rPass2.completedCount == 0) && (rPass2.xpAwarded == 0);
+
+      // V0->V1 migration & corruption recovery
+      ContractMod::ContractBlobV0 v0{};
+      v0.magic = ContractMod::CONTRACT_MAGIC_V0; v0.version = 0; v0.nextContractId = 10; v0.totalCompleted = 3;
+      v0.slots[0] = b.slots[0]; v0.slots[1] = b.slots[1]; v0.slots[2] = b.slots[2];
+      v0.checksum = ContractMod::computeContractV0Checksum(v0);
+      ContractMod::ContractBlob v1{};
+      bool migOk = ContractMod::migrateContractV0ToV1(v0, v1) && ContractMod::validateAndRecoverContractBlob(v1) &&
+                   v1.totalCompleted == 3;
+      ContractMod::ContractBlob badB = v1; badB.slots[0].requiredMod = ContractMod::CMOD_BOSS_RUSH;
+      bool corOk = (!ContractMod::validateAndRecoverContractBlob(badB)) && (badB.totalCompleted == 0);
+
+      bool allOk = genOk && distinctG && impRej && diffOk && invSessOk && farmStop && dupGuard && migOk && corOk;
+      Serial.printf("[CNT-SELFTEST] gen=%d dist=%d imp=%d diff=%d invS=%d farm=%d dup=%d mig=%d cor=%d -> %s\n",
+                    genOk, distinctG, impRej, diffOk, invSessOk, farmStop, dupGuard, migOk, corOk,
+                    allOk ? "ALL_PASS" : "FAIL");
+    } else {
+      ContractMod::ContractSnapshot cs = contracts.snapshot();
+      Serial.printf("[CNT-CLI] done=%lu mst=%u act=%u/3 nextId=%lu dirty=%d writes=%lu | s0=#%lu(%s:%s) s1=#%lu(%s:%s) s2=#%lu(%s:%s)\n",
+                    (unsigned long)cs.totalCompleted, (unsigned)cs.masterCleared,
+                    (unsigned)cs.activeCount, (unsigned long)cs.nextContractId,
+                    cs.dirty ? 1 : 0, (unsigned long)cs.nvsWriteCount,
+                    (unsigned long)contracts.slot(0).contractId, ContractMod::contractGameName(contracts.slot(0).gameId),
+                    ContractMod::stateName((ContractMod::ContractState)contracts.slot(0).state),
+                    (unsigned long)contracts.slot(1).contractId, ContractMod::contractGameName(contracts.slot(1).gameId),
+                    ContractMod::stateName((ContractMod::ContractState)contracts.slot(1).state),
+                    (unsigned long)contracts.slot(2).contractId, ContractMod::contractGameName(contracts.slot(2).gameId),
+                    ContractMod::stateName((ContractMod::ContractState)contracts.slot(2).state));
+    }
+    return;
+  }
+  if (cmd == "form" || cmd.startsWith("form ")) {
+    String arg = (cmd.length() > 5) ? cmd.substring(5) : "status";
+    arg.trim(); arg.toLowerCase();
+    uint32_t now = millis();
+    if (arg == "json") {
+      char buf[768];
+      int len = custom.formatFormsJson(buf, sizeof(buf));
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[FORM-JSON] buf=%u len=%d truncated=%s\n%s\n",
+                    (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+    } else if (arg.startsWith("set ")) {
+      int fid = arg.substring(4).toInt();
+      bool ok = custom.setFormStrict(fid, now);
+      CustomMod::FormSnapshot fs = custom.formSnapshot();
+      Serial.printf("[FORM-CLI] set %d -> %s (active=%s prev=%s effAcc=%s)\n",
+                    fid, ok ? "OK" : "LOCKED_OR_INVALID",
+                    CustomMod::formName(fs.activeForm), CustomMod::formName(fs.prevForm),
+                    CustomMod::accessoryName(custom.effectiveAccessory()));
+    } else if (arg == "revert") {
+      bool ok = custom.revertForm(now);
+      CustomMod::FormSnapshot fs = custom.formSnapshot();
+      Serial.printf("[FORM-CLI] revert -> %s (active=%s prev=%s)\n",
+                    ok ? "OK" : "ERR", CustomMod::formName(fs.activeForm), CustomMod::formName(fs.prevForm));
+    } else if (arg.startsWith("var ")) {
+      int v = arg.substring(4).toInt();
+      custom.setRareAccessoryVariant(v != 0, now);
+      Serial.printf("[FORM-CLI] rareVar -> %d\n", custom.rareAccessoryVariant() ? 1 : 0);
+    } else if (arg.startsWith("acc ")) {
+      int aid = arg.substring(4).toInt();
+      bool ok = custom.setAccessoryStrict(aid, now);
+      Serial.printf("[FORM-CLI] acc %d -> %s (saved=%s eff=%s)\n",
+                    aid, ok ? "OK" : "LOCKED_OR_INVALID",
+                    CustomMod::accessoryName(custom.accessory()),
+                    CustomMod::accessoryName(custom.effectiveAccessory()));
+    } else if (arg == "save") {
+      bool w = custom.flushIfDirty(now);
+      CustomMod::FormSnapshot fs = custom.formSnapshot();
+      Serial.printf("[FORM-CLI] save -> %s (dirty=%d writes=%lu)\n",
+                    w ? "WROTE" : "SKIPPED (clean)", fs.dirty ? 1 : 0, (unsigned long)fs.nvsWriteCount);
+    } else if (arg == "selftest") {
+      // Non-destructive on-chip test of ALL 6 form unlocks, switching, revert, fallback,
+      // accessory compatibility, OLED bounds, V0->V1 migration & corruption recovery!
+      CustomMod::FormUnlockContext empty{};
+      bool tBase = CustomMod::meetsFormUnlock(CustomMod::FORM_STANDARD, empty) &&
+                   (CustomMod::computeUnlockedFormMask(0, empty) == 0x01U);
+
+      CustomMod::FormUnlockContext cG = empty; cG.bondLevel = 2; cG.focusAchTier = 1;
+      bool tG = CustomMod::meetsFormUnlock(CustomMod::FORM_GUARDIAN, cG) &&
+                !CustomMod::meetsFormUnlock(CustomMod::FORM_EXPLORER, cG);
+      CustomMod::FormUnlockContext cE = empty; cE.worldSecrets = 3; cE.dimsDiscovered = 1;
+      bool tE = CustomMod::meetsFormUnlock(CustomMod::FORM_EXPLORER, cE);
+      CustomMod::FormUnlockContext cC = empty; cC.bossesCleared = 1; cC.cupsCompleted = 1; cC.bossAchTier = 2;
+      bool tC = CustomMod::meetsFormUnlock(CustomMod::FORM_CHAMPION, cC);
+      CustomMod::FormUnlockContext cD = empty; cD.resonanceRank = 1; cD.storyCh5Done = true;
+      bool tD = CustomMod::meetsFormUnlock(CustomMod::FORM_DREAMER, cD);
+      CustomMod::FormUnlockContext cP = empty; cP.dimsDiscovered = 1; cP.ascRank = 2; cP.resonanceRank = 2; cP.platinumCount = 0;
+      bool tPInc = !CustomMod::meetsFormUnlock(CustomMod::FORM_PHANTOM, cP);
+      cP.platinumCount = 1;
+      bool tP = tPInc && CustomMod::meetsFormUnlock(CustomMod::FORM_PHANTOM, cP);
+
+      // Switching, revert, fallback & accessory compatibility + OLED bounds
+      CustomMod::FormBlob fb{}; fb.checksum = CustomMod::computeFormChecksum(fb);
+      bool sw1 = CustomMod::switchFormInBlob(fb, CustomMod::FORM_GUARDIAN, cG, 20261230UL) && fb.activeForm == CustomMod::FORM_GUARDIAN;
+      bool swBad = !CustomMod::switchFormInBlob(fb, 99, cG, 20261230UL);
+      bool rev = CustomMod::revertFormInBlob(fb, cG, 20261230UL) && fb.activeForm == CustomMod::FORM_STANDARD;
+      bool fbOk = (CustomMod::resolveFormEmotion(CustomMod::FORM_DREAMER, false, false, 0) == 7) &&
+                  (CustomMod::resolveFormEmotion(CustomMod::FORM_STANDARD, false, true, 5) == 5);
+      bool compOk = (!CustomMod::isAccessoryCompatibleWithForm(CustomMod::ACC_BUTTERFLY_WINGS, CustomMod::FORM_CHAMPION)) &&
+                    (CustomMod::resolveEffectiveAccessory(CustomMod::ACC_BUTTERFLY_WINGS, CustomMod::FORM_CHAMPION) == CustomMod::ACC_NONE) &&
+                    (CustomMod::resolveEffectiveAccessory(CustomMod::ACC_BUTTERFLY_WINGS, CustomMod::FORM_STANDARD) == CustomMod::ACC_BUTTERFLY_WINGS);
+      bool bndOk = true;
+      for (uint8_t i = 0; i < CustomMod::FORM_COUNT; i++) if (!CustomMod::isRectInsideOled(CustomMod::ALTERNATE_FORM_DEFS[i].bounds)) bndOk = false;
+      for (uint8_t i = 0; i < CustomMod::ACC_COUNT; i++) if (!CustomMod::isRectInsideOled(CustomMod::accessoryOledBounds((CustomMod::AccessoryId)i))) bndOk = false;
+
+      CustomMod::FormBlobV0 v0{ CustomMod::FORM_MAGIC_V0, 0, CustomMod::FORM_EXPLORER, 0x05, 0, 0 };
+      v0.checksum = CustomMod::computeFormV0Checksum(v0);
+      CustomMod::FormBlob v1{};
+      bool migOk = CustomMod::migrateFormV0ToV1(v0, v1) && CustomMod::validateAndRecoverFormBlob(v1) &&
+                   v1.activeForm == CustomMod::FORM_EXPLORER;
+      CustomMod::FormBlob bad = v1; bad.activeForm = 5; // locked bit
+      bool corOk = (!CustomMod::validateAndRecoverFormBlob(bad)) && (bad.activeForm == CustomMod::FORM_STANDARD);
+
+      bool allOk = tBase && tG && tE && tC && tD && tP && sw1 && swBad && rev && fbOk && compOk && bndOk && migOk && corOk;
+      Serial.printf("[FORM-SELFTEST] base=%d G=%d E=%d C=%d D=%d P=%d sw=%d fb=%d cmp=%d bnd=%d mig=%d cor=%d -> %s\n",
+                    tBase, tG, tE, tC, tD, tP, (sw1 && swBad && rev), fbOk, compOk, bndOk, migOk, corOk,
+                    allOk ? "ALL_PASS" : "FAIL");
+    } else {
+      CustomMod::FormSnapshot fs = custom.formSnapshot();
+      Serial.printf("[FORM-CLI] active=%s(%u) prev=%s(%u) unl=%u/%u(0x%02X) rareVar=%d sw=%u | acc=%s(%u) eff=%s(%u) dirty=%d writes=%lu\n",
+                    CustomMod::formName(fs.activeForm), (unsigned)fs.activeForm,
+                    CustomMod::formName(fs.prevForm), (unsigned)fs.prevForm,
+                    (unsigned)fs.unlockedCount, (unsigned)CustomMod::FORM_COUNT, (unsigned)fs.unlockedMask,
+                    fs.rareAccVariant ? 1 : 0, (unsigned)fs.switchCount,
+                    CustomMod::accessoryName(custom.accessory()), (unsigned)custom.accessory(),
+                    CustomMod::accessoryName(custom.effectiveAccessory()), (unsigned)custom.effectiveAccessory(),
+                    fs.dirty ? 1 : 0, (unsigned long)fs.nvsWriteCount);
+    }
+    return;
+  }
+  if (cmd == "studio" || cmd.startsWith("studio ")) {
+    handleStudioSerialCmd(cmd);
+    return;
+  }
+  if (cmd == "rec" || cmd.startsWith("rec ")) {
+    String arg = (cmd.length() > 4) ? cmd.substring(4) : "status";
+    arg.trim(); arg.toLowerCase();
+    uint32_t now = millis();
+    if (arg == "diag") {
+      char buf[896];
+      int len = recovery.formatDiagnosticsJson(buf, sizeof(buf));
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[REC-DIAG] buf=%u len=%d truncated=%s\n%s\n",
+                    (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+    } else if (arg == "check") {
+      int32_t fav = nvsInitOk ? prefs.getInt("fav_track", (int32_t)Lyrics::DEFAULT_PLAYLIST_IDX) : -1;
+      recovery.runNonDestructiveChecks(nvsInitOk, fav, activeTempoBpm,
+                                       wifiMgr.state() == WifiMod::WIFI_STATE_CONNECTED,
+                                       music.isConnected(), now);
+      char buf[896];
+      int len = recovery.formatDiagnosticsJson(buf, sizeof(buf));
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[REC-CHECK] buf=%u len=%d truncated=%s\n%s\n",
+                    (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+    } else if (arg.startsWith("stage ")) {
+      String op = arg.substring(6); op.trim();
+      RecoveryMod::RecoveryOpKind kind = RecoveryMod::ROP_NONE;
+      if      (op == "cfg" || op == "config") kind = RecoveryMod::ROP_RESTORE_SAFE_CFG;
+      else if (op == "safe")                  kind = RecoveryMod::ROP_ENTER_SAFE_MODE;
+      else if (op == "normal" || op == "exit")kind = RecoveryMod::ROP_RESTART_NORMAL;
+      uint32_t tok = recovery.stageOperation(kind, now);
+      Serial.printf("[REC-CLI] stage(%s) -> %s token=%lu\n",
+                    op.c_str(), (tok != 0) ? "STAGED" : "INVALID_OP", (unsigned long)tok);
+    } else if (arg.startsWith("confirm ")) {
+      uint32_t tok = (uint32_t)arg.substring(8).toInt();
+      bool ok = recovery.confirmOperation(tok, now, applySafeDefaultConfigOnly);
+      Serial.printf("[REC-CLI] confirm(%lu) -> %s\n", (unsigned long)tok, ok ? "APPLIED" : "REJECTED");
+    } else if (arg == "cancel") {
+      recovery.cancelPending();
+      Serial.println(F("[REC-CLI] Pending recovery operation cancelled"));
+    } else if (arg.startsWith("isolate ")) {
+      uint16_t mask = (uint16_t)arg.substring(8).toInt();
+      bool ok = recovery.isolateModule(mask, "cli_isolated", now);
+      Serial.printf("[REC-CLI] isolate(0x%02X) -> %s activeIso=0x%02X\n",
+                    (unsigned)mask, ok ? "OK" : "INVALID", (unsigned)recovery.isolatedMask());
+    } else if (arg == "corrupt_cfg_test") {
+      // Non-destructive validation check against corrupted config values (never wipes progression!)
+      RecoveryMod::ConfigAuditInput badIn{ true, 99, 10, false, false };
+      RecoveryMod::ConfigAuditResult badR = RecoveryMod::validateConfigValues(badIn);
+      RecoveryMod::ConfigAuditInput okIn{ true, 4, 118, false, false };
+      RecoveryMod::ConfigAuditResult okR = RecoveryMod::validateConfigValues(okIn);
+      Serial.printf("[REC-CFG-TEST] bad=%s(mask=0x%X:%s) ok=%s(mask=0x%X:%s)\n",
+                    RecoveryMod::checkStatusName(badR.status), (unsigned)badR.issueMask, badR.summary,
+                    RecoveryMod::checkStatusName(okR.status),  (unsigned)okR.issueMask,  okR.summary);
+    } else if (arg == "selftest") {
+      // Non-destructive on-chip test of deliberate Safe Mode combo, accidental prevention,
+      // boot-loop decision, config audit, confirmation tokens, V0->V1 migration & corruption!
+      bool comboOk = RecoveryMod::evaluatePhysicalSafeCombo(true, true, 1200UL) &&
+                     !RecoveryMod::evaluatePhysicalSafeCombo(true, false, 2000UL) &&
+                     !RecoveryMod::evaluatePhysicalSafeCombo(false, true, 2000UL) &&
+                     !RecoveryMod::evaluatePhysicalSafeCombo(true, true, 800UL);
+
+      RecoveryMod::RecoveryBlob b{}; b.checksum = RecoveryMod::computeRecoveryChecksum(b);
+      bool decNrm = (RecoveryMod::decideSafeModeOnBoot(b, false, true, true) == RecoveryMod::SAFE_NONE);
+      bool decPhy = (RecoveryMod::decideSafeModeOnBoot(b, true,  true, true) == RecoveryMod::SAFE_PHYSICAL_COMBO);
+      b.pendingSafeBoot = 1;
+      bool decReq = (RecoveryMod::decideSafeModeOnBoot(b, false, true, true) == RecoveryMod::SAFE_REQUESTED);
+      b.pendingSafeBoot = 0; b.consecBootFails = 3;
+      bool decLp  = (RecoveryMod::decideSafeModeOnBoot(b, false, true, true) == RecoveryMod::SAFE_BOOT_LOOP);
+      b.consecBootFails = 0;
+      bool decErr = (RecoveryMod::decideSafeModeOnBoot(b, false, false, true) == RecoveryMod::SAFE_CRITICAL_ERR);
+      bool decOk  = decNrm && decPhy && decReq && decLp && decErr;
+
+      RecoveryMod::ConfigAuditInput ciBad{ true, 42, 30, false, false };
+      RecoveryMod::ConfigAuditInput ciNvs{ false, 4, 118, false, false };
+      RecoveryMod::ConfigAuditInput ciOk { true, 4, 118, false, false };
+      bool cfgOk = (RecoveryMod::validateConfigValues(ciBad).status == RecoveryMod::CHK_WARNING) &&
+                   (RecoveryMod::validateConfigValues(ciNvs).status == RecoveryMod::CHK_FAILURE) &&
+                   (RecoveryMod::validateConfigValues(ciOk).status  == RecoveryMod::CHK_PASS);
+
+      RecoveryMod::PendingConfirmation pc{};
+      uint32_t t1 = RecoveryMod::stageRecoveryConfirmation(pc, RecoveryMod::ROP_RESTORE_SAFE_CFG, 1000UL);
+      bool tokBad = (RecoveryMod::verifyAndConsumeConfirmation(pc, t1 + 1UL, 2000UL) == RecoveryMod::ROP_NONE);
+      bool tokExp = (RecoveryMod::verifyAndConsumeConfirmation(pc, t1, 35000UL) == RecoveryMod::ROP_NONE);
+      uint32_t t2 = RecoveryMod::stageRecoveryConfirmation(pc, RecoveryMod::ROP_RESTORE_SAFE_CFG, 40000UL);
+      bool tokUse = (RecoveryMod::verifyAndConsumeConfirmation(pc, t2, 45000UL) == RecoveryMod::ROP_RESTORE_SAFE_CFG) &&
+                    (RecoveryMod::verifyAndConsumeConfirmation(pc, t2, 46000UL) == RecoveryMod::ROP_NONE);
+      bool tokOk  = (t1 >= 1000UL) && tokBad && tokExp && tokUse;
+
+      RecoveryMod::RecoveryBlobV0 v0{ RecoveryMod::RECOVERY_MAGIC_V0, 0, 1, 2, RecoveryMod::SAFE_REQUESTED, 3, 1, 0 };
+      v0.checksum = RecoveryMod::computeRecoveryV0Checksum(v0);
+      RecoveryMod::RecoveryBlob v1{};
+      bool migOk = RecoveryMod::migrateRecoveryV0ToV1(v0, v1) &&
+                   RecoveryMod::validateAndRecoverRecoveryBlob(v1) &&
+                   v1.pendingSafeBoot == 1 && v1.safeBootCount == 3 && v1.cfgRestoreCount == 1;
+      RecoveryMod::RecoveryBlob bad = v1; bad.lastSafeReason = 99;
+      bool corOk = (!RecoveryMod::validateAndRecoverRecoveryBlob(bad)) && (bad.safeBootCount == 0);
+
+      bool allOk = comboOk && decOk && cfgOk && tokOk && migOk && corOk;
+      Serial.printf("[REC-SELFTEST] combo=%d dec=%d cfg=%d tok=%d mig=%d cor=%d -> %s\n",
+                    comboOk, decOk, cfgOk, tokOk, migOk, corOk, allOk ? "ALL_PASS" : "FAIL");
+    } else {
+      char buf[512];
+      int len = recovery.formatStatusJson(buf, sizeof(buf), now);
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[REC-STATUS] buf=%u len=%d truncated=%s\n%s\n",
+                    (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+    }
+    return;
+  }
+  if (cmd == "hl" || cmd.startsWith("hl ")) {
+    String arg = (cmd.length() > 3) ? cmd.substring(3) : "status";
+    arg.trim(); arg.toLowerCase();
+    uint32_t now = millis();
+    if (arg == "json" || arg.startsWith("json ")) {
+      int off = (arg.length() > 5) ? arg.substring(5).toInt() : 0;
+      if (off < 0 || off >= (int)HighlightMod::HIGHLIGHT_CAPACITY) off = 0;
+      char buf[896];
+      int len = highlights.formatHighlightsJson(buf, sizeof(buf), -1, (uint8_t)off, 4);
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[HL-JSON] off=%d buf=%u len=%d truncated=%s\n%s\n",
+                    off, (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+    } else if (arg.startsWith("item ")) {
+      uint32_t hid = (uint32_t)arg.substring(5).toInt();
+      char buf[384];
+      int len = highlights.formatHighlightItemJson(buf, sizeof(buf), hid);
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[HL-ITEM] id=%lu buf=%u len=%d truncated=%s\n%s\n",
+                    (unsigned long)hid, (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+    } else if (arg == "save") {
+      bool w = highlights.flushIfDirty(now);
+      auto hs = highlights.summary();
+      Serial.printf("[HL-CLI] save -> %s (cnt=%u/%u dirty=%d writes=%lu)\n",
+                    w ? "WROTE" : "SKIPPED (clean)", (unsigned)hs.count,
+                    (unsigned)HighlightMod::HIGHLIGHT_CAPACITY, hs.dirty ? 1 : 0,
+                    (unsigned long)hs.nvsWriteCount);
+    } else if (arg == "livecap") {
+      // Live end-to-end capture across real active state without corrupting progression!
+      uint8_t frm = (uint8_t)custom.activeForm();
+      uint32_t tl = timeline.rawData().nextSeq;
+      bool b1 = highlights.onBossVictory(2, boss.snapshot().bestCombo, false, frm, 0, now);
+      bool b2 = highlights.onTournamentResult(0, (uint16_t)arcade.snapshot().bestScore3R, frm, 0, now);
+      bool b3 = highlights.onEvolutionEvent(1, (uint16_t)evolution.ascension(), evolution.level(), frm, tl, now);
+      bool b4 = highlights.onDimensionEvent(0, false, frm, tl, now);
+      bool b5 = highlights.onRareAchievement(0, 4, frm, 0, now);
+      bool b6 = highlights.onContractCompleted(contracts.snapshot().nextContractId, 18, true, frm, 0, now);
+      bool b7 = highlights.onConstellationMilestone(false, true, constellation.snapshot().unlockedCount, frm, tl, now);
+      bool b8 = highlights.onLegacyMilestone(0, (uint8_t)legacy.bondLevel(), legacy.bondPoints(), frm, tl, now);
+      // Immediate duplicate test (all 8 must be suppressed!)
+      bool dupAny = highlights.onBossVictory(2, boss.snapshot().bestCombo, false, frm, 0, now) ||
+                    highlights.onTournamentResult(0, (uint16_t)arcade.snapshot().bestScore3R, frm, 0, now) ||
+                    highlights.onDimensionEvent(0, false, frm, tl, now) ||
+                    highlights.onConstellationMilestone(false, true, constellation.snapshot().unlockedCount, frm, tl, now);
+      auto hs = highlights.summary();
+      Serial.printf("[HL-LIVECAP] cap=[%d,%d,%d,%d,%d,%d,%d,%d] dupSuppressed=%d cnt=%u/%u pin=%u rdy=%u\n",
+                    b1, b2, b3, b4, b5, b6, b7, b8, dupAny ? 0 : 1,
+                    (unsigned)hs.count, (unsigned)HighlightMod::HIGHLIGHT_CAPACITY,
+                    (unsigned)hs.pinnedCount, (unsigned)hs.readyCount);
+    } else if (arg == "selftest") {
+      // Non-destructive on-chip verification of ALL 8 event types, duplicate prevention,
+      // invalid event rejection, bounded priority eviction (repeated 40-event stress),
+      // V0->V1 migration & corruption recovery!
+      HighlightMod::HighlightBlob b{};
+      b.checksum = HighlightMod::computeHighlightChecksum(b);
+      bool all8 = true;
+      for (uint8_t t = 0; t < HighlightMod::HL_TYPE_COUNT; t++) {
+        HighlightMod::HighlightInput in{};
+        in.type = t; in.result = HighlightMod::HL_RES_VICTORY; in.charForm = (uint8_t)(t % 6U);
+        in.visualId = (uint8_t)(t % 12U); in.score = (uint16_t)(100U + t * 10U);
+        in.sourceParam = (t == HighlightMod::HL_TYPE_DIMENSION) ? 1 : (uint16_t)t;
+        in.timelineSeq = (uint32_t)(10UL + t);
+        in.replayAvail = HighlightMod::HL_REPLAY_READY;
+        in.flags = (t == 0 || t == 6) ? HighlightMod::HL_FLAG_PINNED : 0;
+        in.onceBit = (t == 6) ? 14 : 0xFF;
+        all8 &= HighlightMod::captureHighlightInBlob(b, in, 100UL + t, 20261230UL);
+      }
+      // Duplicate prevention (same timelineSeq, rapid identical signature, and onceBit)
+      HighlightMod::HighlightInput dupTl{};
+      dupTl.type = HighlightMod::HL_TYPE_BOSS_WIN; dupTl.result = HighlightMod::HL_RES_VICTORY;
+      dupTl.timelineSeq = 10UL; dupTl.sourceParam = 0; dupTl.score = 100;
+      bool dup1 = !HighlightMod::captureHighlightInBlob(b, dupTl, 105UL, 20261230UL);
+      HighlightMod::HighlightInput dupOnce{};
+      dupOnce.type = HighlightMod::HL_TYPE_CONSTELLATION; dupOnce.result = HighlightMod::HL_RES_MASTERY;
+      dupOnce.sourceParam = 11; dupOnce.onceBit = 14;
+      bool dup2 = !HighlightMod::captureHighlightInBlob(b, dupOnce, 500UL, 20261230UL);
+
+      // Invalid inputs rejected cleanly
+      HighlightMod::HighlightInput badT{}; badT.type = 9;
+      HighlightMod::HighlightInput badF{}; badF.type = 0; badF.charForm = 9;
+      HighlightMod::HighlightInput badD{}; badD.type = HighlightMod::HL_TYPE_DIMENSION; badD.sourceParam = 9;
+      bool invRej = (!HighlightMod::captureHighlightInBlob(b, badT, 200UL, 20261230UL)) &&
+                    (!HighlightMod::captureHighlightInBlob(b, badF, 200UL, 20261230UL)) &&
+                    (!HighlightMod::captureHighlightInBlob(b, badD, 200UL, 20261230UL));
+
+      // Repeated 40-event stress -> bounded at 16, pinned landmarks preserved!
+      for (uint16_t k = 0; k < 40; k++) {
+        HighlightMod::HighlightInput st{};
+        st.type = HighlightMod::HL_TYPE_CONTRACT; st.result = HighlightMod::HL_RES_CLEAR;
+        st.charForm = 1; st.visualId = 5; st.score = (uint16_t)(k + 1U); st.sourceParam = (uint16_t)(k + 10U);
+        HighlightMod::captureHighlightInBlob(b, st, 200UL + k * 40UL, 20261230UL);
+      }
+      bool bndOk = (b.count == HighlightMod::HIGHLIGHT_CAPACITY) && (b.evictedCount == 32UL) &&
+                   (HighlightMod::countPinnedHighlights(b) == 2U);
+
+      // V0->V1 migration & corruption recovery
+      HighlightMod::HighlightBlobV0 v0{};
+      v0.magic = HighlightMod::HIGHLIGHT_MAGIC_V0; v0.version = 0; v0.count = 1; v0.nextId = 7; v0.onceMask = 0x10UL;
+      v0.items[0] = b.items[0];
+      v0.items[0].id = 7;
+      v0.checksum = HighlightMod::computeHighlightV0Checksum(v0);
+      HighlightMod::HighlightBlob v1{};
+      bool migOk = HighlightMod::migrateHighlightV0ToV1(v0, v1) &&
+                   HighlightMod::validateAndRecoverHighlightBlob(v1) &&
+                   v1.count == 1 && v1.nextId == 7 && v1.onceMask == 0x10UL;
+      HighlightMod::HighlightBlob bad = v1; bad.items[0].type = 99;
+      bool corOk = (!HighlightMod::validateAndRecoverHighlightBlob(bad)) && (bad.count == 0);
+
+      bool ok = all8 && dup1 && dup2 && invRej && bndOk && migOk && corOk;
+      Serial.printf("[HL-SELFTEST] all8=%d dup=%d/%d inv=%d bnd=%d mig=%d cor=%d -> %s\n",
+                    all8, dup1, dup2, invRej, bndOk, migOk, corOk, ok ? "ALL_PASS" : "FAIL");
+    } else {
+      auto hs = highlights.summary();
+      Serial.printf("[HL-CLI] cnt=%u/%u pin=%u rdy=%u nextId=%lu evict=%lu once=0x%08lX dirty=%d writes=%lu\n",
+                    (unsigned)hs.count, (unsigned)HighlightMod::HIGHLIGHT_CAPACITY,
+                    (unsigned)hs.pinnedCount, (unsigned)hs.readyCount,
+                    (unsigned long)hs.nextId, (unsigned long)hs.evictedCount,
+                    (unsigned long)hs.onceMask, hs.dirty ? 1 : 0, (unsigned long)hs.nvsWriteCount);
+    }
+    return;
+  }
+  if (cmd == "const" || cmd.startsWith("const ")) {
+    String arg = (cmd.length() > 6) ? cmd.substring(6) : "status";
+    arg.trim(); arg.toLowerCase();
+    uint32_t now = millis();
+    if (arg == "ui") {
+      Serial.println(F("[WEB-FIRST] Constellation OLED UI removed in Phase 20 — use WebUI/API"));
+    } else if (arg == "eval") {
+      auto r = constellation.evaluateNow(now, true);
+      auto cs = constellation.snapshot();
+      Serial.printf("[CONST-CLI] eval -> changed=%d newMask=0x%03X xp=%u total=%u/12\n",
+                    r.changed ? 1 : 0, (unsigned)r.newlyUnlockedMask, (unsigned)r.xpAwarded,
+                    (unsigned)cs.unlockedCount);
+    } else if (arg == "json" || arg.startsWith("json ")) {
+      int off = (arg.length() > 5) ? arg.substring(5).toInt() : 0;
+      if (off < 0 || off >= (int)ConstellationMod::CONST_NODE_COUNT) off = 0;
+      char buf[896];
+      int len = constellation.formatConstellationJson(buf, sizeof(buf), (uint8_t)off, 6);
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[CONST-JSON] off=%d buf=%u len=%d truncated=%s\n%s\n",
+                    off, (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+    } else if (arg.startsWith("branch ")) {
+      int sp = arg.indexOf(' ', 7);
+      int p  = (sp > 7) ? arg.substring(7, sp).toInt() : -1;
+      int v  = (sp > 7) ? arg.substring(sp + 1).toInt() : -1;
+      bool ok = (p >= 0 && v >= 0) ? constellation.selectBranch((uint8_t)p, (uint8_t)v, now) : false;
+      auto cs = constellation.snapshot();
+      Serial.printf("[CONST-CLI] branch pair=%d val=%d -> %s (A:%u S:%u)\n",
+                    p, v, ok ? "OK" : "REJECTED_OR_LOCKED",
+                    (unsigned)cs.choiceAction, (unsigned)cs.choiceSpirit);
+    } else if (arg == "reset") {
+      bool ok = constellation.resetBuild(now, false);
+      auto cs = constellation.snapshot();
+      Serial.printf("[CONST-CLI] reset -> %s (A:%u S:%u resets=%u stars=%u/12)\n",
+                    ok ? "OK" : "COOLDOWN_OR_EMPTY",
+                    (unsigned)cs.choiceAction, (unsigned)cs.choiceSpirit,
+                    (unsigned)cs.resetCount, (unsigned)cs.unlockedCount);
+    } else if (arg == "save") {
+      bool w = constellation.flushIfDirty(now);
+      auto cs = constellation.snapshot();
+      Serial.printf("[CONST-CLI] save -> %s (dirty=%d writes=%lu)\n",
+                    w ? "WROTE" : "SKIPPED (clean)", cs.dirty ? 1 : 0, (unsigned long)cs.nvsWriteCount);
+    } else if (arg == "selftest") {
+      // Non-destructive on-chip test of DAG validation, cycle rejection, prerequisites,
+      // exact-once rewards, exclusive branch choices, cooldown reset, corruption & V0->V1 migration!
+      bool gValid = ConstellationMod::validateConstellationGraph();
+      // Synthetic 3-node cycle & self-loop rejection check
+      ConstellationMod::EdgePair cyc[3] = {
+        { 2, ConstellationMod::CONST_NONE },
+        { 0, ConstellationMod::CONST_NONE },
+        { 1, ConstellationMod::CONST_NONE }
+      };
+      bool cycDet = ConstellationMod::graphHasCycle(cyc, 3);
+      ConstellationMod::EdgePair selfL[1] = { { 0, ConstellationMod::CONST_NONE } };
+      bool selfDet = ConstellationMod::graphHasCycle(selfL, 1);
+
+      // Prerequisite enforcement: Star 5 requires Star 1 even if bosses/contracts criteria met
+      ConstellationMod::ConstellationInputs partial{};
+      partial.bossesCleared = 3; partial.contractsDone = 3; partial.masterContracts = 1; // NOT evoStage>=1 -> Star 0 locked!
+      ConstellationMod::ConstellationBlob tb{}; tb.checksum = ConstellationMod::computeConstellationChecksum(tb);
+      auto rEmpty = ConstellationMod::evaluateConstellationInBlob(tb, partial, 20261230UL);
+      bool prereqBlk = (tb.unlockedMask == 0) && (!rEmpty.changed);
+
+      // Full progression lights all 12 stars in topological order & claims XP exactly once
+      ConstellationMod::ConstellationInputs full{};
+      full.evoStage = 2; full.ascRank = 3; full.bondLevel = 4; full.resonanceRank = 3;
+      full.storiesUnlocked = 5; full.storyCh5Done = true; full.exhibitsUnlocked = 16;
+      full.achCount = 14; full.platinumCount = 3; full.bossesCleared = 3; full.cupsCompleted = 2;
+      full.secretVaultOpen = true; full.worldSecrets = 5; full.worldEventsFound = 6;
+      full.dimsDiscovered = 4; full.dimsCompleted = 2; full.altFormsUnlocked = 4;
+      full.postcardsUnlocked = 10; full.contractsDone = 3; full.masterContracts = 1;
+      auto rFull1 = ConstellationMod::evaluateConstellationInBlob(tb, full, 20261230UL);
+      auto rFull2 = ConstellationMod::evaluateConstellationInBlob(tb, full, 20261230UL);
+      bool fullOk = rFull1.changed && (tb.unlockedMask == 0x0FFFU) && rFull1.firstStarLit &&
+                    rFull1.polarisLit && (rFull1.xpAwarded > 0) && (!rFull2.changed) && (rFull2.xpAwarded == 0);
+
+      // Exclusive branch selection + cooldown reset (preserves permanent stars & claims!)
+      uint32_t lastRst = 0;
+      bool br1 = ConstellationMod::selectBranchChoiceInBlob(tb, 0, 1) && tb.choiceAction == 1;
+      bool br2 = ConstellationMod::selectBranchChoiceInBlob(tb, 0, 2) && tb.choiceAction == 2;
+      bool brBad = (!ConstellationMod::selectBranchChoiceInBlob(tb, 0, 3)) &&
+                   (!ConstellationMod::selectBranchChoiceInBlob(tb, 2, 1));
+      bool rstOk = ConstellationMod::resetBranchChoicesInBlob(tb, 100000UL, lastRst, false) &&
+                   tb.choiceAction == 0 && tb.unlockedMask == 0x0FFFU && tb.rewardClaimMask == 0x0FFFU;
+      bool rstCd = !ConstellationMod::resetBranchChoicesInBlob(tb, 110000UL, lastRst, false); // blocked inside 60s
+      auto rPostRst = ConstellationMod::evaluateConstellationInBlob(tb, full, 20261230UL);
+      bool noDupXp = (rPostRst.xpAwarded == 0);
+
+      // V0->V1 migration + corruption recovery
+      ConstellationMod::ConstellationBlobV0 v0{ ConstellationMod::CONST_MAGIC_V0, 0, 0, 0, 0, 0x001FU, 0x001FU, 0 };
+      v0.checksum = ConstellationMod::computeConstellationV0Checksum(v0);
+      ConstellationMod::ConstellationBlob v1{};
+      bool migOk = ConstellationMod::migrateConstellationV0ToV1(v0, v1) &&
+                   ConstellationMod::validateAndRecoverConstellationBlob(v1) &&
+                   v1.unlockedMask == 0x001FU;
+      ConstellationMod::ConstellationBlob bad = v1; bad.unlockedMask = 0x0800U; // Star 11 without prereqs!
+      bool corOk = (!ConstellationMod::validateAndRecoverConstellationBlob(bad)) && (bad.unlockedMask == 0);
+
+      bool allOk = gValid && cycDet && selfDet && prereqBlk && fullOk && br1 && br2 && brBad &&
+                   rstOk && rstCd && noDupXp && migOk && corOk;
+      Serial.printf("[CONST-SELFTEST] dag=%d cyc=%d/%d pre=%d full=%d br=%d rst=%d/%d noDup=%d mig=%d cor=%d -> %s\n",
+                    gValid, cycDet, selfDet, prereqBlk, fullOk, (br1 && br2 && brBad),
+                    rstOk, rstCd, noDupXp, migOk, corOk, allOk ? "ALL_PASS" : "FAIL");
+    } else {
+      auto cs = constellation.snapshot();
+      Serial.printf("[CONST-CLI] stars=%u/%u mask=0x%03X elig=0x%03X build=[A:%u S:%u] polaris=%d resets=%u dirty=%d writes=%lu\n",
+                    (unsigned)cs.unlockedCount, (unsigned)ConstellationMod::CONST_NODE_COUNT,
+                    (unsigned)cs.unlockedMask, (unsigned)cs.eligibleMask,
+                    (unsigned)cs.choiceAction, (unsigned)cs.choiceSpirit,
+                    cs.polarisActive ? 1 : 0, (unsigned)cs.resetCount,
+                    cs.dirty ? 1 : 0, (unsigned long)cs.nvsWriteCount);
+    }
+    return;
+  }
+  if (cmd == "dim" || cmd.startsWith("dim ")) {
+    String arg = (cmd.length() > 4) ? cmd.substring(4) : "status";
+    arg.trim(); arg.toLowerCase();
+    uint32_t now = millis();
+    if (arg == "ui") {
+      Serial.println(F("[WEB-FIRST] Secret Dimensions OLED UI removed in Phase 20 — use WebUI/API"));
+    } else if (arg == "json") {
+      char buf[1024];
+      int len = dimensions.formatDimensionsJson(buf, sizeof(buf));
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[DIM-JSON] buf=%u len=%d truncated=%s\n%s\n",
+                    (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+    } else if (arg.startsWith("enter ")) {
+      int did = arg.substring(6).toInt();
+      bool ok = dimensions.enterDimension(did, now);
+      DimensionMod::DimensionSnapshot ds = dimensions.snapshot();
+      Serial.printf("[DIM-CLI] enter id=%d -> %s (disc=%u/%u comp=%u/%u)\n",
+                    did, ok ? "ENTERED" : "LOCKED_OR_INVALID",
+                    (unsigned)ds.discoveredCount, (unsigned)DimensionMod::DIM_COUNT,
+                    (unsigned)ds.completedCount, (unsigned)DimensionMod::DIM_COUNT);
+    } else if (arg.startsWith("point ")) {
+      int sp = arg.indexOf(' ', 6);
+      int did = (sp > 6) ? arg.substring(6, sp).toInt() : -1;
+      int pid = (sp > 6) ? arg.substring(sp + 1).toInt() : -1;
+      bool ok = (pid >= 0 && pid < DimensionMod::DIM_POINTS_PER_DIM)
+                  ? dimensions.inspectDiscoveryPoint(did, (uint8_t)pid, now) : false;
+      Serial.printf("[DIM-CLI] point dim=%d pt=%d -> %s (ptM=0x%X comp=%d)\n",
+                    did, pid, ok ? "FOUND" : "UNCHANGED_OR_LOCKED",
+                    (did >= 0 && did < DimensionMod::DIM_COUNT) ? (unsigned)dimensions.pointsMask((DimensionMod::DimensionId)did) : 0U,
+                    (did >= 0 && did < DimensionMod::DIM_COUNT && dimensions.isCompleted((DimensionMod::DimensionId)did)) ? 1 : 0);
+    } else if (arg.startsWith("special ")) {
+      int did = arg.substring(8).toInt();
+      bool ok = dimensions.performSpecialInteraction(did, now);
+      Serial.printf("[DIM-CLI] special dim=%d -> %s (comp=%d)\n",
+                    did, ok ? "TRIGGERED" : "UNCHANGED_OR_LOCKED",
+                    (did >= 0 && did < DimensionMod::DIM_COUNT && dimensions.isCompleted((DimensionMod::DimensionId)did)) ? 1 : 0);
+    } else if (arg == "save") {
+      bool w = dimensions.flushIfDirty(now);
+      DimensionMod::DimensionSnapshot ds = dimensions.snapshot();
+      Serial.printf("[DIM-CLI] save -> %s (dirty=%d writes=%lu)\n",
+                    w ? "WROTE" : "SKIPPED (clean)", ds.dirty ? 1 : 0, (unsigned long)ds.nvsWriteCount);
+    } else if (arg == "selftest") {
+      // Non-destructive on-chip test of ALL 4 unlock formulas, incomplete/invalid combos,
+      // unlock persistence across path changes, reward deduplication, V0->V1 migration & corruption!
+      DimensionMod::DimensionUnlockInputs empty{};
+      bool tInvalid = (DimensionMod::computeEligibleMask(empty) == 0) &&
+                      (!DimensionMod::isValidDimensionId(-1)) && (!DimensionMod::isValidDimensionId(4));
+
+      // Dim 0: Explorer(2) + Res R1+ + 3 World Secrets (test incomplete + exact)
+      DimensionMod::DimensionUnlockInputs d0 = empty;
+      d0.evoPath = 2; d0.resonanceRank = 1; d0.worldSecretCount = 2; // missing 3rd secret
+      bool d0Inc = !DimensionMod::meetsUnlockCondition(DimensionMod::DIM_ASTRAL_VAULT, d0);
+      d0.worldSecretCount = 3;
+      bool d0Ok  = DimensionMod::meetsUnlockCondition(DimensionMod::DIM_ASTRAL_VAULT, d0);
+
+      // Dim 1: Winter Slv(2) + Rare World Evt(1) + Glacier Secret(bit 1)
+      DimensionMod::DimensionUnlockInputs d1 = empty;
+      d1.winterAchTier = 2; d1.rareWorldEventsFound = 1; d1.worldSecretMask = 0x01; // wrong area secret!
+      bool d1Inc = !DimensionMod::meetsUnlockCondition(DimensionMod::DIM_CRYSTAL_ECHO, d1);
+      d1.worldSecretMask = 0x02;
+      bool d1Ok  = DimensionMod::meetsUnlockCondition(DimensionMod::DIM_CRYSTAL_ECHO, d1);
+
+      // Dim 2: (Champion(3) or 3Boss+Vault) + BossSlayer Slv(2) + 1 Cup
+      DimensionMod::DimensionUnlockInputs d2 = empty;
+      d2.evoPath = 3; d2.bossAchTier = 1; d2.cupsCompleted = 1; // Bronze not enough
+      bool d2Inc = !DimensionMod::meetsUnlockCondition(DimensionMod::DIM_NEON_NULL, d2);
+      d2.bossAchTier = 2;
+      bool d2Ok  = DimensionMod::meetsUnlockCondition(DimensionMod::DIM_NEON_NULL, d2);
+
+      // Dim 3: Res R2+ + StoryCh5 + (Dreamer(4)/Guard(1) or Spotter Slv(2))
+      DimensionMod::DimensionUnlockInputs d3 = empty;
+      d3.resonanceRank = 2; d3.storyCh5Done = false; d3.evoPath = 4; // missing Story Ch5
+      bool d3Inc = !DimensionMod::meetsUnlockCondition(DimensionMod::DIM_DREAM_GARDEN, d3);
+      d3.storyCh5Done = true;
+      bool d3Ok  = DimensionMod::meetsUnlockCondition(DimensionMod::DIM_DREAM_GARDEN, d3);
+
+      // Unlock persistence across path change + exact-once XP deduplication
+      DimensionMod::DimensionBlob tb{}; uint16_t xp1 = 0, xp2 = 0; bool f1 = false, f2 = false;
+      bool ent1 = DimensionMod::discoverDimensionInBlob(tb, DimensionMod::DIM_ASTRAL_VAULT, d0, 20261230UL, &xp1, &f1);
+      DimensionMod::DimensionUnlockInputs switched = d0; switched.evoPath = 3; // switched away from Explorer
+      bool persistPath = DimensionMod::isDimensionAccessible(tb, DimensionMod::DIM_ASTRAL_VAULT, switched);
+      bool ent2 = DimensionMod::discoverDimensionInBlob(tb, DimensionMod::DIM_ASTRAL_VAULT, switched, 20261230UL, &xp2, &f2);
+      bool dedupOk = ent1 && f1 && (xp1 == 55) && ent2 && (!f2) && (xp2 == 0) && persistPath;
+
+      // V0->V1 migration & corruption recovery
+      DimensionMod::DimensionBlobV0 v0{ DimensionMod::DIM_MAGIC_V0, 0, 0x05, 0x01, 0x05, {7, 0, 3, 0}, 0 };
+      v0.checksum = DimensionMod::computeDimensionV0Checksum(v0);
+      DimensionMod::DimensionBlob v1{};
+      bool migOk = DimensionMod::migrateDimensionV0ToV1(v0, v1) &&
+                   DimensionMod::validateAndRecoverDimensionBlob(v1) &&
+                   v1.discoveredMask == 0x05 && v1.completedMask == 0x01 && v1.pointMask[2] == 3;
+      DimensionMod::DimensionBlob bad = v1; bad.completedMask = 0x0F; // invalid (> discoveredMask) + bad crc
+      bool corOk = (!DimensionMod::validateAndRecoverDimensionBlob(bad)) && (bad.discoveredMask == 0);
+
+      bool allOk = tInvalid && d0Inc && d0Ok && d1Inc && d1Ok && d2Inc && d2Ok && d3Inc && d3Ok && dedupOk && migOk && corOk;
+      Serial.printf("[DIM-SELFTEST] inv=%d d0=%d/%d d1=%d/%d d2=%d/%d d3=%d/%d dedup=%d mig=%d cor=%d -> %s\n",
+                    tInvalid, d0Inc, d0Ok, d1Inc, d1Ok, d2Inc, d2Ok, d3Inc, d3Ok, dedupOk, migOk, corOk,
+                    allOk ? "ALL_PASS" : "FAIL");
+    } else {
+      DimensionMod::DimensionSnapshot ds = dimensions.snapshot();
+      DimensionMod::DimensionUnlockInputs in = dimensions.buildUnlockInputs();
+      Serial.printf("[DIM-CLI] disc=%u/%u comp=%u/%u elig=0x%X discM=0x%X compM=0x%X colM=0x%X pts=%u/12 dirty=%d writes=%lu | path=%u res=%u wSec=%u(0x%X) rEvt=%u boss=%u cups=%u vlt=%d wT=%u bT=%u sT=%u\n",
+                    (unsigned)ds.discoveredCount, (unsigned)DimensionMod::DIM_COUNT,
+                    (unsigned)ds.completedCount, (unsigned)DimensionMod::DIM_COUNT,
+                    (unsigned)ds.eligibleMask, (unsigned)ds.discoveredMask,
+                    (unsigned)ds.completedMask, (unsigned)ds.collectibleMask,
+                    (unsigned)ds.totalPoints, ds.dirty ? 1 : 0, (unsigned long)ds.nvsWriteCount,
+                    (unsigned)in.evoPath, (unsigned)in.resonanceRank, (unsigned)in.worldSecretCount,
+                    (unsigned)in.worldSecretMask, (unsigned)in.rareWorldEventsFound,
+                    (unsigned)in.bossesCleared, (unsigned)in.cupsCompleted,
+                    in.secretVaultUnlocked ? 1 : 0, (unsigned)in.winterAchTier,
+                    (unsigned)in.bossAchTier, (unsigned)in.secretSpotterTier);
+    }
+    return;
+  }
+  if (cmd == "timeline" || cmd.startsWith("timeline ")) {
+    String arg = (cmd.length() > 9) ? cmd.substring(9) : "status";
+    arg.trim(); arg.toLowerCase();
+    uint32_t now = millis();
+    if (arg == "ui") {
+      Serial.println(F("[WEB-FIRST] Memory Timeline OLED UI removed in Phase 20 — use WebUI/API"));
+    } else if (arg == "cards" || arg.startsWith("cards ")) {
+      int off = (arg.length() > 6) ? arg.substring(6).toInt() : 0;
+      if (off < 0 || off >= (int)TimelineMod::POSTCARD_COUNT) off = 0;
+      char buf[896];
+      int len = timeline.formatPostcardsJson(buf, sizeof(buf), (uint8_t)off, 6);
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[TL-CARDS] off=%d buf=%u len=%d truncated=%s\n%s\n",
+                    off, (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+    } else if (arg == "json" || arg.startsWith("json ")) {
+      int flt = (arg.length() > 5) ? arg.substring(5).toInt() : 0;
+      if (flt < 0 || flt >= (int)TimelineMod::FILTER_COUNT) flt = 0;
+      char buf[1024];
+      int len = timeline.formatTimelineJson(buf, sizeof(buf), (TimelineMod::MemoryFilter)flt, 0, 8, true);
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[TL-JSON] flt=%d buf=%u len=%d truncated=%s\n%s\n",
+                    flt, (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+    } else if (arg == "selftest") {
+      // Non-destructive on-chip verification of V0->V1 migration, corruption recovery & full-permanent protection
+      TimelineMod::TimelineBlobV0 v0{};
+      v0.magic = TimelineMod::TIMELINE_MAGIC_V0; v0.version = 0; v0.count = 2; v0.nextSeq = 2;
+      v0.permanentMask = (1ULL << (TimelineMod::EVT_FIRST_BOSS_WIN - 1U)) | (1ULL << (TimelineMod::EVT_FIRST_EVO_BUDDY - 1U));
+      v0.records[0] = { TimelineMod::EVT_FIRST_BOSS_WIN, TimelineMod::MEM_CAT_BOSS, TimelineMod::MEM_SYS_BOSS,
+                        TimelineMod::MEM_RAR_RARE, TimelineMod::MVIS_SWORD,
+                        TimelineMod::MFLAG_PERMANENT | TimelineMod::MFLAG_FIRST_TIME, 0, 20261229UL, 1 };
+      v0.records[1] = { TimelineMod::EVT_FIRST_EVO_BUDDY, TimelineMod::MEM_CAT_EVOLUTION, TimelineMod::MEM_SYS_EVOLUTION,
+                        TimelineMod::MEM_RAR_RARE, TimelineMod::MVIS_SPARK,
+                        TimelineMod::MFLAG_PERMANENT | TimelineMod::MFLAG_FIRST_TIME, 5, 20261230UL, 2 };
+      v0.checksum = TimelineMod::computeTimelineV0Checksum(v0);
+      TimelineMod::TimelineBlob v1{};
+      bool migOk = TimelineMod::migrateTimelineV0ToV1(v0, v1) && TimelineMod::validateAndRecoverTimelineBlob(v1) &&
+                   v1.count == 2 && TimelineMod::isPostcardUnlocked(v1, TimelineMod::PC_FIRST_BOSS) &&
+                   TimelineMod::isPostcardUnlocked(v1, TimelineMod::PC_FIRST_EVO);
+      TimelineMod::TimelineBlob bad = v1;
+      bad.records[0].eventId ^= 0xFFFFU;
+      bool corOk = (!TimelineMod::validateAndRecoverTimelineBlob(bad)) && (bad.count == 0) && (bad.version == 1);
+      TimelineMod::TimelineBlob fullP{};
+      for (uint16_t i = 0; i < TimelineMod::TIMELINE_CAPACITY; i++) {
+        TimelineMod::recordMemoryInBlob(fullP, (uint16_t)(300U + i), TimelineMod::MEM_CAT_MILESTONE,
+          TimelineMod::MEM_SYS_LEGACY, TimelineMod::MEM_RAR_LEGENDARY, TimelineMod::MVIS_CROWN,
+          TimelineMod::MFLAG_PERMANENT, (uint8_t)i, 20261230UL);
+      }
+      bool permProt = (!TimelineMod::recordMemoryInBlob(fullP, 999, TimelineMod::MEM_CAT_ARCADE,
+        TimelineMod::MEM_SYS_ARCADE, TimelineMod::MEM_RAR_COMMON, TimelineMod::MVIS_SPARK, 0, 0, 20261230UL)) &&
+        (fullP.evictedCount == 0);
+      Serial.printf("[TL-SELFTEST] migV0toV1=%s corruptRecov=%s fullPermProt=%s -> %s\n",
+                    migOk ? "PASS" : "FAIL", corOk ? "PASS" : "FAIL", permProt ? "PASS" : "FAIL",
+                    (migOk && corOk && permProt) ? "ALL_PASS" : "FAIL");
+    } else if (arg == "save") {
+      bool w = timeline.flushIfDirty(now);
+      TimelineMod::TimelineSnapshot ts = timeline.snapshot();
+      Serial.printf("[TL-CLI] save -> %s (dirty=%d writes=%lu)\n",
+                    w ? "WROTE" : "SKIPPED (clean)", ts.dirty ? 1 : 0, (unsigned long)ts.nvsWriteCount);
+    } else if (arg.startsWith("rec ")) {
+      int eid = arg.substring(4).toInt();
+      bool ok = (eid >= 1 && eid <= (int)TimelineMod::EVT_PERM_MAX)
+                  ? timeline.recordCatalog((TimelineMod::MemoryEventId)eid, now, 0)
+                  : false;
+      Serial.printf("[TL-CLI] rec id=%d -> %s (cnt=%u/%u cards=%u/%u)\n",
+                    eid, ok ? "RECORDED" : "DUP_OR_INVALID",
+                    (unsigned)timeline.snapshot().memoryCount, (unsigned)TimelineMod::TIMELINE_CAPACITY,
+                    (unsigned)timeline.snapshot().postcardCount, (unsigned)TimelineMod::POSTCARD_COUNT);
+    } else if (arg.startsWith("ord ")) {
+      int oid = arg.substring(4).toInt();
+      uint16_t evId = (uint16_t)(TimelineMod::EVT_ORD_CUSTOM_BASE + (oid % 50));
+      bool ok = timeline.recordOrdinary(evId, TimelineMod::MEM_CAT_MILESTONE,
+                                        TimelineMod::MEM_SYS_PROGRESSION,
+                                        TimelineMod::MEM_RAR_COMMON,
+                                        TimelineMod::MVIS_SPARK, (uint8_t)(oid & 0xFF), now);
+      Serial.printf("[TL-CLI] ord id=%u -> %s (cnt=%u/%u perm=%u evict=%lu)\n",
+                    (unsigned)evId, ok ? "RECORDED" : "DUP_OR_FULL",
+                    (unsigned)timeline.snapshot().memoryCount, (unsigned)TimelineMod::TIMELINE_CAPACITY,
+                    (unsigned)timeline.snapshot().permanentCount,
+                    (unsigned long)timeline.snapshot().evictedCount);
+    } else {
+      TimelineMod::TimelineSnapshot ts = timeline.snapshot();
+      Serial.printf("[TL-CLI] mem=%u/%u perm=%u cards=%u/%u (mask=0x%03X) seq=%lu evict=%lu dirty=%d writes=%lu\n",
+                    (unsigned)ts.memoryCount, (unsigned)TimelineMod::TIMELINE_CAPACITY,
+                    (unsigned)ts.permanentCount,
+                    (unsigned)ts.postcardCount, (unsigned)TimelineMod::POSTCARD_COUNT,
+                    (unsigned)ts.postcardMask,
+                    (unsigned long)ts.totalRecorded, (unsigned long)ts.evictedCount,
+                    ts.dirty ? 1 : 0, (unsigned long)ts.nvsWriteCount);
+    }
+    return;
+  }
   if (cmd == "backup" || cmd.startsWith("backup ")) {
     String arg = (cmd.length() > 7) ? cmd.substring(7) : "status";
     arg.trim(); arg.toLowerCase();
@@ -2534,6 +3692,13 @@ void updatePetMode(const TouchEvents& ev, const ButtonEvents& btn, float dt, uin
     return;
   }
 
+  // Safe Mode physical exit: deliberate dual hold (GPIO4 + GPIO5 >= 1500ms) restarts Normal Mode!
+  if (recovery.isSafeMode() && ev.down && btn.down && ev.heldMs >= 1500 && btn.heldMs >= 1500) {
+    uint32_t tok = recovery.stageOperation(RecoveryMod::ROP_RESTART_NORMAL, nowMs);
+    recovery.confirmOperation(tok, nowMs, applySafeDefaultConfigOnly);
+    return;
+  }
+
   // GPIO5 short press on Home Screen -> opens existing Media Control screen!
   if (btn.shortPress) {
     sound.play(SFX_MENU_OPEN);
@@ -2560,7 +3725,7 @@ void updatePetMode(const TouchEvents& ev, const ButtonEvents& btn, float dt, uin
     legacy.recordQualityInteraction(nowMs);
     personality.rememberCuddle(nowMs);
     setRobotEmotion(EMO_LOVE, true, 0);
-    nextAutoMoodMs = nowMs + 10000;
+    nextAutoMoodMs = nowMs + custom.scaleFormCuddleHoldMs(10000);
   }
 
   if (ev.released && wasCuddling) {
@@ -2591,12 +3756,13 @@ void updatePetMode(const TouchEvents& ev, const ButtonEvents& btn, float dt, uin
     legacy.recordQualityInteraction(nowMs);
       PersonalityMod::PersonalityReaction pr =
         personality.react(PersonalityMod::PCTX_USER_TAP, nowMs, isLateNightHour());
-      setRobotEmotion(pr.emotion, false, custom.scaleReactionHoldMs(pr.holdMs));
+      Emotion tapEmo = (Emotion)custom.resolveFormTapEmotion((uint8_t)pr.emotion, true);
+      setRobotEmotion(tapEmo, false, custom.scaleReactionHoldMs(pr.holdMs));
       if (pr.sfx != SFX_NONE && custom.reactionIntensity() != CustomMod::REACT_SUBTLE) {
         sound.play(pr.sfx);
       }
     }
-    nextAutoMoodMs = nowMs + personality.scaleIdleDurationMs(9000);
+    nextAutoMoodMs = nowMs + custom.scaleFormIdleDurationMs(personality.scaleIdleDurationMs(9000));
   }
 
   if (moodReturnMs != 0 && nowMs >= moodReturnMs && !ev.down) {
@@ -2606,10 +3772,12 @@ void updatePetMode(const TouchEvents& ev, const ButtonEvents& btn, float dt, uin
     Emotion idleBase = (custom.preferredExpression() != CustomMod::EXPR_CURIOUS)
                          ? (Emotion)custom.preferredEmotionRaw()
                          : personality.profile().defaultHomeEmotion;
+    idleBase = (Emotion)custom.resolveFormHomeEmotion((uint8_t)idleBase, true);
     setRobotEmotion(idleBase, false);
   }
 
-  if (settingAutoMood && !settingLocked && !ev.down && moodReturnMs == 0 && nowMs >= nextAutoMoodMs) {
+  if (settingAutoMood && !settingLocked && !recovery.isIsolated(RecoveryMod::ISO_AUTO_MOOD) &&
+      !ev.down && moodReturnMs == 0 && nowMs >= nextAutoMoodMs) {
     idleTickCounter++;
     PersonalityMod::PersonalityType pType = personality.active();
     uint8_t favScene = custom.chooseFavoriteSceneId(idleTickCounter);
@@ -2641,15 +3809,18 @@ void updatePetMode(const TouchEvents& ev, const ButtonEvents& btn, float dt, uin
   }
 
   // Evaluate local Secret Surprise Events strictly on Home Pet Mode when safe!
-  bool safeForSecrets = (!quickSleepMode && !wasCuddling && activeMainAnim != ANIM_ANIMAL);
+  bool safeForSecrets = (!quickSleepMode && !wasCuddling && activeMainAnim != ANIM_ANIMAL &&
+                         !recovery.isIsolated(RecoveryMod::ISO_SECRETS));
   custom.updateSecrets(nowMs, safeForSecrets);
 
   float menuProg = (ev.down && ev.heldMs > 850)
     ? constrain((float)(ev.heldMs - 850) / (float)(TOUCH_EXIT_HOLD_MS - 850), 0.0f, 1.0f)
     : 0.0f;
 
-  // Render Home Screen (Emotions, Cute Scenes, or Animal Idle) + Customization Overlays (zero heap!)
-  if (activeMainAnim == ANIM_ANIMAL) {
+  // Render Home Screen (or active Pixel Workshop artwork when displayed safely in Pet Mode!)
+  if (pixelShop.isDisplaying()) {
+    pixelShop.renderActiveIfShown(oled);
+  } else if (activeMainAnim == ANIM_ANIMAL) {
     animals.update(dt, nowMs);
     animals.render(oled, nowMs, false);
     if (menuProg > 0.02f) {
@@ -2661,14 +3832,24 @@ void updatePetMode(const TouchEvents& ev, const ButtonEvents& btn, float dt, uin
   } else {
     eyes.update(dt, nowMs);
     eyes.draw(oled, nowMs, menuProg, false);
-    custom.renderHomeOverlays(oled, activeMainAnim == ANIM_EMOTION, nowMs);
-    if (activeMainAnim == ANIM_EMOTION && !ev.down && !quickSleepMode) {
+    custom.renderHomeOverlays(oled, activeMainAnim == ANIM_EMOTION, nowMs, (uint8_t)eyes.getEmotion());
+    if (activeMainAnim == ANIM_EMOTION && !ev.down && !quickSleepMode &&
+        !recovery.isIsolated(RecoveryMod::ISO_LIFE)) {
       life.renderOverlay(oled, nowMs, !progression.hasActiveToast(nowMs));
     }
   }
 
   // Keep compact Battery mini-bar & top-right Wi-Fi + BLE icons anchored cleanly!
   BatteryMod::BatteryUi::drawMiniBar(oled, 1, 1, battery.telemetry(), nowMs);
+  if (recovery.isSafeMode()) {
+    // Lightweight Safe Mode OLED indicator (no complex recovery dashboard!)
+    oled.fillRect(47, 0, 30, 9, SSD1306_WHITE);
+    oled.setTextColor(SSD1306_BLACK);
+    oled.setTextSize(1);
+    oled.setCursor(50, 1);
+    oled.print(F("SAFE"));
+    oled.setTextColor(SSD1306_WHITE);
+  }
   drawTopRightStatusIcons(oled, wifiMgr.state(), music.isConnected(), nowMs);
   BatteryMod::BatteryUi::drawLowOverlayIfNeeded(oled, battery.telemetry(), nowMs);
   drawConnectivityToastIfActive(oled, nowMs);
@@ -2701,6 +3882,13 @@ void setup() {
 
   touch.begin();
   navBtn.begin();
+  recovery.beginEarlyBoot(nvsInitOk);
+  if (recovery.isSafeMode()) {
+    // Safe in-memory display/sleep override (never wipes user NVS!)
+    settingDimMode = false;
+    quickSleepMode = false;
+    settingLocked  = false;
+  }
   sound.begin();
   sound.setMuted(prefs.getBool("muted", false));
 
@@ -2720,7 +3908,7 @@ void setup() {
   tools.begin(&sound);
   tools.setTempoCallback(applyTempoBpm, activeTempoBpm);
 
-  // Initialize BLE first, then Wi-Fi + LwIP, then WebUI so heap packs cleanly!
+  // Initialize BLE first, then Wi-Fi + LwIP, then LittleFS + WebUI so heap packs cleanly!
   music.begin(&sound);
   Serial.printf("[HEAP] Post-BLE    : free=%lu maxBlk=%lu\n", (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap());
 
@@ -2737,6 +3925,29 @@ void setup() {
   deskClock.begin(&prefs, &sound, &wifiMgr);
   Serial.printf("[HEAP] Post-WiFi   : free=%lu maxBlk=%lu\n", (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap());
 
+  // Mount LittleFS cleanly on the existing 896 KB `spiffs` partition AFTER BLE+Wi-Fi (NEVER stores images in NVS!)
+  studioFsOk = LittleFS.begin(true, "/littlefs", 2, "spiffs");
+  Serial.printf("[FS] LittleFS(spiffs): %s used=%u/%u B\n",
+                studioFsOk ? "OK" : "FAIL",
+                studioFsOk ? (unsigned)LittleFS.usedBytes() : 0U,
+                studioFsOk ? (unsigned)LittleFS.totalBytes() : 0U);
+  pixelShop.begin(studioFsOk);
+  musicStudio.begin(studioFsOk);
+  mailCal.begin(studioFsOk);
+  knowPair.begin();
+  {
+    StudioMod::DeskSequenceModule::Hooks sHooks;
+    sHooks.checkRemoteAllowed = checkWebRemoteAllowed;
+    sHooks.onDeskProfile      = onWebDeskProfile;
+    sHooks.onScene            = onWebScene;
+    sHooks.onEmotion          = onWebEmo;
+    sHooks.onOledDim          = onSeqOledDim;
+    sHooks.onAutoMood         = onSeqAutoMood;
+    sHooks.onMelodyPreset     = onSeqMelodyPreset;
+    sHooks.onPixelShow        = onSeqPixelShow;
+    deskSeq.begin(studioFsOk, sHooks);
+  }
+
   BatteryMod::BatteryConfig bcfg;
   bcfg.adcPin            = PIN_BATT_ADC;
   bcfg.chrgPin           = PIN_BATT_CHRG;
@@ -2747,9 +3958,13 @@ void setup() {
   battery.setStateCallback(onBatteryStateChange);
   batteryUI.begin(&battery, &sound);
 
+  timeline.begin();
+  highlights.begin();
+
   evolution.begin();
   evolution.setLevelUpCallback(onEvolutionLevelUp);
   evolution.setAscensionCallback(onEvolutionAscended);
+  evolution.setPathSwitchCallback(onEvolutionPathSwitched);
   evolutionUI.begin(&evolution, &sound);
 
   personality.begin();
@@ -2760,6 +3975,7 @@ void setup() {
 
   progression.begin(&evolution, &personality);
   progression.setToastCallback(onProgressionToast);
+  progression.setAchievementTierCallback(onAchievementTierForTimeline);
   progressionUI.begin(&progression, &sound);
 
   animals.begin();
@@ -2770,7 +3986,9 @@ void setup() {
   boss.begin(&sound, &evolution, &personality, &progression);
   boss.setResultCallback(onBossResultForArcade);
   world.begin(&sound, &evolution, &personality, &progression, &boss);
+  world.setDiscoveryCallbacks(onWorldSecretForTimeline, onWorldEventForTimeline);
   arcade.begin(&sound, &evolution, &personality, &progression, &boss, &world);
+  arcade.setTimelineCallbacks(onCupCompleteForTimeline, onSecretVaultForTimeline);
   secretRoom.begin(&arcade, &sound, &evolution, &personality, &progression, &boss, &world);
 
   // Sync cross-module cumulative counters into 4-tier Mastery cleanly on boot (idempotent!)
@@ -2782,8 +4000,8 @@ void setup() {
                                   as.secretUnlocked, as.challengeDone, ws.discoveryCount,
                                   ProgressionMod::popcount32(as.modClearedMask), millis());
   }
+  legacy.setMilestoneCallbacks(onBondForTimeline, onResonanceForTimeline, onStoryForTimeline);
   legacy.begin(&evolution, &personality, &progression, &boss, &world, &arcade);
-  legacyUI.begin(&legacy, &sound);
   webUI.setLegacy(&legacy);
   {
     LegacyMod::LegacySnapshot ls = legacy.snapshot();
@@ -2839,6 +4057,43 @@ void setup() {
     webUI.setDiagnostics(&diag);
   }
   {
+    DimensionMod::DimensionModule::Refs dimRefs;
+    dimRefs.evo      = &evolution;
+    dimRefs.legacy   = &legacy;
+    dimRefs.world    = &world;
+    dimRefs.prog     = &progression;
+    dimRefs.boss     = &boss;
+    dimRefs.arcade   = &arcade;
+    dimRefs.timeline = &timeline;
+    dimRefs.sfx      = &sound;
+    dimensions.setHighlightCallback(onDimensionForHighlight);
+    dimensions.begin(dimRefs);
+    contracts.begin(&evolution, &timeline, &sound);
+    contractUI.begin(&contracts, &sound);
+    custom.setFormSignals(legacy.isStoryUnlocked(4), arcade.snapshot().cupsCompleted,
+                          progression.platinumCount(),
+                          (uint8_t)progression.tierOf(ProgressionMod::ACH_FOCUS_MASTER),
+                          (uint8_t)progression.tierOf(ProgressionMod::ACH_WINTER_FRIEND),
+                          (uint8_t)progression.tierOf(ProgressionMod::ACH_BOSS_SLAYER),
+                          dimensions.snapshot().discoveredCount);
+    {
+      ConstellationMod::ConstellationModule::Refs cRefs;
+      cRefs.evo       = &evolution;
+      cRefs.legacy    = &legacy;
+      cRefs.prog      = &progression;
+      cRefs.boss      = &boss;
+      cRefs.arcade    = &arcade;
+      cRefs.world     = &world;
+      cRefs.dims      = &dimensions;
+      cRefs.custom    = &custom;
+      cRefs.timeline  = &timeline;
+      cRefs.contracts = &contracts;
+      cRefs.sfx       = &sound;
+      constellation.setHighlightCallback(onConstellationForHighlight);
+      constellation.begin(cRefs);
+    }
+  }
+  {
     SmartDeskMod::SmartDeskModule::Refs sdRefs;
     sdRefs.prefs = &prefs;
     sdRefs.music = &music;
@@ -2881,18 +4136,45 @@ void setup() {
   webHooks.getAnimal     = getWebAnimal;
   webHooks.getMainKind   = getWebMainKind;
   webHooks.getHighScore  = getWebHighScore;
+  {
+    WebCompanion::Phase23Backends p23;
+    p23.timeline            = &timeline;
+    p23.dims                = &dimensions;
+    p23.contracts           = &contracts;
+    p23.constellation       = &constellation;
+    p23.highlights          = &highlights;
+    p23.recovery            = &recovery;
+    p23.pixelShop           = &pixelShop;
+    p23.musicStudio         = &musicStudio;
+    p23.mailCal             = &mailCal;
+    p23.knowPair            = &knowPair;
+    p23.deskSeq             = &deskSeq;
+    p23.restoreCfgCb        = applySafeDefaultConfigOnly;
+    p23.runRecoveryCheckCb  = onRunRecoveryCheckFromWeb;
+    p23.isGameplayActiveCb  = isGameplayActiveNow;
+    p23.isAudioBusyCb       = isAudioBusyForWeb;
+    p23.isAudioMutedCb      = isAudioMutedForWeb;
+    p23.onShowPixelOnPetCb  = onShowPixelOnPet;
+    webUI.setPhase23Backends(p23);
+  }
   webUI.begin(&lyrics, &wifiMgr, &battery, &evolution, &personality, &progression, &custom, &boss, &world, &arcade, webHooks);
   Serial.printf("[HEAP] Post-WebUI  : free=%lu maxBlk=%lu\n", (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap());
 
   eyes.draw(oled, millis(), 0.0f, true);
   sound.play(SFX_BOOT);
 
+  recovery.finalizeStartupChecks(
+    nvsInitOk, oledInitOk, oledI2cAddr,
+    true, sound.isMuted(),
+    nvsInitOk ? prefs.getInt("fav_track", (int32_t)Lyrics::DEFAULT_PLAYLIST_IDX) : -1,
+    activeTempoBpm, true, true, millis());
+
   nextAutoMoodMs = millis() + personality.scaleIdleDurationMs(5500);
   lastFrameUs    = micros();
 
   Serial.println(F("\n========================================"));
-  Serial.println(F("  DeskBuddy v2.0-P14 - Ready! (60 FPS)"));
-  Serial.println(F("  Complete WebUI & Cute Scenes Edition"));
+  Serial.println(F("  DeskBuddy v2.0.0 - Ready! (60 FPS)"));
+  Serial.println(F("  Evolution Complete + Creative Studio"));
   Serial.println(F("========================================"));
 }
 
@@ -2906,20 +4188,37 @@ void loop() {
   backup.service(nowMs);
   // Safe, rate-limited NVS persistence strictly OUTSIDE 60 FPS render paths!
   // Skip flushing RAM state once a confirmed restore is waiting to reboot.
-  if (!backup.isRebootPending()) {
+  if (!backup.isRebootPending() && !recovery.isRebootPending()) {
     evolution.service(nowMs);
     personality.service(nowMs);
     progression.service(nowMs);
     custom.setIdentitySignals((uint8_t)legacy.bondLevel(), (uint8_t)legacy.resonanceRank(),
                               boss.snapshot().clearedCount, world.snapshot().discoveryCount,
                               progression.unlockedCount());
+    custom.setFormSignals(legacy.isStoryUnlocked(4), arcade.snapshot().cupsCompleted,
+                          progression.platinumCount(),
+                          (uint8_t)progression.tierOf(ProgressionMod::ACH_FOCUS_MASTER),
+                          (uint8_t)progression.tierOf(ProgressionMod::ACH_WINTER_FRIEND),
+                          (uint8_t)progression.tierOf(ProgressionMod::ACH_BOSS_SLAYER),
+                          dimensions.snapshot().discoveredCount);
     custom.service(nowMs);
     boss.service(nowMs);
-    world.service(nowMs);
+    if (!recovery.isIsolated(RecoveryMod::ISO_WORLD_EVENTS)) world.service(nowMs);
     arcade.service(nowMs);
     legacy.service(nowMs);
     ghost.service(nowMs);
+    timeline.service(nowMs);
+    dimensions.service(nowMs);
+    contracts.service(nowMs);
+    if (!recovery.isIsolated(RecoveryMod::ISO_CONSTELLATION)) constellation.service(nowMs);
+    if (!recovery.isIsolated(RecoveryMod::ISO_HIGHLIGHTS))    highlights.service(nowMs);
   }
+  recovery.service(nowMs, wifiMgr.state() == WifiMod::WIFI_STATE_CONNECTED,
+                   music.isConnected(), !backup.isRebootPending());
+  pixelShop.service(nowMs);
+  musicStudio.service(nowMs, isGameplayActiveNow(), sound.isActive(), sound.isMuted());
+  mailCal.service(nowMs);
+  knowPair.service(nowMs);
   diag.service(nowMs, !backup.isRebootPending());
   smartDesk.service(nowMs, !backup.isRebootPending());
   if (!battery.shouldShutdownHeavyTasks()) {
@@ -2941,11 +4240,14 @@ void loop() {
   if (physicalHeldNow || ev.tap || ev.selectHold || ev.exitHold || ev.hold800 ||
       btn.shortPress || btn.hold800) {
     lastPhysicalInputMs = nowMs;
+    if (pixelShop.isDisplaying()) pixelShop.dismissDisplay();
     life.onUserInterrupt(nowMs);
     personality.noteUserActivity(nowMs, appState == STATE_PET);
   }
 
-  life.update(buildLifeContext(nowMs), nowMs);
+  if (!recovery.isIsolated(RecoveryMod::ISO_LIFE)) {
+    life.update(buildLifeContext(nowMs), nowMs);
+  }
 
   switch (appState) {
     case STATE_PET:
@@ -2982,7 +4284,6 @@ void loop() {
           case 17: enterState(STATE_SETTINGS_MENU); break;
           case 18: boss.enterHub(); enterState(STATE_BOSS); break;
           case 19: world.enterMap(); enterState(STATE_WORLD); break;
-          case 20: legacyUI.enter(LegacyMod::LegacyUI::VIEW_HUB); enterState(STATE_LEGACY); break;
           default: enterState(STATE_PET); break;
         }
         break;
@@ -3072,12 +4373,6 @@ void loop() {
       }
       break;
 
-    case STATE_LEGACY:
-      if (legacyUI.updateAndDraw(oled, ev, btn, nowMs)) {
-        enterState(STATE_MAIN_MENU, 20);
-      }
-      break;
-
     case STATE_CHAMPIONSHIP: {
       uint8_t act = arcade.updateAndDraw(oled, ev, btn, nowMs);
       if (act == 1) {
@@ -3141,7 +4436,7 @@ void loop() {
       break;
 
     case STATE_GAMES_MODE: {
-      const uint8_t cnt = 6;
+      const uint8_t cnt = 7;
       if (ev.exitHold || ev.hold800 || btn.shortPress || btn.hold800) {
         sound.play(SFX_MENU_BACK);
         enterState(STATE_MAIN_MENU, 10);
@@ -3154,10 +4449,27 @@ void loop() {
         else if (menuSel == 2) { sound.play(SFX_MENU_SELECT); arcade.enterHub(); enterState(STATE_CHAMPIONSHIP); }
         else if (menuSel == 3) { sound.play(SFX_MENU_SELECT); boss.enterHub(); enterState(STATE_BOSS); }
         else if (menuSel == 4) { sound.play(SFX_MENU_SELECT); recordsPage = 0; enterState(STATE_RECORDS); }
+        else if (menuSel == 5) { sound.play(SFX_MENU_SELECT); contractUI.enter(); enterState(STATE_CONTRACTS); }
         else                   { sound.play(SFX_MENU_BACK);   enterState(STATE_MAIN_MENU, 10); }
         break;
       }
       drawListMenu("ARCADE CENTER", cnt, ev, gamesModeLabel);
+      break;
+    }
+
+    case STATE_CONTRACTS: {
+      uint8_t act = contractUI.updateAndDraw(oled, ev, btn, nowMs);
+      if (act == 1) {
+        enterState(STATE_GAMES_MODE, 5);
+      } else if (act == 2) {
+        GameId g = (GameId)(contractUI.selectedGameId() % GAME_COUNT);
+        uint8_t mod = contractUI.selectedModId();
+        progression.onGameStarted(false, (uint8_t)g, nowMs);
+        games.setModifier(mod);
+        games.setReactionTag("");
+        games.start(g);
+        enterState(STATE_GAME_PLAY);
+      }
       break;
     }
 
