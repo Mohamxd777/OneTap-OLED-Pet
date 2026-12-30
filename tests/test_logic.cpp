@@ -27,6 +27,7 @@
 #include "../evolution/EvolutionTypes.h"
 #include "../legacy/LegacyTypes.h"
 #include "../life/LifeTypes.h"
+#include "../world/WorldTypes.h"
 
 namespace {
 
@@ -348,6 +349,92 @@ void testPhase9AutonomousLife() {
   expect(LifeMod::elapsedMs(100UL, 0xFFFFFFF0UL) == 116UL, "Rollover-safe uint32_t elapsedMs works");
 }
 
+// ----------------------------------------------------------------------------
+// 7. Phase 10: Living World Events, Rarity, Eligibility & V1->V2 Migration
+// ----------------------------------------------------------------------------
+void testPhase10WorldEvents() {
+  std::printf("\n--- Suite 7: Phase 10 Living World Events ---\n");
+
+  // 15 area-specific events (3 per area across all 5 preserved realms)
+  uint8_t perArea[WorldMod::AREA_COUNT] = {0};
+  uint8_t catMask = 0;
+  uint8_t rarMask = 0;
+  for (uint8_t i = 0; i < WorldMod::WEVT_COUNT; i++) {
+    const auto& d = WorldMod::WORLD_EVENTS[i];
+    if ((uint8_t)d.area < WorldMod::AREA_COUNT) perArea[(uint8_t)d.area]++;
+    catMask |= (uint8_t)(1U << (uint8_t)d.category);
+    rarMask |= (uint8_t)(1U << (uint8_t)d.rarity);
+  }
+  expect(perArea[0] == 3 && perArea[1] == 3 && perArea[2] == 3 && perArea[3] == 3 && perArea[4] == 3,
+         "Exactly 3 events defined per Living World area (15 total)");
+  expect(catMask == 0xFFU, "All 8 World Event categories represented");
+  expect(rarMask == 0x1FU, "All 5 World Event rarities (Common..Legendary) represented");
+
+  // Rarity weights strictly monotonic (Common > Uncommon > Rare > Epic > Legendary > 0)
+  expect(WorldMod::worldEventBaseWeight(WorldMod::WRAR_COMMON) >
+             WorldMod::worldEventBaseWeight(WorldMod::WRAR_UNCOMMON) &&
+         WorldMod::worldEventBaseWeight(WorldMod::WRAR_UNCOMMON) >
+             WorldMod::worldEventBaseWeight(WorldMod::WRAR_RARE) &&
+         WorldMod::worldEventBaseWeight(WorldMod::WRAR_RARE) >
+             WorldMod::worldEventBaseWeight(WorldMod::WRAR_EPIC) &&
+         WorldMod::worldEventBaseWeight(WorldMod::WRAR_EPIC) >
+             WorldMod::worldEventBaseWeight(WorldMod::WRAR_LEGENDARY) &&
+         WorldMod::worldEventBaseWeight(WorldMod::WRAR_LEGENDARY) > 0,
+         "Rarity weights strictly monotonic & bounded");
+
+  // Eligibility gating: locked areas rejected; Story/Bond/Ascension/Resonance conditions enforced
+  WorldMod::WorldEventContext c{};
+  c.unlockedAreaMask = 0x01U; // Only Cozy Meadow unlocked
+  expect(WorldMod::isWorldEventEligible(0, c), "Meadow Firefly Gathering always eligible when Meadow open");
+  expect(!WorldMod::isWorldEventEligible(3, c), "Locked Penguin Glacier blocks Polar Aurora Wave");
+  expect(!WorldMod::isWorldEventEligible(2, c), "Meadow Duo Visit requires Trusted Bond (Lv3+)");
+
+  c.unlockedAreaMask = 0x1FU; // All 5 areas unlocked
+  c.storyMask        = 0x01U; // Only Ch.1 unlocked
+  expect(!WorldMod::isWorldEventEligible(6, c), "Whisper Woods Mystic Lantern requires Story Ch.3");
+  c.storyMask = 0x07U; // Ch.1..Ch.3 unlocked
+  expect(WorldMod::isWorldEventEligible(6, c), "Whisper Woods Mystic Lantern unlocks with Story Ch.3");
+
+  // Legendary Celestial Convergence requires BOTH Ascension R3+ AND Bond Resonance R3+
+  c.ascRank = 3; c.resonanceRank = 2;
+  expect(WorldMod::isWorldEventEligible(13, c), "Twin Constellation eligible at Resonance R2+");
+  expect(!WorldMod::isWorldEventEligible(14, c), "Celestial Convergence gated until Resonance R3+");
+  c.resonanceRank = 3;
+  expect(WorldMod::isWorldEventEligible(14, c), "Celestial Convergence unlocks at Ascension R3+ & Resonance R3+");
+
+  // Fair weighted selection & anti-repeat across unlocked realms
+  c.bondLevel = 4; c.worldSecrets = 5; c.bossesCleared = 3; c.cupsCompleted = 3; c.evoPath = 2;
+  uint16_t allMask = WorldMod::eligibleWorldEventMask(c);
+  expect(allMask == 0x7FFFU, "Maxed companion unlocks all 15 World Events");
+  uint8_t firstPick = WorldMod::selectWorldEvent(c, 0, WorldMod::WEVT_NONE, 42);
+  uint8_t nextPick  = WorldMod::selectWorldEvent(c, 0, firstPick, 42);
+  expect(firstPick < WorldMod::WEVT_COUNT && nextPick < WorldMod::WEVT_COUNT && nextPick != firstPick,
+         "Weighted selector picks valid event & suppresses immediate back-to-back repeat");
+
+  // Lossless WorldBlobV1 -> WorldBlob v2 migration check
+  WorldMod::WorldBlobV1 wv1{};
+  wv1.version           = 1;
+  wv1.currentArea       = (uint8_t)WorldMod::AREA_STARLIGHT_PEAK;
+  wv1.visitedMask       = 0x1FU;
+  wv1.discoveryMask     = 0x1FU;
+  wv1.totalVisits       = 19;
+  wv1.totalInteractions = 47;
+  wv1.checksum          = WorldMod::computeWorldStructChecksum(wv1);
+
+  WorldMod::WorldBlob wv2{};
+  WorldMod::migrateWorldV1ToV2(wv1, wv2);
+  expect(wv2.version == 2, "Migrated WorldBlob has schema version 2");
+  expect(wv2.currentArea == (uint8_t)WorldMod::AREA_STARLIGHT_PEAK &&
+         wv2.visitedMask == 0x1FU && wv2.discoveryMask == 0x1FU,
+         "Migration preserves current area, 5 visited realms & 5 world secrets");
+  expect(wv2.totalVisits == 19 && wv2.totalInteractions == 47,
+         "Migration preserves totalVisits & totalInteractions");
+  expect(wv2.eventDiscoveredMask == 0 && wv2.eventRewardMask == 0 && wv2.eventsExperienced == 0,
+         "Migration cleanly initializes Phase 10 event fields to zero");
+  expect(wv2.checksum == WorldMod::computeWorldChecksum(wv2),
+         "Migrated WorldBlob v2 checksum is valid");
+}
+
 } // namespace
 
 int main() {
@@ -361,6 +448,7 @@ int main() {
   testGhostRivalLogic();
   testPhase8AscensionAndResonance();
   testPhase9AutonomousLife();
+  testPhase10WorldEvents();
 
   std::printf("\n============================================================\n");
   std::printf("  Unit Test Result: %d passed, %d failed\n", g_pass, g_fail);

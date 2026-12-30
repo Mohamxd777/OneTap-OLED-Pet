@@ -2035,6 +2035,27 @@ void processSerialLine(const String& cmd) {
     if (arg == "map") {
       world.enterMap();
       enterState(STATE_WORLD);
+    } else if (arg == "evt" || arg.startsWith("evt ")) {
+      String sub = (arg.length() > 4) ? arg.substring(4) : "json";
+      sub.trim();
+      if (sub == "expire") {
+        world.expireActiveEvent(now);
+        Serial.printf("[WORLD-EVT-CLI] expired -> active=%d\n", (int)world.activeEventId());
+      } else if (sub == "roll" || sub.startsWith("roll ")) {
+        int32_t fid = (sub.length() > 5) ? sub.substring(5).toInt() : -1;
+        bool ok = world.rollNewWorldEvent(now, fid);
+        uint8_t aid = world.activeEventId();
+        Serial.printf("[WORLD-EVT-CLI] roll(%ld) -> %s active=%d '%s'\n",
+                      (long)fid, ok ? "OK" : "INELIGIBLE",
+                      (aid < WorldMod::WEVT_COUNT) ? (int)aid : -1,
+                      (aid < WorldMod::WEVT_COUNT) ? WorldMod::WORLD_EVENTS[aid].name : "None");
+      } else {
+        char buf[WebCompanion::WORLD_EVT_JSON_BUF_SIZE];
+        int len = webUI.formatWorldEventsJson(buf, sizeof(buf));
+        bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+        Serial.printf("[WORLD-EVT-JSON] buf=%u len=%d truncated=%s\n%s\n",
+                      (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+      }
     } else if (arg == "interact") {
       bool disc = world.interactCurrentArea(now);
       Serial.printf("[WORLD-CLI] interact area='%s' discovered=%d secrets=%u/5\n",
@@ -2612,8 +2633,8 @@ void setup() {
   lastFrameUs    = micros();
 
   Serial.println(F("\n========================================"));
-  Serial.println(F("  DeskBuddy v2.0-P9 - Ready! (60 FPS)"));
-  Serial.println(F("  Autonomous Life + Context Awareness"));
+  Serial.println(F("  DeskBuddy v2.0-P10 - Ready! (60 FPS)"));
+  Serial.println(F("  Dynamic Living World Events (15)"));
   Serial.println(F("========================================"));
 }
 

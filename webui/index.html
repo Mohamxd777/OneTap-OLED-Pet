@@ -188,6 +188,32 @@
 
     <div id="worldGrid" class="grid-games"></div>
 
+    <!-- Dynamic Living World Events (Phase 10 — Scoped inside Living World #sec-world) -->
+    <div class="panel wevt-box" id="worldEventsPanel">
+      <div class="wevt-head">
+        <div>
+          <h3 style="margin:0">Living World Events <span id="wevtCountBadge" class="badge vio">0/15 Discovered</span> <span id="wevtActBadge" class="badge mint">Checking...</span></h3>
+          <div id="wevtSub" class="sec-sub">Temporary area occurrences across all 5 realms — visit the active area and interact on DeskBuddy for exact-once discoveries.</div>
+        </div>
+        <div class="actions-row">
+          <button id="btnWevtVisit" class="btn-mint btn-sm" onclick="visitActiveWorldEvent()" disabled>Visit Event Area</button>
+          <button class="btn-pri btn-sm" onclick="cmd('/api/world/event/roll')">Roll World Event</button>
+        </div>
+      </div>
+      <div id="wevtActiveBanner" class="wevt-active"></div>
+      <div id="wevtFilterTabs" class="tabs" style="margin-bottom:4px">
+        <button class="tab act" data-wfil="all" onclick="setWorldEvtFilter('all')">All (15)</button>
+        <button class="tab" data-wfil="0" onclick="setWorldEvtFilter('0')">Meadow</button>
+        <button class="tab" data-wfil="1" onclick="setWorldEvtFilter('1')">Glacier</button>
+        <button class="tab" data-wfil="2" onclick="setWorldEvtFilter('2')">Woods</button>
+        <button class="tab" data-wfil="3" onclick="setWorldEvtFilter('3')">DJ Plaza</button>
+        <button class="tab" data-wfil="4" onclick="setWorldEvtFilter('4')">Starlight</button>
+      </div>
+      <div id="wevtGrid" class="wevt-grid"></div>
+      <div class="meta-k">Recent World Event History</div>
+      <div id="wevtHist" class="life-hist"></div>
+    </div>
+
     <!-- Autonomous Life Engine (Phase 9 — Scoped inside Remaining Features #sec-world) -->
     <div class="panel life-box" id="lifePanel">
       <div class="life-head">

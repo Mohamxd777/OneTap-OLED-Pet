@@ -267,8 +267,12 @@ public:
     }
     preview_.sectionMask |= (1U << BSEC_BOSS);
 
-    if (!decodeAndCheckBlob(json, len, "world", worldB, 1, &WorldMod::computeWorldChecksum)) {
-      return rejectRestore("Corrupted section: world");
+    if (!decodeAndCheckBlob(json, len, "world", worldB, 2, &WorldMod::computeWorldChecksum)) {
+      WorldMod::WorldBlobV1 wv1{};
+      if (!decodeAndCheckBlob(json, len, "world", wv1, 1, &WorldMod::computeWorldStructChecksum<WorldMod::WorldBlobV1>)) {
+        return rejectRestore("Corrupted section: world");
+      }
+      WorldMod::migrateWorldV1ToV2(wv1, worldB);
     }
     preview_.sectionMask |= (1U << BSEC_WORLD);
 
@@ -577,7 +581,7 @@ private:
     readBlobOrDefault("prog_v1",  progB, 5);
     readBlobOrDefault("cust_v1",  custB, 1);
     readBlobOrDefault("boss_v1",  bossB, 1);
-    readBlobOrDefault("world_v1", worldB, 1);
+    readBlobOrDefault("world_v1", worldB, 2);
     readBlobOrDefault("arc_v1",   arcB, 1);
     readBlobOrDefault("leg_v1",   legB, 2);
     readBlobOrDefault("ghost_v1", ghostB, 1);

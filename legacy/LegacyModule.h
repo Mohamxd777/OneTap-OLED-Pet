@@ -308,7 +308,10 @@ private:
                       (unsigned)(ch + 1), STORY_CHAPTERS[ch].title, (unsigned)xp);
       }
     }
-    if (world_) world_->setStoryMask(data_.storyMask);
+    if (world_) {
+      world_->setStoryMask(data_.storyMask);
+      world_->setEventSignals(data_.bondLevel, data_.resonanceRank, as.cupsCompleted);
+    }
 
     // --- 3. EVOLUTION ASCENSION EVALUATION (Non-Circular Feed into EvolutionModule!) ---
     if (evo_) {

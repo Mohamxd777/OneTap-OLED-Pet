@@ -2,6 +2,27 @@
 
 All notable changes to **OneTap OLED Pet (DeskBuddy)** are documented in this file.
 
+## [1.4.0] - 2026-12-30
+
+**DeskBuddy Phase 10 (`v2.0-P10`) — Living World Events.**
+
+### Added
+- **Modular Living World Events Engine (`world/WorldTypes.h`, `world/WorldStorage.h`, `world/WorldModule.h`):**
+  - Preserves all 5 Living World areas (*Cozy Meadow*, *Penguin Glacier*, *Whisper Woods*, *Neon DJ Plaza*, *Starlight Peak*), all 5 area secrets, Story Chapters, Boss Battles, Museum exhibits, Autonomous Life, Evolution Ascension/Paths, Bond Resonance, and Ghost Rival intact.
+  - Introduces **15 area-specific temporary World Events** (3 per area) spanning all 8 categories (*Environmental*, *Encounter*, *Discovery*, *Celebration*, *Rare Visual*, *Story*, *Evolution*, *Bond*) and 5 rarities (*Common*, *Uncommon*, *Rare*, *Epic*, *Legendary*) with fair weighted selection, undiscovered-event boost, Evolution Path / Bond Resonance / Story / Personality affinities, and anti-repeat protection.
+  - Temporary OLED map beacons (`!` + pulsing node dot) and lightweight 128×64 area event overlays cleanly disappear on event expiration (with signed rollover-safe `millis()` delta protection against loop/handler clock skew), restoring each realm's natural state.
+  - **Lossless `WorldBlobV1 → WorldBlob` (v2) NVS migration** in `"world_v1"` preserving all visited realms, secrets, visits, and interactions; temporary active events are never stored in NVS so expired events cannot corrupt state or be farmed across reboots (`eventRewardMask` exact-once XP protection).
+  - Backward-compatible `backup/` export/restore support for `WorldBlob` v2 (with `WorldBlobV1` restore fallback).
+- **WebUI, API & CI Regression Lab Expansion:**
+  - Added fixed-buffer `GET /api/world/events` (`768 B`, zero truncation) and Device-First guarded `GET /api/world/event/roll` endpoints plus `world evt [json|roll [id]|expire]` Serial CLI.
+  - Added scoped `.wevt-*` **Living World Events** panel inside Section 6 (`#sec-world`, between `#worldGrid` and `#lifePanel`), preserving exact immutable homepage order `1..6` and all 28 fixed Phase 8 Cute Scenes.
+  - Expanded `scripts/check_invariants.py` (36 invariants) and added Suite 7 (`testPhase10WorldEvents`) to `tests/test_logic.cpp` directly including `world/WorldTypes.h`.
+
+### Verified Metrics (`ESP32-C3 SuperMini`, Core `4.0.0`, `huge_app`)
+- Flash: `1,913,155 / 3,145,728 B` (`60%`)
+- Static SRAM: `55,496 / 327,680 B` (`16%`)
+- Runtime Free Heap (Wi-Fi + mDNS + BLE active): `~45.0 KB` (`maxBlk = 32.8 KB`)
+
 ## [1.3.0] - 2026-12-30
 
 **DeskBuddy Phase 9 (`v2.0-P9`) — Autonomous Life Engine.**

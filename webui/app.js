@@ -149,6 +149,25 @@ const WORLDS = [
   {id:4,n:'Starlight Peak',sec:'Comet Wish',req:'Elite Bot or All 3 Bosses',d:'High observatory under shooting stars.'}
 ];
 
+const WEVT_RARS = ['Common','Uncommon','Rare','Epic','Legendary'];
+const WORLD_EVENTS_META = [
+  {id:0,a:0,n:'Firefly Gathering',cat:'Environmental',rar:0,dur:60,xp:20,cond:'Always eligible'},
+  {id:1,a:0,n:'Petal Bloom',cat:'Rare Visual',rar:1,dur:60,xp:30,cond:'Story Ch.1 or Guardian/Dreamer'},
+  {id:2,a:0,n:'Meadow Duo Visit',cat:'Encounter',rar:2,dur:75,xp:40,cond:'Trusted Bond (Lv3+)'},
+  {id:3,a:1,n:'Polar Aurora Wave',cat:'Environmental',rar:0,dur:60,xp:25,cond:'Glacier unlocked'},
+  {id:4,a:1,n:'Penguin Parade',cat:'Encounter',rar:1,dur:60,xp:35,cond:'Glacier visited or Playful'},
+  {id:5,a:1,n:'Frozen Relic Glint',cat:'Discovery',rar:3,dur:90,xp:55,cond:'Explorer Path or 2+ Secrets'},
+  {id:6,a:2,n:'Mystic Lantern',cat:'Story',rar:1,dur:60,xp:30,cond:'Story Ch.3 unlocked'},
+  {id:7,a:2,n:'Forest Owl Choir',cat:'Encounter',rar:2,dur:75,xp:45,cond:'Dreamer/Guardian or 3+ Secrets'},
+  {id:8,a:2,n:'Hidden Grove Trail',cat:'Discovery',rar:3,dur:90,xp:55,cond:'Explorer Path or Ascension R1+'},
+  {id:9,a:3,n:'Neon Laser Show',cat:'Rare Visual',rar:1,dur:60,xp:30,cond:'Neon DJ Plaza unlocked'},
+  {id:10,a:3,n:'Rhythm Overdrive',cat:'Celebration',rar:2,dur:75,xp:45,cond:'Champion Path or 1+ Boss'},
+  {id:11,a:3,n:'Bass Encore Drop',cat:'Evolution',rar:3,dur:90,xp:60,cond:'Ascension R2+ or 3+ Cups'},
+  {id:12,a:4,n:'Meteor Shower',cat:'Environmental',rar:2,dur:75,xp:40,cond:'Starlight Peak unlocked'},
+  {id:13,a:4,n:'Twin Constellation',cat:'Bond',rar:3,dur:90,xp:65,cond:'Bond Resonance R2+'},
+  {id:14,a:4,n:'Celestial Convergence',cat:'Celebration',rar:4,dur:120,xp:100,cond:'Ascension R3+ & Resonance R3+'}
+];
+
 const LRCS = ['Amal Hayati','Hob Eh','El Hob Kollo','Laylat Hob','Tamally Maak','El Hawa Sultan','Mohtag','Wahashtini'];
 
 const BOND_LVLS = [
@@ -248,6 +267,8 @@ const S = {
   ghost: null,
   evo: null,
   life: null,
+  wevt: null,
+  wevtFilter: 'all',
   backup: null,
   animCards: [],
   animObs: null,
@@ -1843,6 +1864,74 @@ function renderAscension(){
   }
 }
 
+window.setWorldEvtFilter = function(f){
+  S.wevtFilter = String(f);
+  document.querySelectorAll('#wevtFilterTabs .tab').forEach(b => b.classList.toggle('act', b.dataset.wfil === S.wevtFilter));
+  renderWorldEvents();
+};
+
+window.visitActiveWorldEvent = function(){
+  const we = S.wevt;
+  if (!we || we.act === undefined || we.act < 0 || we.actArea < 0) return;
+  cmd('/api/world/visit?a=' + we.actArea);
+};
+
+function renderWorldEvents(){
+  const we = S.wevt || {act:-1,actName:'None',actArea:-1,actAreaName:'',actCat:'',actRar:0,actRarName:'',actRem:0,actDone:false,disc:0,tot:15,discMask:0,eligMask:1,exp:0,hist:[]};
+  const hasAct = (we.act !== undefined && we.act >= 0 && we.act < WORLD_EVENTS_META.length);
+  if ($('wevtCountBadge')) $('wevtCountBadge').textContent = (we.disc || 0) + '/' + (we.tot || 15) + ' Discovered';
+  if ($('wevtActBadge')) {
+    $('wevtActBadge').textContent = hasAct ? ('LIVE · ' + (we.actAreaName || 'World')) : 'Quiet Realm';
+    $('wevtActBadge').className = 'badge ' + (hasAct ? 'cy' : 'mint');
+  }
+  if ($('btnWevtVisit')) $('btnWevtVisit').disabled = !hasAct;
+
+  if ($('wevtActiveBanner')) {
+    if (hasAct) {
+      const rarIdx = Math.max(0, Math.min(4, we.actRar || 0));
+      $('wevtActiveBanner').innerHTML =
+        `<div>`+
+          `<div style="font-size:13px;font-weight:800">&#10024; ${we.actName} <span class="leg-rar r${rarIdx}">${we.actRarName||WEVT_RARS[rarIdx]}</span> <span class="badge">${we.actCat||'World'}</span></div>`+
+          `<div class="sec-sub" style="margin:2px 0 0">Area: <b>${we.actAreaName}</b> &middot; ${we.actDone ? 'Interacted &amp; Discovered!' : 'Visit area &amp; tap GPIO4 to interact!'} &middot; Experienced: ${we.exp||0}</div>`+
+        `</div>`+
+        `<div class="actions-row"><span class="badge amber mono">${we.actRem||0}s left</span></div>`;
+    } else {
+      $('wevtActiveBanner').innerHTML =
+        `<div><div style="font-size:12.5px;font-weight:700">No active temporary event right now</div>`+
+        `<div class="sec-sub" style="margin:2px 0 0">Areas are in their calm natural state &middot; Events roll automatically or via "Roll World Event". Experienced: ${we.exp||0}</div></div>`+
+        `<span class="badge mint">STANDBY</span>`;
+    }
+  }
+
+  if ($('wevtGrid')) {
+    const dMask = we.discMask || 0;
+    const eMask = we.eligMask || 0;
+    const list = S.wevtFilter === 'all' ? WORLD_EVENTS_META : WORLD_EVENTS_META.filter(e => String(e.a) === S.wevtFilter);
+    $('wevtGrid').innerHTML = list.map(ev => {
+      const isLive = hasAct && we.act === ev.id;
+      const isDisc = (dMask & (1 << ev.id)) !== 0;
+      const isElig = (eMask & (1 << ev.id)) !== 0;
+      const areaNm = (WORLDS[ev.a] && WORLDS[ev.a].n) || 'World';
+      const cls = isLive ? ' live' : (isDisc ? ' disc' : (!isElig ? ' lock' : ''));
+      const stTxt = isLive ? 'LIVE NOW' : (isDisc ? 'DISCOVERED' : (isElig ? 'ELIGIBLE' : 'LOCKED'));
+      const stCls = isLive ? 'cy' : (isDisc ? 'mint' : (isElig ? 'amber' : 'coral'));
+      return `<div class="wevt-card${cls}">`+
+        `<div class="msn-top"><span style="font-size:11.5px;font-weight:800">${ev.n}</span><span class="leg-rar r${ev.rar}">${WEVT_RARS[ev.rar]}</span></div>`+
+        `<div class="achm-meta"><span>${areaNm} &middot; ${ev.cat}</span><span class="badge ${stCls}">${stTxt}</span></div>`+
+        `<div class="sec-sub" style="margin:0">${ev.cond}</div>`+
+        `<div class="achm-meta"><span>+${ev.xp} XP (1x)</span><span class="mono">${ev.dur}s</span></div>`+
+      `</div>`;
+    }).join('');
+  }
+
+  if ($('wevtHist')) {
+    const h = we.hist || [];
+    $('wevtHist').innerHTML = h.length
+      ? h.map(x => `<div class="life-item"><div class="msn-top"><span>${x.n} <span class="leg-rar r${x.r||0}">${WEVT_RARS[x.r||0]}</span></span><span class="mono" style="font-size:10px">${x.ago}s ago</span></div><div class="sec-sub" style="margin:0">${x.a} &middot; ${x.ok ? 'Interacted &#10003;' : 'Observed / Expired'}</div></div>`).join('')
+      : '<div class="muted" style="font-size:11px">No temporary world events logged this session yet.</div>';
+  }
+}
+
 window.toggleLifeQuiet = function(){
   const cur = !!(S.life && S.life.quiet);
   cmd('/api/life/cfg?q=' + (cur ? 0 : 1));
@@ -2154,16 +2243,17 @@ async function seqRefresh(all){
   try {
     const st = await fetchJson('/api/status');
     applyStatus(st);
-    if (all || (pollTick % 10 === 0)) applyCustom(await fetchJson('/api/custom'));
-    if (all || (pollTick % 10 === 1)) applyArcade(await fetchJson('/api/arcade'));
-    if (all || (pollTick % 10 === 2)) { S.boss = await fetchJson('/api/boss'); renderArcade(); renderProgression(); }
-    if (all || (pollTick % 10 === 3)) { S.world = await fetchJson('/api/world'); renderPersonalityAndWorld(); }
-    if (all || (pollTick % 10 === 4)) { S.prog = await fetchJson('/api/progression'); renderProgression(); }
-    if (all || (pollTick % 10 === 5)) { S.legacy = await fetchJson('/api/legacy'); renderLegacy(); }
-    if (all || (pollTick % 10 === 6)) { S.ghost = await fetchJson('/api/ghost'); if (S.arcadeTab === 'ghost') renderArcade(); }
-    if (all || (pollTick % 10 === 7)) { S.backup = await fetchJson('/api/backup/status'); renderBackup(); }
-    if (all || (pollTick % 10 === 8)) { S.evo = await fetchJson('/api/evolution'); renderAscension(); renderLegacy(); }
-    if (all || (pollTick % 10 === 9)) { S.life = await fetchJson('/api/life'); renderLife(); }
+    if (all || (pollTick % 11 === 0)) applyCustom(await fetchJson('/api/custom'));
+    if (all || (pollTick % 11 === 1)) applyArcade(await fetchJson('/api/arcade'));
+    if (all || (pollTick % 11 === 2)) { S.boss = await fetchJson('/api/boss'); renderArcade(); renderProgression(); }
+    if (all || (pollTick % 11 === 3)) { S.world = await fetchJson('/api/world'); renderPersonalityAndWorld(); }
+    if (all || (pollTick % 11 === 4)) { S.prog = await fetchJson('/api/progression'); renderProgression(); }
+    if (all || (pollTick % 11 === 5)) { S.legacy = await fetchJson('/api/legacy'); renderLegacy(); }
+    if (all || (pollTick % 11 === 6)) { S.ghost = await fetchJson('/api/ghost'); if (S.arcadeTab === 'ghost') renderArcade(); }
+    if (all || (pollTick % 11 === 7)) { S.backup = await fetchJson('/api/backup/status'); renderBackup(); }
+    if (all || (pollTick % 11 === 8)) { S.evo = await fetchJson('/api/evolution'); renderAscension(); renderLegacy(); }
+    if (all || (pollTick % 11 === 9)) { S.life = await fetchJson('/api/life'); renderLife(); }
+    if (all || (pollTick % 11 === 10)) { S.wevt = await fetchJson('/api/world/events'); renderWorldEvents(); }
     if (all) renderAnimGallery();
     pollTick++;
   } catch (e) {
@@ -2185,6 +2275,7 @@ renderStudio();
 renderPersonalityAndWorld();
 renderProgression();
 renderAscension();
+renderWorldEvents();
 renderLife();
 renderLyrics();
 renderBackup();
@@ -2194,8 +2285,8 @@ requestAnimationFrame(renderHeroCanvas);
 if (window.__MOCK_DATA__) {
   const m = window.__MOCK_DATA__;
   applyStatus(m.status); applyCustom(m.custom); applyArcade(m.arcade);
-  S.boss = m.boss; S.world = m.world; S.prog = m.prog; S.legacy = m.legacy; S.ghost = m.ghost; S.backup = m.backup; S.evo = m.evo; S.life = m.life;
-  renderAnimGallery(); renderArcade(); renderPersonalityAndWorld(); renderProgression(); renderAscension(); renderLegacy(); renderLife(); renderBackup();
+  S.boss = m.boss; S.world = m.world; S.prog = m.prog; S.legacy = m.legacy; S.ghost = m.ghost; S.backup = m.backup; S.evo = m.evo; S.life = m.life; S.wevt = m.wevt;
+  renderAnimGallery(); renderArcade(); renderPersonalityAndWorld(); renderProgression(); renderAscension(); renderLegacy(); renderWorldEvents(); renderLife(); renderBackup();
 } else {
   seqRefresh(true);
   setInterval(() => seqRefresh(false), 5500);

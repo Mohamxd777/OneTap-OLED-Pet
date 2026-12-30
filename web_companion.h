@@ -55,6 +55,7 @@ public:
   static constexpr size_t CUSTOM_JSON_BUF_SIZE      = 512;
   static constexpr size_t BOSS_JSON_BUF_SIZE        = 512;
   static constexpr size_t WORLD_JSON_BUF_SIZE       = 576;
+  static constexpr size_t WORLD_EVT_JSON_BUF_SIZE   = 768;
   static constexpr size_t ARCADE_JSON_BUF_SIZE      = 640;
   static constexpr size_t LEGACY_JSON_BUF_SIZE      = 1088;
   static constexpr size_t GHOST_JSON_BUF_SIZE       = 1152;
@@ -404,6 +405,27 @@ public:
       char buf[WORLD_JSON_BUF_SIZE];
       formatWorldJson(buf, sizeof(buf));
       server_.send(200, "application/json", buf);
+    });
+
+    // Dedicated Phase 10 Dynamic World Events endpoints (Device-First guarded!)
+    server_.on("/api/world/events", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      char buf[WORLD_EVT_JSON_BUF_SIZE];
+      formatWorldEventsJson(buf, sizeof(buf));
+      server_.send(200, "application/json", buf);
+    });
+
+    server_.on("/api/world/event/roll", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
+      if (!world_) { server_.send(500, "text/plain", "ERR"); return; }
+      if (!world_->rollNewWorldEvent(millis(), -1)) {
+        server_.send(409, "text/plain", "No eligible world event right now");
+        return;
+      }
+      uint8_t id = world_->activeEventId();
+      server_.send(200, "text/plain", String("World Event -> ") + WorldMod::WORLD_EVENTS[id].name +
+                   " (" + WorldMod::areaName(WorldMod::WORLD_EVENTS[id].area) + ")");
     });
 
     server_.on("/api/world/visit", HTTP_GET, [this]() {
@@ -767,6 +789,11 @@ public:
   int formatWorldJson(char* buf, size_t cap) const {
     if (!world_) return snprintf(buf, cap, "{}");
     return world_->formatWorldJson(buf, cap);
+  }
+
+  int formatWorldEventsJson(char* buf, size_t cap) const {
+    if (!world_) return snprintf(buf, cap, "{}");
+    return world_->formatWorldEventsJson(buf, cap, millis());
   }
 
   int formatArcadeJson(char* buf, size_t cap) const {

@@ -358,6 +358,26 @@ button:disabled{opacity:.42;cursor:not-allowed;transform:none}
   .life-hist{grid-template-columns:1fr}
 }
 
+/* ===== PHASE 10 SCOPED DYNAMIC WORLD EVENTS (.wevt-*) ===== */
+.wevt-box{margin-top:12px;display:flex;flex-direction:column;gap:9px}
+.wevt-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.wevt-active{
+  background:linear-gradient(135deg,rgba(14,28,54,.9),rgba(26,18,52,.85));
+  border:1px solid rgba(0,234,255,.4);border-radius:12px;padding:10px 12px;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+}
+.wevt-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:8px}
+.wevt-card{
+  background:rgba(8,14,26,.82);border:1px solid var(--line);border-radius:11px;
+  padding:8px 9px;display:flex;flex-direction:column;gap:4px;
+}
+.wevt-card.disc{border-color:rgba(35,230,168,.46);background:rgba(10,36,28,.4)}
+.wevt-card.live{border-color:var(--cyan);box-shadow:0 0 0 1px rgba(0,234,255,.35)}
+.wevt-card.lock{opacity:.66}
+@media (max-width:520px){
+  .wevt-grid{grid-template-columns:1fr}
+}
+
 /* ===== MODAL (GAME DETAIL) ===== */
 .modal-bg{
   position:fixed;inset:0;z-index:70;background:rgba(3,7,14,.78);backdrop-filter:blur(8px);

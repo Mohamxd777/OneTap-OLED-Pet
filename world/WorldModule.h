@@ -3,6 +3,7 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include <math.h>
+#include <stdarg.h>
 #include "WorldTypes.h"
 #include "WorldStorage.h"
 #include "../animals/AnimalSprites.h"
@@ -45,15 +46,111 @@ public:
     boss_ = boss;
     storage_.load(data_);
     mapCursor_ = data_.currentArea % AREA_COUNT;
-    Serial.printf("[WORLD] Loaded: area='%s' visited=%u/5 secrets=%u/5 unlocked=%u/5\n",
+    nextEvtMs_ = millis() + 8000UL;
+    Serial.printf("[WORLD] Loaded: area='%s' visited=%u/5 secrets=%u/5 evts=%u/%u unlocked=%u/5\n",
                   areaName((WorldAreaId)data_.currentArea),
                   (unsigned)countAreaBits(data_.visitedMask),
                   (unsigned)countAreaBits(data_.discoveryMask),
+                  (unsigned)popcount16W(data_.eventDiscoveredMask), (unsigned)WEVT_COUNT,
                   (unsigned)countAreaBits(unlockedMask()));
   }
 
-  void service(uint32_t nowMs) { storage_.service(nowMs); }
+  void setEventSignals(uint8_t bondLvl, uint8_t resRank, uint16_t cups) {
+    bondLevel_     = bondLvl;
+    resonanceRank_ = resRank;
+    cupsCompleted_ = cups;
+  }
+
+  void service(uint32_t nowMs) {
+    // 1. Check active temporary World Event expiration (restores original world appearance!)
+    // Signed delta guards against stale loop() `nowMs` < fresh `millis()` from HTTP/Serial handlers.
+    if (activeEvtId_ < WEVT_COUNT) {
+      int32_t durMs = (int32_t)((uint32_t)WORLD_EVENTS[activeEvtId_].durationSec * 1000UL);
+      int32_t elMs  = (int32_t)(nowMs - activeEvtStartMs_);
+      if (elMs >= durMs) {
+        Serial.printf("[WORLD-EVT] Expired: '%s' in %s (area restored)\n",
+                      WORLD_EVENTS[activeEvtId_].name, areaName(WORLD_EVENTS[activeEvtId_].area));
+        activeEvtId_         = WEVT_NONE;
+        activeEvtInteracted_ = false;
+        nextEvtMs_           = nowMs + 25000UL;
+      }
+    } else if ((int32_t)(nowMs - nextEvtMs_) >= 0) {
+      rollNewWorldEvent(nowMs, -1);
+    }
+    storage_.service(nowMs);
+  }
+
   bool flushIfDirty(uint32_t nowMs) { return storage_.flushIfDirty(nowMs); }
+
+  WorldEventContext buildEventContext() const {
+    WorldEventContext c;
+    c.unlockedAreaMask = unlockedMask();
+    c.visitedAreaMask  = data_.visitedMask;
+    c.worldSecrets     = countAreaBits(data_.discoveryMask);
+    c.storyMask        = storyMask_;
+    c.personality      = pers_ ? (uint8_t)pers_->active() : 0;
+    c.ascRank          = evo_  ? (uint8_t)evo_->ascension() : 0;
+    c.evoPath          = evo_  ? (uint8_t)evo_->path() : 0;
+    c.bondLevel        = bondLevel_;
+    c.resonanceRank    = resonanceRank_;
+    c.bossesCleared    = boss_ ? boss_->snapshot().clearedCount : 0;
+    c.cupsCompleted    = cupsCompleted_;
+    return c;
+  }
+
+  bool rollNewWorldEvent(uint32_t nowMs, int32_t forceId = -1) {
+    WorldEventContext c = buildEventContext();
+    uint8_t picked = WEVT_NONE;
+    if (forceId >= 0 && forceId < (int32_t)WEVT_COUNT) {
+      if (!isWorldEventEligible((uint8_t)forceId, c)) return false;
+      picked = (uint8_t)forceId;
+    } else {
+      evtSeed_ = (evtSeed_ * 1103515245UL + 12345UL) ^ nowMs ^ ((uint32_t)data_.eventsExperienced << 8);
+      picked = selectWorldEvent(c, data_.eventDiscoveredMask, lastEvtId_, evtSeed_);
+    }
+    if (picked >= WEVT_COUNT) {
+      nextEvtMs_ = nowMs + 30000UL;
+      return false;
+    }
+    activeEvtId_         = picked;
+    lastEvtId_           = picked;
+    activeEvtStartMs_    = nowMs;
+    activeEvtInteracted_ = false;
+    // Record in bounded runtime event history ring (zero heap!)
+    WorldEventHistoryEntry& h = evtHist_[evtHistHead_];
+    h.evtId      = picked;
+    h.interacted = false;
+    h.atMs       = nowMs;
+    evtHistHead_ = (uint8_t)((evtHistHead_ + 1U) % WEVT_HIST_CAP);
+    if (evtHistCount_ < WEVT_HIST_CAP) evtHistCount_++;
+
+    Serial.printf("[WORLD-EVT] Active: #%u '%s' [%s/%s] in %s (%us)\n",
+                  (unsigned)picked, WORLD_EVENTS[picked].name,
+                  worldEventCategoryName(WORLD_EVENTS[picked].category),
+                  worldEventRarityName(WORLD_EVENTS[picked].rarity),
+                  areaName(WORLD_EVENTS[picked].area),
+                  (unsigned)WORLD_EVENTS[picked].durationSec);
+    return true;
+  }
+
+  void expireActiveEvent(uint32_t nowMs) {
+    if (activeEvtId_ < WEVT_COUNT) {
+      Serial.printf("[WORLD-EVT] Force-expired: '%s'\n", WORLD_EVENTS[activeEvtId_].name);
+      activeEvtId_         = WEVT_NONE;
+      activeEvtInteracted_ = false;
+      nextEvtMs_           = nowMs + 25000UL;
+    }
+  }
+
+  uint8_t  activeEventId() const       { return activeEvtId_; }
+  uint16_t activeEventRemSec(uint32_t nowMs) const {
+    if (activeEvtId_ >= WEVT_COUNT) return 0;
+    int32_t durMs = (int32_t)((uint32_t)WORLD_EVENTS[activeEvtId_].durationSec * 1000UL);
+    int32_t el    = (int32_t)(nowMs - activeEvtStartMs_);
+    if (el < 0) el = 0;
+    return (el >= durMs) ? 0 : (uint16_t)(((uint32_t)(durMs - el) + 999UL) / 1000UL);
+  }
+  uint8_t eventsDiscoveredCount() const { return popcount16W(data_.eventDiscoveredMask); }
 
   void enterMap() {
     view_      = WVIEW_MAP;
@@ -120,6 +217,36 @@ public:
       weather_ = (WeatherMood)(((uint8_t)weather_ + 1U) % 3U);
     }
 
+    // Phase 10: Interact with an active Living World Event in this area (exact-once XP!)
+    if (activeEvtId_ < WEVT_COUNT && WORLD_EVENTS[activeEvtId_].area == id) {
+      const WorldEventDef& ed = WORLD_EVENTS[activeEvtId_];
+      uint16_t ebit = (uint16_t)(1U << activeEvtId_);
+      evtBannerUntilMs_ = nowMs + 2800UL;
+      if (!activeEvtInteracted_) {
+        activeEvtInteracted_ = true;
+        if (data_.eventsExperienced < 65000U) data_.eventsExperienced++;
+        // Mark latest matching history entry as interacted
+        if (evtHistCount_ > 0) {
+          uint8_t lastSlot = (uint8_t)((evtHistHead_ + WEVT_HIST_CAP - 1U) % WEVT_HIST_CAP);
+          if (evtHist_[lastSlot].evtId == activeEvtId_) evtHist_[lastSlot].interacted = true;
+        }
+      }
+      if ((data_.eventDiscoveredMask & ebit) == 0) {
+        data_.eventDiscoveredMask |= ebit;
+        storage_.markChanged(data_, nowMs, true);
+      }
+      if ((data_.eventRewardMask & ebit) == 0) {
+        data_.eventRewardMask |= ebit; // Exact-once claim BEFORE XP award (anti-farm!)
+        storage_.markChanged(data_, nowMs, true);
+        if (evo_ && ed.rewardXp > 0) evo_->awardXp(ed.rewardXp, ed.name, nowMs);
+        if (sfx_) sfx_->play(SFX_WIN);
+        Serial.printf("[WORLD-EVT] DISCOVERED #%u '%s' [%s] (+%u XP, total=%u/%u)\n",
+                      (unsigned)activeEvtId_, ed.name, worldEventRarityName(ed.rarity),
+                      (unsigned)ed.rewardXp, (unsigned)popcount16W(data_.eventDiscoveredMask),
+                      (unsigned)WEVT_COUNT);
+      }
+    }
+
     // Hidden Area Discovery: triggered deterministically on 3rd interaction in an area (100% offline, idempotent!)
     uint8_t bit = (uint8_t)(1U << (uint8_t)id);
     bool newlyDiscovered = false;
@@ -162,9 +289,58 @@ public:
     s.discoveryCount    = countAreaBits(s.discoveryMask);
     s.totalVisits       = data_.totalVisits;
     s.totalInteractions = data_.totalInteractions;
+    s.activeEventId     = activeEvtId_;
+    s.eventsDiscovered  = popcount16W(data_.eventDiscoveredMask);
+    s.eventDiscMask     = data_.eventDiscoveredMask;
+    s.eventsExperienced = data_.eventsExperienced;
     s.dirty             = storage_.isDirty();
     s.nvsWriteCount     = storage_.writeCount();
     return s;
+  }
+
+  // Dedicated fixed-buffer JSON for GET /api/world/events (zero heap, verified untruncated!)
+  int formatWorldEventsJson(char* buf, size_t cap, uint32_t nowMs) const {
+    WorldEventContext ctx = buildEventContext();
+    uint16_t eligMask = eligibleWorldEventMask(ctx);
+    bool hasAct = (activeEvtId_ < WEVT_COUNT);
+    size_t pos = 0;
+    auto app = [&](const char* fmt, ...) {
+      if (pos >= cap) return;
+      va_list ap;
+      va_start(ap, fmt);
+      int w = vsnprintf(buf + pos, cap - pos, fmt, ap);
+      va_end(ap);
+      if (w > 0) pos += (size_t)w;
+    };
+
+    app("{\"act\":%d,\"actName\":\"%s\",\"actArea\":%d,\"actAreaName\":\"%s\","
+        "\"actCat\":\"%s\",\"actRar\":%u,\"actRarName\":\"%s\",\"actRem\":%u,\"actDone\":%s,"
+        "\"disc\":%u,\"tot\":%u,\"discMask\":%u,\"eligMask\":%u,\"exp\":%u,\"hist\":[",
+        hasAct ? (int)activeEvtId_ : -1,
+        hasAct ? WORLD_EVENTS[activeEvtId_].name : "None",
+        hasAct ? (int)WORLD_EVENTS[activeEvtId_].area : -1,
+        hasAct ? areaName(WORLD_EVENTS[activeEvtId_].area) : "",
+        hasAct ? worldEventCategoryName(WORLD_EVENTS[activeEvtId_].category) : "",
+        hasAct ? (unsigned)WORLD_EVENTS[activeEvtId_].rarity : 0U,
+        hasAct ? worldEventRarityName(WORLD_EVENTS[activeEvtId_].rarity) : "",
+        (unsigned)activeEventRemSec(nowMs),
+        (hasAct && activeEvtInteracted_) ? "true" : "false",
+        (unsigned)popcount16W(data_.eventDiscoveredMask), (unsigned)WEVT_COUNT,
+        (unsigned)data_.eventDiscoveredMask, (unsigned)eligMask,
+        (unsigned)data_.eventsExperienced);
+
+    for (uint8_t i = 0; i < evtHistCount_; i++) {
+      uint8_t slot = (uint8_t)((evtHistHead_ + WEVT_HIST_CAP - 1U - i) % WEVT_HIST_CAP);
+      const WorldEventHistoryEntry& h = evtHist_[slot];
+      if (h.evtId >= WEVT_COUNT) continue;
+      uint32_t ago = (uint32_t)(nowMs - h.atMs) / 1000UL;
+      app("%s{\"id\":%u,\"n\":\"%s\",\"a\":\"%s\",\"r\":%u,\"ok\":%u,\"ago\":%lu}",
+          (i > 0) ? "," : "", (unsigned)h.evtId, WORLD_EVENTS[h.evtId].name,
+          areaName(WORLD_EVENTS[h.evtId].area), (unsigned)WORLD_EVENTS[h.evtId].rarity,
+          h.interacted ? 1U : 0U, (unsigned long)ago);
+    }
+    app("]}");
+    return (int)pos;
   }
 
   // Compact zero-heap fixed-buffer JSON for GET /api/world (verified untruncated!)
@@ -261,19 +437,27 @@ private:
       }
       if (unl) oled.fillCircle(NX[i], NY[i], sec ? 3 : 2, SSD1306_WHITE);
       else     oled.drawRect(NX[i] - 2, NY[i] - 2, 5, 5, SSD1306_WHITE);
+      // Pulsing Event Beacon above area node hosting an active World Event!
+      if (activeEvtId_ < WEVT_COUNT && (uint8_t)WORLD_EVENTS[activeEvtId_].area == i && ((nowMs / 260) & 1) == 0) {
+        oled.drawPixel(NX[i], NY[i] - 8, SSD1306_WHITE);
+        oled.drawPixel(NX[i] - 1, NY[i] - 7, SSD1306_WHITE);
+        oled.drawPixel(NX[i] + 1, NY[i] - 7, SSD1306_WHITE);
+      }
     }
 
     // Selected Area Info Card
     const WorldAreaDef& def = WORLD_AREAS[mapCursor_];
     bool unl = isAreaUnlocked((WorldAreaId)mapCursor_);
     bool sec = (data_.discoveryMask & (1U << mapCursor_)) != 0;
+    bool hasEvtHere = (activeEvtId_ < WEVT_COUNT && (uint8_t)WORLD_EVENTS[activeEvtId_].area == mapCursor_);
     oled.drawFastHLine(0, 33, 128, SSD1306_WHITE);
     oled.setCursor(2, 36);
     oled.printf("%u.%s", (unsigned)(mapCursor_ + 1), def.name);
     oled.setCursor(2, 45);
-    if (!unl)     oled.printf("Lock: %s", def.unlockHint);
-    else if (sec) oled.printf("* %s!", def.secretName);
-    else          oled.print(F("Secret: Tap 3x inside"));
+    if (!unl)            oled.printf("Lock: %s", def.unlockHint);
+    else if (hasEvtHere) oled.printf("!%s", WORLD_EVENTS[activeEvtId_].name);
+    else if (sec)        oled.printf("* %s!", def.secretName);
+    else                 oled.print(F("Secret: Tap 3x inside"));
 
     oled.setCursor(2, 56);
     oled.print(unl ? F("G4:Next HOLD:Visit") : F("G4:Next G5:Menu"));
@@ -315,11 +499,16 @@ private:
     oled.setTextColor(SSD1306_WHITE);
     oled.setTextSize(1);
 
-    // Compact Area Header (auto-hides after 2s unless interacting/discovering so world breathes!)
-    if ((nowMs - areaEnterMs_ < 2000UL) || acting || ((int32_t)(discoveryUntilMs_ - nowMs) > 0)) {
+    bool hasEvtHere = (activeEvtId_ < WEVT_COUNT && WORLD_EVENTS[activeEvtId_].area == id);
+
+    // Compact Area Header (shows live event notice cleanly without crowding!)
+    if ((nowMs - areaEnterMs_ < 2000UL) || acting || ((int32_t)(discoveryUntilMs_ - nowMs) > 0) ||
+        ((int32_t)(evtBannerUntilMs_ - nowMs) > 0) || hasEvtHere) {
       oled.setCursor(2, 1);
       if ((int32_t)(discoveryUntilMs_ - nowMs) > 0) {
         oled.printf("FOUND: %s!", WORLD_AREAS[(uint8_t)id].secretName);
+      } else if (hasEvtHere) {
+        oled.printf("!%s", WORLD_EVENTS[activeEvtId_].name);
       } else {
         oled.printf("%s [%s]", areaName(id), weatherName(weather_));
       }
@@ -446,6 +635,11 @@ private:
       AnimalMod::drawSpriteP(oled, 94, 42 - hop, animF ? AnimalMod::SPR_OWL_OPEN : AnimalMod::SPR_OWL_BLINK, 12, 12, true);
     }
 
+    // Temporary Phase 10 Dynamic Event Visual Overlay (automatically clears on expiration!)
+    if (hasEvtHere) {
+      drawWorldEventOverlay(oled, activeEvtId_, nowMs);
+    }
+
     // Interaction heart / emote spark
     if (acting) {
       oled.setCursor(58, 12);
@@ -453,8 +647,74 @@ private:
     }
 
     oled.setCursor(2, 56);
-    oled.print(F("G4:Play HOLD:Next G5:Map"));
+    oled.print(hasEvtHere ? F("G4:Event HOLD:Next G5") : F("G4:Play HOLD:Next G5:Map"));
     oled.display();
+  }
+
+  static void drawWorldEventOverlay(Adafruit_SSD1306& oled, uint8_t evtId, uint32_t nowMs) {
+    float t = nowMs * 0.004f;
+    switch (evtId) {
+      case 0: // Firefly Gathering
+      case 8: // Hidden Grove Trail
+        for (uint8_t i = 0; i < 6; i++) {
+          int16_t fx = (int16_t)((12 + i * 21 + (int16_t)(sinf(t + i) * 8.0f)) & 127);
+          int16_t fy = 18 + (int16_t)(cosf(t * 1.3f + i * 1.7f) * 12.0f) + 8;
+          oled.fillCircle(fx, constrain(fy, 13, 50), ((nowMs / 190 + i) & 1), SSD1306_WHITE);
+        }
+        break;
+      case 1: // Petal Bloom
+        for (uint8_t i = 0; i < 6; i++) {
+          int16_t px = (int16_t)((i * 23 + (nowMs / 45)) % 126);
+          int16_t py = 12 + (int16_t)((i * 11 + (nowMs / 35)) % 40);
+          oled.drawLine(px, py, px + 2, py + 1, SSD1306_WHITE);
+        }
+        break;
+      case 3: // Polar Aurora Wave
+        for (int16_t x = 8; x < 120; x += 6) {
+          int16_t y = 14 + (int16_t)(sinf(x * 0.08f + t) * 4.0f);
+          oled.drawFastVLine(x, y, 5, SSD1306_WHITE);
+        }
+        break;
+      case 5: // Frozen Relic Glint
+        if (((nowMs / 200) & 1) == 0) {
+          oled.drawFastHLine(60, 48, 9, SSD1306_WHITE);
+          oled.drawFastVLine(64, 44, 9, SSD1306_WHITE);
+        }
+        break;
+      case 6: // Mystic Lantern
+        oled.drawCircle(64 + (int16_t)(sinf(t) * 6.0f), 20, 4, SSD1306_WHITE);
+        oled.fillCircle(64 + (int16_t)(sinf(t) * 6.0f), 20, 1, SSD1306_WHITE);
+        break;
+      case 9:  // Neon Laser Show
+      case 10: // Rhythm Overdrive
+      case 11: // Bass Encore Drop
+        oled.drawLine(4, 11, 64 + (int16_t)(sinf(t * 2.2f) * 48.0f), 53, SSD1306_WHITE);
+        oled.drawLine(123, 11, 64 - (int16_t)(sinf(t * 2.2f) * 48.0f), 53, SSD1306_WHITE);
+        break;
+      case 12: // Meteor Shower
+        for (uint8_t i = 0; i < 3; i++) {
+          int16_t mx = (int16_t)(((nowMs / 15) + i * 44) % 140) - 8;
+          int16_t my = 12 + i * 8 + (mx / 7);
+          if (my < 48) oled.drawLine(mx, my, mx - 8, my - 3, SSD1306_WHITE);
+        }
+        break;
+      case 13: // Twin Constellation
+      case 14: // Celestial Convergence
+        oled.drawLine(24, 16, 48, 22, SSD1306_WHITE);
+        oled.drawLine(48, 22, 80, 22, SSD1306_WHITE);
+        oled.drawLine(80, 22, 104, 16, SSD1306_WHITE);
+        oled.fillCircle(24, 16, 1, SSD1306_WHITE);
+        oled.fillCircle(48, 22, 1, SSD1306_WHITE);
+        oled.fillCircle(80, 22, 1, SSD1306_WHITE);
+        oled.fillCircle(104, 16, 1, SSD1306_WHITE);
+        break;
+      default: // Character encounters (2, 4, 7): joyful twin sparkles
+        if (((nowMs / 240) & 1) == 0) {
+          oled.drawPixel(18, 16, SSD1306_WHITE);
+          oled.drawPixel(110, 16, SSD1306_WHITE);
+        }
+        break;
+    }
   }
 
   SoundEngine*                       sfx_  = nullptr;
@@ -465,14 +725,27 @@ private:
   WorldStorage                       storage_;
   WorldBlob                          data_;
 
-  WorldView   view_             = WVIEW_MAP;
-  uint8_t     mapCursor_        = 0;
-  uint8_t     storyMask_        = 1;
-  WeatherMood weather_          = WEATHER_CALM;
-  uint8_t     areaTaps_         = 0;
-  uint32_t    areaEnterMs_      = 0;
-  uint32_t    interactUntilMs_  = 0;
-  uint32_t    discoveryUntilMs_ = 0;
+  WorldView   view_                = WVIEW_MAP;
+  uint8_t     mapCursor_           = 0;
+  uint8_t     storyMask_           = 1;
+  uint8_t     bondLevel_           = 0;
+  uint8_t     resonanceRank_       = 0;
+  uint16_t    cupsCompleted_       = 0;
+  WeatherMood weather_             = WEATHER_CALM;
+  uint8_t     areaTaps_            = 0;
+  uint32_t    areaEnterMs_         = 0;
+  uint32_t    interactUntilMs_     = 0;
+  uint32_t    discoveryUntilMs_    = 0;
+  uint32_t    evtBannerUntilMs_    = 0;
+  uint8_t     activeEvtId_         = WEVT_NONE;
+  uint8_t     lastEvtId_           = WEVT_NONE;
+  bool        activeEvtInteracted_ = false;
+  uint32_t    activeEvtStartMs_    = 0;
+  uint32_t    nextEvtMs_           = 8000UL;
+  uint32_t    evtSeed_             = 0x5A3C19U;
+  WorldEventHistoryEntry evtHist_[WEVT_HIST_CAP];
+  uint8_t     evtHistHead_         = 0;
+  uint8_t     evtHistCount_        = 0;
 };
 
 } // namespace WorldMod

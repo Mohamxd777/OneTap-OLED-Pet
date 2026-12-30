@@ -115,13 +115,22 @@ def main():
         check("WebCompanion exposes /api/backup/export & /api/backup/stage",
               "/api/backup/export" in web_comp and "/api/backup/stage" in web_comp)
 
-    # 7. NVS Migration Structs Preserved (ProgressionTypes.h)
+    # 7. NVS Migration Structs Preserved (ProgressionTypes.h & WorldTypes.h)
     prog_t = read_text(os.path.join("progression", "ProgressionTypes.h"))
     check("progression/ProgressionTypes.h exists", prog_t is not None)
     if prog_t:
         has_v1_v4 = all(f"struct ProgressionBlobV{v}" in prog_t for v in (1, 2, 3, 4))
         has_v5 = bool(re.search(r"uint8_t\s+version\s*=\s*5\s*;", prog_t))
         check("Progression NVS migration structs V1..V4 -> V5 preserved", has_v1_v4 and has_v5)
+
+    world_t = read_text(os.path.join("world", "WorldTypes.h"))
+    check("world/WorldTypes.h exists", world_t is not None)
+    if world_t:
+        has_5_areas = "AREA_COUNT           = 5" in world_t
+        has_15_evts = "WEVT_COUNT    = 15" in world_t
+        has_wv1_v2 = ("struct WorldBlobV1" in world_t) and ("migrateWorldV1ToV2" in world_t)
+        check("Living World preserves 5 areas, 15 events & V1->V2 migration",
+              has_5_areas and has_15_evts and has_wv1_v2)
 
     # 8. WebUI Immutable Visual-First Homepage Order + Gzipped Asset Consistency
     idx_html = read_text(os.path.join("webui", "index.html"))
@@ -134,6 +143,7 @@ def main():
             "sec-arcade",
             "sec-studio",
             "sec-world",
+            "worldEventsPanel",
             "lifePanel",
             "sec-progress",
             "ascPanel",

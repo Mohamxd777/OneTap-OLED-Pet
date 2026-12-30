@@ -8,10 +8,12 @@
 // world/WorldStorage.h
 // Isolated, debounced NVS persistence for DeskBuddy's Living World ("world_v1").
 //
-// Guarantees:
-//   - Isolated namespace "world_v1" (never touches existing v0.9 or v1.0 NVS!).
-//   - Checksummed atomic blob; safely recovers if corrupted or missing.
-//   - Dirty flag + 5000ms routine / 1500ms discovery debounce.
+// Safe v1 -> v2 Migration Guarantees:
+//   - Isolated namespace "world_v1" (never touches unrelated NVS namespaces!).
+//   - Losslessly migrates Phase 1 WorldBlobV1 -> Phase 10 WorldBlob (v2),
+//     preserving currentArea, visitedMask, discoveryMask, visits & interactions!
+//   - Temporary active world events are NEVER persisted so expired events
+//     cannot corrupt permanent progression or be farmed on reboot.
 //   - NEVER writes inside 60 FPS render loops; committed strictly via service().
 // ============================================================================
 
@@ -20,7 +22,7 @@ namespace WorldMod {
 class WorldStorage {
 public:
   static constexpr const char* NVS_NAMESPACE       = "world_v1";
-  static constexpr uint8_t     SCHEMA_VERSION      = 1;
+  static constexpr uint8_t     SCHEMA_VERSION      = 2;
   static constexpr uint32_t    ROUTINE_DEBOUNCE_MS = 5000UL;
   static constexpr uint32_t    URGENT_DEBOUNCE_MS  = 1500UL;
 
@@ -32,16 +34,28 @@ public:
     out.checksum    = computeWorldChecksum(out);
 
     bool valid = false;
+    bool migrated = false;
     Preferences p;
     if (p.begin(NVS_NAMESPACE, true)) {
-      if (p.isKey("blob") && p.getBytesLength("blob") == sizeof(WorldBlob)) {
-        WorldBlob tmp;
-        if (p.getBytes("blob", &tmp, sizeof(tmp)) == sizeof(tmp)) {
-          if (tmp.version == SCHEMA_VERSION &&
+      if (p.isKey("blob")) {
+        size_t sz = p.getBytesLength("blob");
+        if (sz == sizeof(WorldBlob)) {
+          WorldBlob tmp;
+          if (p.getBytes("blob", &tmp, sizeof(tmp)) == sizeof(tmp) &&
+              tmp.version == SCHEMA_VERSION &&
               tmp.checksum == computeWorldChecksum(tmp) &&
               isValidAreaId(tmp.currentArea)) {
             out   = tmp;
             valid = true;
+          }
+        } else if (sz == sizeof(WorldBlobV1)) {
+          WorldBlobV1 v1;
+          if (p.getBytes("blob", &v1, sizeof(v1)) == sizeof(v1) &&
+              v1.version == 1 &&
+              v1.checksum == computeWorldStructChecksum(v1)) {
+            migrateWorldV1ToV2(v1, out);
+            valid    = true;
+            migrated = true;
           }
         }
       }
@@ -50,8 +64,14 @@ public:
 
     lastCommitted_ = out;
     pending_       = out;
-    dirty_         = false;
-    urgent_        = false;
+    dirty_         = migrated;
+    urgent_        = migrated;
+    if (migrated) {
+      lastChangeMs_ = millis();
+      Serial.printf("[WORLD-NVS] Lossless v1->v2 migration staged (visited=%u/5 secrets=%u/5)\n",
+                    (unsigned)countAreaBits(out.visitedMask),
+                    (unsigned)countAreaBits(out.discoveryMask));
+    }
     return valid;
   }
 
@@ -60,12 +80,11 @@ public:
     pending_.version  = SCHEMA_VERSION;
     pending_.checksum = computeWorldChecksum(pending_);
 
-    if (memcmp(&pending_, &lastCommitted_, sizeof(WorldBlob)) == 0) {
-      dirty_  = false;
+    if (memcmp(&pending_, &lastCommitted_, sizeof(WorldBlob)) == 0 && !dirty_) {
       urgent_ = false;
       return;
     }
-    dirty_        = true;
+    dirty_ = true;
     if (urgent) urgent_ = true;
     lastChangeMs_ = nowMs;
   }
@@ -88,8 +107,7 @@ public:
 
 private:
   bool commitInternal(uint32_t nowMs) {
-    if (memcmp(&pending_, &lastCommitted_, sizeof(WorldBlob)) == 0) {
-      dirty_  = false;
+    if (memcmp(&pending_, &lastCommitted_, sizeof(WorldBlob)) == 0 && !dirty_) {
       urgent_ = false;
       return false;
     }
@@ -112,11 +130,11 @@ private:
     urgent_        = false;
     lastWriteMs_   = nowMs;
     writeCount_++;
-    Serial.printf("[WORLD-NVS] Committed area=%u visited=%u/5 secrets=%u/5 inter=%u (writes=%lu)\n",
+    Serial.printf("[WORLD-NVS] Committed area=%u visited=%u/5 secrets=%u/5 evts=%u/%u (writes=%lu)\n",
                   (unsigned)lastCommitted_.currentArea,
                   (unsigned)countAreaBits(lastCommitted_.visitedMask),
                   (unsigned)countAreaBits(lastCommitted_.discoveryMask),
-                  (unsigned)lastCommitted_.totalInteractions,
+                  (unsigned)popcount16W(lastCommitted_.eventDiscoveredMask), (unsigned)WEVT_COUNT,
                   (unsigned long)writeCount_);
     return true;
   }
