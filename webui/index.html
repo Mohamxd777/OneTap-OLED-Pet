@@ -146,17 +146,21 @@
   <section class="sec" id="sec-studio">
     <div class="sec-head">
       <div>
-        <h2 class="sec-title">Themes &amp; Customization Studio <span id="studioSyncBadge" class="badge">Synced</span></h2>
-        <p class="sec-sub">Preview themes, accessories, eye styles, and scenes live on DeskBuddy's face before applying.</p>
+        <h2 class="sec-title">Identity &amp; Customization Studio <span id="studioIdentityBadge" class="badge vio">Custom</span> <span id="studioSyncBadge" class="badge">Synced</span></h2>
+        <p class="sec-sub">Configure DeskBuddy's identity presets, expressions, visual effects, greetings, themes, accessories, and animation preferences.</p>
       </div>
+      <button class="btn-sm" onclick="cmd('/api/mode?m=cust')">OLED Identity</button>
     </div>
     <div class="studio-box">
+      <div id="identitySummaryBar" class="id-summary"></div>
       <div id="studioTabs" class="tabs">
-        <button class="tab act" data-stab="thm" onclick="setStudioTab('thm')">Themes (5)</button>
+        <button class="tab act" data-stab="pre" onclick="setStudioTab('pre')">Identity Presets (6)</button>
+        <button class="tab" data-stab="expr" onclick="setStudioTab('expr')">Expressions (12)</button>
+        <button class="tab" data-stab="thm" onclick="setStudioTab('thm')">Themes (5)</button>
         <button class="tab" data-stab="acc" onclick="setStudioTab('acc')">Accessories (6)</button>
         <button class="tab" data-stab="eye" onclick="setStudioTab('eye')">Eye Styles (5)</button>
+        <button class="tab" data-stab="idle" onclick="setStudioTab('idle')">Effects &amp; Prefs</button>
         <button class="tab" data-stab="ani" onclick="setStudioTab('ani')">Animals &amp; Winter (8)</button>
-        <button class="tab" data-stab="idle" onclick="setStudioTab('idle')">Idle &amp; Secrets</button>
       </div>
       <div id="studioContent"></div>
     </div>

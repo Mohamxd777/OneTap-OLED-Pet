@@ -134,6 +134,50 @@ const EYES = [
   {id:4,n:'Royal',req:'Elite+',d:'Center starlight shimmer crest'}
 ];
 
+const ID_PRESETS = [
+  {id:0,n:'Cozy',req:'Always unlocked',d:'Winter Ice · Scarf · Cozy Eyes · Snow Dust · Subtle',thm:1,acc:1,eye:2,emo:7,fx:2,aura:0},
+  {id:1,n:'Playful',req:'Always unlocked',d:'Classic · Sparkle Eyes · Sparkles · Party Idle · Expressive',thm:0,acc:0,eye:1,emo:1,fx:1,aura:0},
+  {id:2,n:'Explorer',req:'3+ Secrets or Explorer Path',d:'Forest · Beanie · Fireflies · Animals Idle · Balanced',thm:2,acc:2,eye:1,emo:0,fx:3,aura:0},
+  {id:3,n:'Champion',req:'1+ Boss or Champion Path',d:'Retro · Shades · Cyber Eyes · Pulse Ticks · Expressive',thm:4,acc:3,eye:3,emo:12,fx:4,aura:1},
+  {id:4,n:'Dreamer',req:'Trusted Bond or Dreamer Path',d:'Space · DJ Phones · Sparkle Eyes · Soulbound Greeting',thm:3,acc:4,eye:1,emo:11,fx:1,aura:1},
+  {id:5,n:'Celestial',req:'Ascension R2+ or Resonance R2+',d:'Space · Elite Crown · Royal Eyes · Celestial Aura',thm:3,acc:5,eye:4,emo:1,fx:5,aura:5}
+];
+
+const ID_EXPRS = [
+  {id:0,n:'Happy Smile',cat:'Core',emo:1,aura:0,req:'Always unlocked',d:'Warm joyful DeskBuddy smile'},
+  {id:1,n:'Curious Gaze',cat:'Core',emo:0,aura:0,req:'Always unlocked',d:'Classic attentive wide eyes'},
+  {id:2,n:'Cozy Sleepy',cat:'Core',emo:7,aura:0,req:'Always unlocked',d:'Relaxed heavy lids & gentle zZ'},
+  {id:3,n:'Playful Wink',cat:'Core',emo:10,aura:0,req:'Always unlocked',d:'Cheeky single-eye wink'},
+  {id:4,n:'Bright Surprise',cat:'Core',emo:6,aura:0,req:'Always unlocked',d:'Wide startled wonder eyes'},
+  {id:5,n:'Focused Lock',cat:'Core',emo:8,aura:0,req:'Always unlocked',d:'Calm deep-work narrow gaze'},
+  {id:6,n:'Proud Shades',cat:'Core',emo:12,aura:1,req:'1+ Boss or 5+ Achievements',d:'Victory shades & corner sparkle'},
+  {id:7,n:'Meadow Blush',cat:'Rare',emo:13,aura:2,req:'3+ Living World Secrets',d:'Timid rosy cheeks & meadow glint'},
+  {id:8,n:'Starry Wonder',cat:'Rare',emo:11,aura:1,req:'Buddy Bot Evolution',d:'Sparkling star-struck gaze'},
+  {id:9,n:'Soulbound Love',cat:'Bond',emo:2,aura:3,req:'Trusted Bond (Lv3+)',d:'Twin hearts with floating bond aura'},
+  {id:10,n:'Ascended Glow',cat:'Evolution',emo:11,aura:4,req:'Evolution Ascension R1+',d:'Starry eyes beneath an orbital halo'},
+  {id:11,n:'Celestial Crown',cat:'Evolution',emo:1,aura:5,req:'Ascension R2+ & Resonance R2+',d:'Radiant smile with constellation crest'}
+];
+
+const ID_GREETS = [
+  {id:0,n:'Warm',cap:'"Hi buddy!"',req:'Always'},
+  {id:1,n:'Cozy',cap:'"Cozy desk vibes"',req:'Always'},
+  {id:2,n:'Hype',cap:'"Ready to win!"',req:'Always'},
+  {id:3,n:'Explorer',cap:'"Realm awaits!"',req:'2+ Secrets / Path'},
+  {id:4,n:'Soulbound',cap:'"Always with you"',req:'Trusted Bond+'},
+  {id:5,n:'Celestial',cap:'"Starlight synced"',req:'Asc R1+ / Res R2+'}
+];
+
+const ID_FX = [
+  {id:0,n:'None',req:'Always',d:'Clean face without extra particles'},
+  {id:1,n:'Sparkles',req:'Always',d:'Gentle floating corner star glints'},
+  {id:2,n:'Snow Dust',req:'Always',d:'Cozy drifting winter snow motes'},
+  {id:3,n:'Fireflies',req:'2+ Secrets / Path',d:'Glowing meadow fireflies along floor'},
+  {id:4,n:'Pulse Ticks',req:'1+ Boss / Champion',d:'Side rhythm bars pulsing on beat'},
+  {id:5,n:'Celestial Aura',req:'Asc R2+ / Res R2+',d:'Twin orbiting starlight sparks'}
+];
+
+const ID_FAVS = ['Auto Mix','Reading Book','Coffee Break','Party Confetti','Ocean Wave','Shooting Stars','Retro Game','Penguin Winter'];
+
 const PERS = [
   {id:0,n:'Playful',d:'Energetic, bouncy & fun reactions',emo:1},
   {id:1,n:'Focused',d:'Calm, minimal & deep-work friendly',emo:0},
@@ -277,7 +321,8 @@ const S = {
   bakPollId: null,
   animCat: 'All',
   arcadeTab: '1p',
-  studioTab: 'thm',
+  studioTab: 'pre',
+  exprCat: 'All',
   achFilter: 'all',
   legTab: 'bond',
   legCat: 'All',
@@ -448,8 +493,62 @@ function drawAccessoryOverlay(ctx, accId, t, col){
   }
 }
 
+function drawAmbientFxOverlay(ctx, fxId, t, col){
+  if (!fxId) return;
+  ctx.fillStyle = col;
+  if (fxId === 1) { // Sparkles
+    if (Math.floor(t * 3.2) & 1) {
+      ctx.fillRect(6, 26, 3, 1); ctx.fillRect(7, 25, 1, 3);
+      ctx.fillRect(118, 38, 3, 1); ctx.fillRect(119, 37, 1, 3);
+    } else {
+      ctx.fillRect(10, 42, 1.5, 1.5); ctx.fillRect(118, 22, 1.5, 1.5);
+    }
+  } else if (fxId === 2) { // Snow Dust
+    for (let i = 0; i < 5; i++) {
+      const sx = (12 + i * 26 + Math.sin(t * 1.5 + i) * 4 + 128) % 128;
+      const sy = 10 + ((t * (14 + i * 2) + i * 13) % 50);
+      ctx.fillRect(sx, sy, 1.4, 1.4);
+    }
+  } else if (fxId === 3) { // Fireflies
+    for (let i = 0; i < 3; i++) {
+      const fxX = i === 0 ? 10 : (i === 1 ? 117 : 64);
+      const fxY = 48 + Math.sin(t * 2.2 + i * 2.1) * 5;
+      fillCircle(ctx, fxX, fxY, 1.4, '#4df2b2');
+    }
+  } else if (fxId === 4) { // Pulse Ticks
+    const bar = 3 + Math.abs(Math.sin(t * 4.5)) * 6;
+    ctx.fillRect(2, 54 - bar, 2, bar);
+    ctx.fillRect(124, 54 - bar, 2, bar);
+  } else if (fxId === 5) { // Celestial Aura
+    const ox = 64 + Math.cos(t * 1.8) * 54;
+    const oy = 32 + Math.sin(t * 1.8) * 22;
+    fillCircle(ctx, ox, oy, 1.5, '#b8a0ff');
+    fillCircle(ctx, 128 - ox, 64 - oy, 1.5, '#35f3ff');
+  }
+}
+
+function drawExprAuraOverlay(ctx, auraId, t, col){
+  if (!auraId) return;
+  const blink = (Math.floor(t * 3) & 1) === 0;
+  ctx.fillStyle = col;
+  if (auraId === 1 && blink) {
+    ctx.fillRect(112, 12, 5, 1); ctx.fillRect(114, 10, 1, 5);
+  } else if (auraId === 2 && blink) {
+    fillCircle(ctx, 16, 44, 1.5, '#ff7c98'); fillCircle(ctx, 111, 44, 1.5, '#ff7c98');
+  } else if (auraId === 3) {
+    const dy = blink ? 0 : -1.5;
+    fillCircle(ctx, 12, 18 + dy, 2, '#ff7c98'); fillCircle(ctx, 115, 18 - dy, 2, '#ff7c98');
+  } else if (auraId === 4) {
+    ctx.fillStyle = '#b8a0ff'; ctx.fillRect(54, 3, 20, 1.5);
+    if (blink) { ctx.fillRect(50, 4, 2, 1.5); ctx.fillRect(76, 4, 2, 1.5); }
+  } else if (auraId === 5) {
+    ctx.fillStyle = '#ffbe55'; ctx.fillRect(52, 2, 24, 1.5); fillCircle(ctx, 64, 1.5, 1.5, '#ffbe55');
+    if (blink) { fillCircle(ctx, 48, 4, 1.2, '#35f3ff'); fillCircle(ctx, 80, 4, 1.2, '#35f3ff'); }
+  }
+}
+
 // Faithful iconic DeskBuddy face (matches user's reference OLED eyes + eyes.h emotions!)
-function drawDeskBuddyFace(ctx, emoId, eyeStyle, accId, thmId, evoStg, t, animate){
+function drawDeskBuddyFace(ctx, emoId, eyeStyle, accId, thmId, evoStg, t, animate, fxId, auraId){
   clearOled(ctx);
   const col = getPxColor(thmId);
   drawThemeOverlay(ctx, thmId || 0, t, col);
@@ -549,6 +648,8 @@ function drawDeskBuddyFace(ctx, emoId, eyeStyle, accId, thmId, evoStg, t, animat
 
   drawEyeStyleOverlay(ctx, eyeStyle || 0, t, col);
   drawAccessoryOverlay(ctx, accId || 0, t, col);
+  drawAmbientFxOverlay(ctx, fxId || 0, t, col);
+  drawExprAuraOverlay(ctx, auraId || 0, t, col);
 }
 
 // Authentic 128x64 Cute Scene Renderer (Faithful to eyes.h — ALL 28 scenes animated with DeskBuddy face + props!)
@@ -1098,6 +1199,9 @@ function renderHeroCanvas(ts){
   let thm = (p && p.thm !== undefined) ? p.thm : (cu.thm ?? st.thm ?? 0);
   let acc = (p && p.acc !== undefined) ? p.acc : (cu.acc ?? st.acc ?? 0);
   let eye = (p && p.eye !== undefined) ? p.eye : (cu.eye ?? st.eye ?? 0);
+  let fx  = (p && p.fx  !== undefined) ? p.fx  : (cu.fx  ?? 0);
+  let curExprDef = ID_EXPRS[cu.expr ?? 1] || ID_EXPRS[1];
+  let aura = (p && p.aura !== undefined) ? p.aura : (curExprDef.aura || 0);
   let evoStg = st.evoStg ?? 0;
 
   if (p && p.kind === 'scene') {
@@ -1105,15 +1209,15 @@ function renderHeroCanvas(ts){
   } else if (p && p.kind === 'ani') {
     drawAnimalScene(ctx, p.ani, t);
   } else if (p && p.kind === 'emo') {
-    drawDeskBuddyFace(ctx, p.emo, eye, acc, thm, evoStg, t, true);
+    drawDeskBuddyFace(ctx, p.emo, eye, acc, thm, evoStg, t, true, fx, aura);
   } else if (p && p.kind === 'cust') {
-    drawDeskBuddyFace(ctx, st.emo ?? 0, eye, acc, thm, evoStg, t, true);
+    drawDeskBuddyFace(ctx, (p.emo !== undefined ? p.emo : (st.emo ?? 0)), eye, acc, thm, evoStg, t, true, fx, aura);
   } else {
     // Live device mirror
     const mk = st.mainKind ?? 0;
     if (mk === 1 && st.scene > 0) drawCuteScene(ctx, st.scene, t, thm);
     else if (mk === 2) drawAnimalScene(ctx, st.ani ?? 0, t);
-    else drawDeskBuddyFace(ctx, st.emo ?? 0, eye, acc, thm, evoStg, t, true);
+    else drawDeskBuddyFace(ctx, st.emo ?? 0, eye, acc, thm, evoStg, t, true, fx, aura);
   }
 
   // Smoothly animate visible Cute Scene & Animal thumbnails in the Animation Gallery!
@@ -1449,20 +1553,89 @@ function renderArcade(){
   }
 }
 
-// ===== 5. THEMES & CUSTOMIZATION STUDIO =====
+// ===== 5. IDENTITY & CUSTOMIZATION STUDIO =====
 window.setStudioTab = function(t){
   S.studioTab = t;
   document.querySelectorAll('#studioTabs .tab').forEach(b => b.classList.toggle('act', b.dataset.stab === t));
   renderStudio();
 };
+window.setExprCat = function(c){ S.exprCat = c; renderStudio(); };
 
 function renderStudio(){
   const box = $('studioContent');
-  const c = S.custom || {thm:0,acc:0,eye:0,thmMask:7,accMask:15,eyeMask:7,ani:true,sec:true,cat:0,frq:1};
+  const c = S.custom || {thm:0,acc:0,eye:0,thmMask:7,accMask:15,eyeMask:7,ani:true,sec:true,cat:0,frq:1,pre:6,preName:'Custom',preMask:3,expr:1,exprName:'Curious Gaze',exprMask:63,grt:0,grtName:'Warm',grtMask:7,int:1,intName:'Balanced',fx:0,fxName:'None',fxMask:7,fav:0,favName:'Auto Mix'};
   const st = S.status || {};
+  if ($('studioIdentityBadge')) $('studioIdentityBadge').textContent = 'Identity: ' + (c.preName || 'Custom');
+  if ($('identitySummaryBar')) {
+    $('identitySummaryBar').innerHTML = [
+      ['Identity', c.preName || 'Custom'],
+      ['Expression', c.exprName || 'Curious Gaze'],
+      ['Greeting', c.grtName || 'Warm'],
+      ['Reaction', c.intName || 'Balanced'],
+      ['Ambient FX', c.fxName || 'None'],
+      ['Fav Idle', c.favName || 'Auto Mix']
+    ].map(x => `<div class="id-chip"><span>${x[0]}</span><b>${x[1]}</b></div>`).join('');
+  }
   box.innerHTML = '';
 
-  if (S.studioTab === 'thm' || S.studioTab === 'acc' || S.studioTab === 'eye') {
+  if (S.studioTab === 'pre') {
+    const grid = document.createElement('div');
+    grid.className = 'grid-studio';
+    const mask = c.preMask ?? 3;
+    ID_PRESETS.forEach(pr => {
+      const unl = (mask & (1 << pr.id)) !== 0;
+      const isAct = (c.pre ?? 6) === pr.id;
+      const isPrev = S.preview && S.preview.kind === 'cust' && S.preview.pre === pr.id;
+      const card = document.createElement('div');
+      card.className = 'card' + (isPrev ? ' preview-card' : (isAct ? ' active-card' : '')) + (!unl ? ' locked-card' : '');
+      card.innerHTML =
+        `<div class="thumb"><canvas width="128" height="64"></canvas><span class="thumb-tag ${unl?'mint':'coral'}">${isAct?'ACTIVE':(unl?'READY':'LOCKED')}</span></div>`+
+        `<h4 class="c-title">${pr.n}</h4><p class="c-desc">${unl ? pr.d : ('Unlock: ' + pr.req)}</p>`+
+        `<div class="c-foot">`+
+          `<button class="btn-sm" data-p="1">Preview</button>`+
+          `<button class="btn-pri btn-sm" data-go="1" ${!unl?'disabled':''}>${isAct?'Applied':'Apply Preset'}</button>`+
+        `</div>`;
+      drawDeskBuddyFace(card.querySelector('canvas').getContext('2d'), pr.emo, pr.eye, pr.acc, pr.thm, st.evoStg ?? 0, 0.5, false, pr.fx, pr.aura);
+      card.querySelector('[data-p]').onclick = () => setPreview({
+        kind:'cust', pre:pr.id, thm:pr.thm, acc:pr.acc, eye:pr.eye, emo:pr.emo, fx:pr.fx, aura:pr.aura,
+        locked:!unl, req:pr.req, label: pr.n + ' Identity', url: '/api/custom/set?pre=' + pr.id
+      });
+      card.querySelector('[data-go]').onclick = () => cmd('/api/custom/set?pre=' + pr.id);
+      grid.appendChild(card);
+    });
+    box.appendChild(grid);
+  } else if (S.studioTab === 'expr') {
+    const cats = ['All','Core','Rare','Bond','Evolution'];
+    const bar = document.createElement('div');
+    bar.className = 'tabs'; bar.style.marginBottom = '8px';
+    bar.innerHTML = cats.map(k => `<button class="tab${S.exprCat===k?' act':''}" onclick="setExprCat('${k}')">${k}</button>`).join('');
+    box.appendChild(bar);
+    const grid = document.createElement('div');
+    grid.className = 'grid-studio';
+    const mask = c.exprMask ?? 63;
+    ID_EXPRS.filter(e => S.exprCat === 'All' || e.cat === S.exprCat).forEach(ex => {
+      const unl = (mask & (1 << ex.id)) !== 0;
+      const isAct = (c.expr ?? 1) === ex.id;
+      const isPrev = S.preview && S.preview.kind === 'cust' && S.preview.expr === ex.id;
+      const card = document.createElement('div');
+      card.className = 'card' + (isPrev ? ' preview-card' : (isAct ? ' active-card' : '')) + (!unl ? ' locked-card' : '');
+      card.innerHTML =
+        `<div class="thumb"><canvas width="128" height="64"></canvas><span class="thumb-tag">${ex.cat}</span><span class="thumb-tag r ${unl?'mint':'coral'}">${isAct?'ACTIVE':(unl?'OPEN':'LOCKED')}</span></div>`+
+        `<h4 class="c-title">${ex.n}</h4><p class="c-desc">${unl ? ex.d : ('Unlock: ' + ex.req)}</p>`+
+        `<div class="c-foot">`+
+          `<button class="btn-sm" data-p="1">Preview</button>`+
+          `<button class="btn-pri btn-sm" data-go="1" ${!unl?'disabled':''}>${isAct?'Selected':'Set Expr'}</button>`+
+        `</div>`;
+      drawDeskBuddyFace(card.querySelector('canvas').getContext('2d'), ex.emo, c.eye ?? 0, c.acc ?? 0, c.thm ?? 0, st.evoStg ?? 0, 0.5, false, c.fx ?? 0, ex.aura);
+      card.querySelector('[data-p]').onclick = () => setPreview({
+        kind:'cust', expr:ex.id, thm:c.thm ?? 0, acc:c.acc ?? 0, eye:c.eye ?? 0, emo:ex.emo, fx:c.fx ?? 0, aura:ex.aura,
+        locked:!unl, req:ex.req, label: ex.n, url: '/api/custom/set?expr=' + ex.id
+      });
+      card.querySelector('[data-go]').onclick = () => cmd('/api/custom/set?expr=' + ex.id);
+      grid.appendChild(card);
+    });
+    box.appendChild(grid);
+  } else if (S.studioTab === 'thm' || S.studioTab === 'acc' || S.studioTab === 'eye') {
     const grid = document.createElement('div');
     grid.className = 'grid-studio';
     const items = S.studioTab === 'thm' ? THMS : (S.studioTab === 'acc' ? ACCS : EYES);
@@ -1488,10 +1661,10 @@ function renderStudio(){
       const pThm = param === 'thm' ? item.id : (c.thm ?? 0);
       const pAcc = param === 'acc' ? item.id : (c.acc ?? 0);
       const pEye = param === 'eye' ? item.id : (c.eye ?? 0);
-      drawDeskBuddyFace(ctx, st.emo ?? 0, pEye, pAcc, pThm, st.evoStg ?? 0, 0.5, false);
+      drawDeskBuddyFace(ctx, st.emo ?? 0, pEye, pAcc, pThm, st.evoStg ?? 0, 0.5, false, c.fx ?? 0, 0);
 
       card.querySelector('[data-p]').onclick = () => setPreview({
-        kind:'cust', thm:pThm, acc:pAcc, eye:pEye, locked:!unl, req:item.req,
+        kind:'cust', thm:pThm, acc:pAcc, eye:pEye, fx:c.fx ?? 0, locked:!unl, req:item.req,
         label: item.n, url: '/api/custom/set?' + param + '=' + item.id
       });
       card.querySelector('[data-go]').onclick = () => cmd('/api/custom/set?' + param + '=' + item.id);
@@ -1515,8 +1688,56 @@ function renderStudio(){
     });
     box.appendChild(grid);
   } else {
-    // Idle & Secret settings
-    box.innerHTML = `
+    // Visual Ambient Effects + Greeting Style + Reaction Intensity + Favorite Idle + Idle/Secrets
+    const fxWrap = document.createElement('div');
+    fxWrap.innerHTML = `<div class="meta-k" style="margin-bottom:6px">Ambient Visual Effects (Live OLED &amp; Preview Overlay)</div><div id="idFxGrid" class="id-fx-grid"></div>`;
+    box.appendChild(fxWrap);
+    const fxGrid = fxWrap.querySelector('#idFxGrid');
+    const fxMask = c.fxMask ?? 7;
+    ID_FX.forEach(fx => {
+      const unl = (fxMask & (1 << fx.id)) !== 0;
+      const isAct = (c.fx ?? 0) === fx.id;
+      const card = document.createElement('div');
+      card.className = 'card' + (isAct ? ' active-card' : '') + (!unl ? ' locked-card' : '');
+      card.innerHTML =
+        `<div class="thumb"><canvas width="128" height="64"></canvas><span class="thumb-tag ${unl?'mint':'coral'}">${isAct?'ACTIVE':(unl?fx.req:'LOCKED')}</span></div>`+
+        `<h4 class="c-title">${fx.n}</h4><p class="c-desc">${fx.d}</p>`+
+        `<div class="c-foot"><button class="btn-sm" data-p="1">Preview</button><button class="btn-pri btn-sm" data-go="1" ${!unl?'disabled':''}>${isAct?'Active':'Use FX'}</button></div>`;
+      drawDeskBuddyFace(card.querySelector('canvas').getContext('2d'), st.emo ?? 0, c.eye ?? 0, c.acc ?? 0, c.thm ?? 0, st.evoStg ?? 0, 0.5, false, fx.id, 0);
+      card.querySelector('[data-p]').onclick = () => setPreview({
+        kind:'cust', thm:c.thm ?? 0, acc:c.acc ?? 0, eye:c.eye ?? 0, fx:fx.id, locked:!unl, req:fx.req,
+        label: fx.n + ' FX', url: '/api/custom/set?fx=' + fx.id
+      });
+      card.querySelector('[data-go]').onclick = () => cmd('/api/custom/set?fx=' + fx.id);
+      fxGrid.appendChild(card);
+    });
+
+    const grtMask = c.grtMask ?? 7;
+    const prefsDiv = document.createElement('div');
+    prefsDiv.innerHTML = `
+      <div class="cols2" style="margin-bottom:10px">
+        <div class="panel">
+          <h3>Greeting Style &amp; Reaction Intensity</h3>
+          <div class="meta-k" style="margin-bottom:6px">Home Greeting (Current: ${c.grtName||'Warm'})</div>
+          <div class="actions-row" style="margin-bottom:10px">
+            ${ID_GREETS.map(g => {
+              const u = (grtMask & (1 << g.id)) !== 0;
+              return `<button class="${(c.grt??0)===g.id?'btn-pri':''} btn-sm" ${!u?'disabled':''} title="${g.cap} (${g.req})" onclick="cmd('/api/custom/set?grt=${g.id}')">${g.n}${!u?' [L]':''}</button>`;
+            }).join('')}
+          </div>
+          <div class="meta-k" style="margin-bottom:6px">Reaction Intensity (Current: ${c.intName||'Balanced'})</div>
+          <div class="actions-row">
+            ${['Subtle','Balanced','Expressive'].map((n,i)=>`<button class="${(c.int??1)===i?'btn-mint':''} btn-sm" onclick="cmd('/api/custom/set?int=${i}')">${n}</button>`).join('')}
+          </div>
+        </div>
+        <div class="panel">
+          <h3>Favorite Idle Animation</h3>
+          <div class="meta-k" style="margin-bottom:6px">Biases Home idle showcase cleanly (Current: ${c.favName||'Auto Mix'})</div>
+          <div class="actions-row">
+            ${ID_FAVS.map((n,i)=>`<button class="${(c.fav??0)===i?'btn-pri':''} btn-sm" onclick="cmd('/api/custom/set?fav=${i}')">${n}</button>`).join('')}
+          </div>
+        </div>
+      </div>
       <div class="cols2">
         <div class="panel">
           <h3>Idle Animation Mix &amp; Frequency</h3>
@@ -1535,10 +1756,11 @@ function renderStudio(){
           <div class="actions-row">
             <button class="${c.ani?'btn-mint':''}" onclick="cmd('/api/custom/set?ani=${c.ani?0:1}')">Animal Cameos: ${c.ani?'ON':'OFF'}</button>
             <button class="${c.sec?'btn-mint':''}" onclick="cmd('/api/custom/set?sec=${c.sec?0:1}')">Secret Events: ${c.sec?'ON':'OFF'}</button>
-            <button onclick="cmd('/api/mode?m=cust')">Open OLED Customize</button>
+            <button onclick="cmd('/api/mode?m=cust')">Open OLED Identity</button>
           </div>
         </div>
       </div>`;
+    box.appendChild(prefsDiv);
   }
 }
 

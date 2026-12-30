@@ -2,6 +2,26 @@
 
 All notable changes to **OneTap OLED Pet (DeskBuddy)** are documented in this file.
 
+## [1.5.0] - 2026-12-30
+
+**DeskBuddy Phase 11 (`v2.0-P11`) — Identity Studio.**
+
+### Added
+- **Identity Studio Layer inside Existing `customization/` Module (`CustomizationTypes.h`, `CustomizationStorage.h`, `CustomizationModule.h`, `CustomizationUI.h` — zero duplicate managers):**
+  - **6 Curated Identity Presets** (*Cozy*, *Playful*, *Explorer*, *Champion*, *Dreamer*, *Celestial*) configuring Theme, Accessory, Eye Style, Preferred Expression, Greeting Style, Reaction Intensity, Ambient Effect, Idle Mix, Animation Frequency, and Favorite Idle together — with instant manual override transitioning cleanly to `Custom` so users are never locked into a preset.
+  - **12 Structured Expressions** (*Happy Smile*, *Curious Gaze*, *Cozy Sleepy*, *Playful Wink*, *Bright Surprise*, *Focused Lock*, *Proud Shades*, *Meadow Blush*, *Starry Wonder*, *Soulbound Love*, *Ascended Glow*, *Celestial Crown*) reusing existing `Emotion` faces plus lightweight zero-heap visual auras and authentic Evolution / Bond / Achievement / Living World unlocks.
+  - **Behavior-Driving Personalization Settings:** 6 **Greeting Styles** (*Warm*, *Cozy*, *Hype*, *Explorer*, *Soulbound*, *Celestial*), 3 **Reaction Intensities** (*Subtle*, *Balanced*, *Expressive* — scaling real tap hold timing & audio energy), 6 live 60 FPS **Ambient Visual Effects** (*None*, *Sparkles*, *Snow Dust*, *Fireflies*, *Pulse Ticks*, *Celestial Aura*), and 8 **Favorite Idle Animations** (*Auto Mix*, *Reading Book*, *Coffee Break*, *Party Confetti*, *Ocean Wave*, *Shooting Stars*, *Retro Game*, *Penguin Winter*).
+  - **OLED Identity Preview (`CustomizationUI.h`):** Brief 1.4 s live OLED face preview with `SET: <Label>` confirmation whenever switching Preset or Expression via existing `GPIO4`/`GPIO5` controls.
+  - **Lossless `CustomizationBlobV1 → CustomizationBlob` (v2) NVS Migration** in `"cust_v1"` (5 s debounced writes, FNV-1a checksum) + backward-compatible `backup/` restore support for both v1 and v2 customization blobs.
+- **Expanded Customization Studio WebUI (`#sec-studio`) & CI Suite 8:**
+  - Enhanced `#sec-studio` with `#identitySummaryBar` (6 live chips), **Identity Presets (6)**, **Expressions (12)** with category filter pills, **Effects & Prefs** with live 6-effect canvas previews, plus preserved **Themes (5)**, **Accessories (6)**, **Eye Styles (5)**, and **Animals & Winter (8)** tabs — keeping exact immutable homepage order `1..6` and all 28 fixed Phase 8 Cute Scenes intact.
+  - Expanded `/api/custom` (`896 B` fixed buffer, zero truncation) and `/api/custom/set` (`pre`, `expr`, `grt`, `int`, `fx`, `fav`), `cust` Serial CLI, `scripts/check_invariants.py`, and Suite 8 (`testPhase11IdentityStudio`) in `tests/test_logic.cpp`.
+
+### Verified Metrics (`ESP32-C3 SuperMini`, Core `4.0.0`, `huge_app`)
+- Flash: `1,926,657 / 3,145,728 B` (`61%`)
+- Static SRAM: `55,560 / 327,680 B` (`16%`)
+- Runtime Free Heap (Wi-Fi + mDNS + BLE active): `~45.1 KB` (`maxBlk = 32.8 KB`)
+
 ## [1.4.0] - 2026-12-30
 
 **DeskBuddy Phase 10 (`v2.0-P10`) — Living World Events.**

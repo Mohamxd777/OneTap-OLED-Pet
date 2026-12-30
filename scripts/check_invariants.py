@@ -132,6 +132,15 @@ def main():
         check("Living World preserves 5 areas, 15 events & V1->V2 migration",
               has_5_areas and has_15_evts and has_wv1_v2)
 
+    cust_t = read_text(os.path.join("customization", "CustomizationTypes.h"))
+    check("customization/CustomizationTypes.h exists", cust_t is not None)
+    if cust_t:
+        has_6_pre = "PRESET_COUNT     = 6" in cust_t
+        has_12_ex = "EXPR_COUNT      = 12" in cust_t
+        has_cv1_v2 = ("struct CustomizationBlobV1" in cust_t) and ("migrateCustomV1ToV2" in cust_t)
+        check("Identity Studio defines 6 presets, 12 expressions & V1->V2 migration",
+              has_6_pre and has_12_ex and has_cv1_v2)
+
     # 8. WebUI Immutable Visual-First Homepage Order + Gzipped Asset Consistency
     idx_html = read_text(os.path.join("webui", "index.html"))
     check("webui/index.html exists", idx_html is not None)
@@ -142,6 +151,7 @@ def main():
             "sec-animations",
             "sec-arcade",
             "sec-studio",
+            "identitySummaryBar",
             "sec-world",
             "worldEventsPanel",
             "lifePanel",

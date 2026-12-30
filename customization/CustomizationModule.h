@@ -12,8 +12,13 @@
 
 // ============================================================================
 // customization/CustomizationModule.h
-// DeskBuddy v1.0 Phase 4 — Customization Preferences, Evolution Unlock Gating,
-// Home Overlays (Themes + Winter Scarf/Accessories + Eye Effects) & Secrets.
+// DeskBuddy Customization & Phase 11 Identity Studio Module.
+//
+// Extends existing CustomizationModule cleanly (zero duplicate managers!):
+//   - Identity Presets (6 curated + Custom manual override)
+//   - Expression Collection (12 structured expressions linked to real unlocks)
+//   - Greeting Styles, Reaction Intensity, Ambient Effects, Favorite Idle
+//   - 60 FPS zero-heap Home Screen Overlays (Theme + Eye + Accessory + FX + Aura + Secrets)
 // ============================================================================
 
 namespace CustomMod {
@@ -25,31 +30,51 @@ public:
     pers_ = pers;
     storage_.load(data_);
 
-    // Ensure currently selected items are unlocked at current Evolution stage
     enforceUnlockConstraints();
 
     uint32_t seed = (uint32_t)ESP.getEfuseMac() ^ micros() ^ 0xA51C3E11UL;
     secrets_.begin(seed);
 
-    Serial.printf("[CUST] Loaded: thm=%s acc=%s eye=%s ani=%u sec=%u cat=%s frq=%s\n",
+    Serial.printf("[CUST] Loaded: pre=%s expr=%s thm=%s acc=%s eye=%s fx=%s grt=%s int=%s fav=%s\n",
+                  identityPresetName(data_.presetId),
+                  expressionName((ExpressionId)data_.preferredExpr),
                   themeName((ThemeId)data_.theme),
                   accessoryName((AccessoryId)data_.accessory),
                   eyeStyleName((EyeStyle)data_.eyeStyle),
-                  (unsigned)data_.animalsEnabled,
-                  (unsigned)data_.secretEventsEnabled,
-                  idleCategoryName((IdleCategory)data_.idleCategory),
-                  animFreqName((AnimFreq)data_.animFreq));
+                  ambientEffectName((AmbientEffectId)data_.ambientEffect),
+                  greetingStyleName((GreetingStyle)data_.greetingStyle),
+                  reactionIntensityName((ReactionIntensity)data_.reactionIntensity),
+                  favoriteIdleName((FavoriteIdleId)data_.favoriteIdle));
+  }
+
+  // Feed live read-only progression signals (Bond, Resonance, Boss, World, Ach)
+  void setIdentitySignals(uint8_t bondLvl, uint8_t resRank, uint8_t bossesClr,
+                          uint8_t worldSec, uint8_t achCnt) {
+    bondLevel_     = bondLvl;
+    resonanceRank_ = resRank;
+    bossesCleared_ = bossesClr;
+    worldSecrets_  = worldSec;
+    achCount_      = achCnt;
+  }
+
+  IdentityUnlockContext unlockContext() const {
+    IdentityUnlockContext c;
+    c.evoStage      = evo_ ? (uint8_t)evo_->stage() : 0;
+    c.ascRank       = evo_ ? (uint8_t)evo_->ascension() : 0;
+    c.evoPath       = evo_ ? (uint8_t)evo_->path() : 0;
+    c.bondLevel     = bondLevel_;
+    c.resonanceRank = resonanceRank_;
+    c.bossesCleared = bossesCleared_;
+    c.worldSecrets  = worldSecrets_;
+    c.achCount      = achCount_;
+    return c;
   }
 
   void setSecretTriggerCallback(SecretEventEngine::TriggerCb cb) {
     secrets_.setTriggerCallback(cb);
   }
 
-  // Safe non-rendering periodic service (NVS debounce strictly outside 60 FPS render!)
-  void service(uint32_t nowMs) {
-    storage_.service(nowMs);
-  }
-
+  void service(uint32_t nowMs) { storage_.service(nowMs); }
   bool flushIfDirty(uint32_t nowMs) { return storage_.flushIfDirty(nowMs); }
 
   void updateSecrets(uint32_t nowMs, bool safeOnHome) {
@@ -68,11 +93,10 @@ public:
     return secrets_.triggerSpecific(id, nowMs, safeOnHome, (AnimFreq)data_.animFreq, pt, bypassCooldown);
   }
 
-  // --- Evolution Stage Unlock Checks (Read-Only; NEVER alters XP/Evolution!) ---
+  // --- Evolution & Progression Unlock Checks (Read-Only; NEVER alters XP/Evolution!) ---
   EvolutionMod::EvolutionStage currentEvoStage() const {
     return evo_ ? evo_->stage() : EvolutionMod::EVO_BABY;
   }
-
   bool isEyeUnlocked(EyeStyle e) const {
     return (uint8_t)currentEvoStage() >= (uint8_t)requiredStageForEye(e);
   }
@@ -82,12 +106,25 @@ public:
   bool isThemeUnlocked(ThemeId t) const {
     return (uint8_t)currentEvoStage() >= (uint8_t)requiredStageForTheme(t);
   }
+  bool isPresetUnlockedNow(IdentityPresetId p) const {
+    return isPresetUnlocked(p, unlockContext());
+  }
+  bool isExpressionUnlockedNow(ExpressionId e) const {
+    return isExpressionUnlocked(e, unlockContext());
+  }
+  bool isGreetingUnlockedNow(GreetingStyle g) const {
+    return isGreetingUnlocked(g, unlockContext());
+  }
+  bool isAmbientUnlockedNow(AmbientEffectId fx) const {
+    return isAmbientUnlocked(fx, unlockContext());
+  }
 
-  // --- Validated Mutators (Reject out-of-range or locked items safely!) ---
+  // --- Validated Mutators (Manual edits cleanly transition presetId -> PRESET_CUSTOM!) ---
   bool setEyeStyleStrict(int32_t idx, uint32_t nowMs) {
     if (idx < 0 || idx >= (int32_t)EYE_STYLE_COUNT) return false;
     if (!isEyeUnlocked((EyeStyle)idx)) return false;
     data_.eyeStyle = (uint8_t)idx;
+    data_.presetId = (uint8_t)PRESET_CUSTOM;
     storage_.markChanged(data_, nowMs);
     return true;
   }
@@ -96,6 +133,7 @@ public:
     if (idx < 0 || idx >= (int32_t)ACC_COUNT) return false;
     if (!isAccessoryUnlocked((AccessoryId)idx)) return false;
     data_.accessory = (uint8_t)idx;
+    data_.presetId  = (uint8_t)PRESET_CUSTOM;
     storage_.markChanged(data_, nowMs);
     return true;
   }
@@ -103,7 +141,8 @@ public:
   bool setThemeStrict(int32_t idx, uint32_t nowMs) {
     if (idx < 0 || idx >= (int32_t)THEME_COUNT) return false;
     if (!isThemeUnlocked((ThemeId)idx)) return false;
-    data_.theme = (uint8_t)idx;
+    data_.theme    = (uint8_t)idx;
+    data_.presetId = (uint8_t)PRESET_CUSTOM;
     storage_.markChanged(data_, nowMs);
     return true;
   }
@@ -124,6 +163,7 @@ public:
   bool setIdleCategoryStrict(int32_t idx, uint32_t nowMs) {
     if (idx < 0 || idx >= (int32_t)IDLE_CAT_COUNT) return false;
     data_.idleCategory = (uint8_t)idx;
+    data_.presetId     = (uint8_t)PRESET_CUSTOM;
     storage_.markChanged(data_, nowMs);
     return true;
   }
@@ -131,11 +171,115 @@ public:
   bool setAnimFreqStrict(int32_t idx, uint32_t nowMs) {
     if (idx < 0 || idx >= (int32_t)FREQ_COUNT) return false;
     data_.animFreq = (uint8_t)idx;
+    data_.presetId = (uint8_t)PRESET_CUSTOM;
     storage_.markChanged(data_, nowMs);
     return true;
   }
 
-  // Cycle helpers for OLED Customize menu (skips locked Evolution items cleanly!)
+  // --- Phase 11 Identity Studio Mutators ---
+  bool applyPresetStrict(int32_t idx, uint32_t nowMs) {
+    if (idx < 0 || idx >= (int32_t)PRESET_COUNT) return false;
+    IdentityPresetId pid = (IdentityPresetId)idx;
+    IdentityUnlockContext uc = unlockContext();
+    if (!isPresetUnlocked(pid, uc)) return false;
+
+    const IdentityPresetDef& pr = IDENTITY_PRESETS[idx];
+    // Apply every component permitted by current unlocks (graceful fallback if a stage item is locked)
+    if (isThemeUnlocked(pr.theme))              data_.theme         = (uint8_t)pr.theme;
+    if (isAccessoryUnlocked(pr.accessory))      data_.accessory     = (uint8_t)pr.accessory;
+    if (isEyeUnlocked(pr.eyeStyle))             data_.eyeStyle      = (uint8_t)pr.eyeStyle;
+    if (isExpressionUnlocked(pr.expression, uc))data_.preferredExpr = (uint8_t)pr.expression;
+    if (isGreetingUnlocked(pr.greeting, uc))    data_.greetingStyle = (uint8_t)pr.greeting;
+    if (isAmbientUnlocked(pr.ambient, uc))      data_.ambientEffect = (uint8_t)pr.ambient;
+    data_.reactionIntensity = (uint8_t)pr.intensity;
+    data_.idleCategory      = (uint8_t)pr.idleCat;
+    data_.animFreq          = (uint8_t)pr.animFreq;
+    data_.favoriteIdle      = (uint8_t)pr.favIdle;
+    data_.presetId          = (uint8_t)pid;
+    storage_.markChanged(data_, nowMs);
+
+    Serial.printf("[IDENTITY] Preset applied: %s (thm=%s acc=%s eye=%s expr=%s fx=%s)\n",
+                  pr.name, themeName(theme()), accessoryName(accessory()),
+                  eyeStyleName(eyeStyle()), expressionName(preferredExpression()),
+                  ambientEffectName(ambientEffect()));
+    return true;
+  }
+
+  bool setExpressionStrict(int32_t idx, uint32_t nowMs) {
+    if (idx < 0 || idx >= (int32_t)EXPR_COUNT) return false;
+    if (!isExpressionUnlockedNow((ExpressionId)idx)) return false;
+    data_.preferredExpr = (uint8_t)idx;
+    data_.presetId      = (uint8_t)PRESET_CUSTOM;
+    storage_.markChanged(data_, nowMs);
+    return true;
+  }
+
+  bool setGreetingStrict(int32_t idx, uint32_t nowMs) {
+    if (idx < 0 || idx >= (int32_t)GREET_COUNT) return false;
+    if (!isGreetingUnlockedNow((GreetingStyle)idx)) return false;
+    data_.greetingStyle = (uint8_t)idx;
+    data_.presetId      = (uint8_t)PRESET_CUSTOM;
+    storage_.markChanged(data_, nowMs);
+    return true;
+  }
+
+  bool setIntensityStrict(int32_t idx, uint32_t nowMs) {
+    if (idx < 0 || idx >= (int32_t)REACT_COUNT) return false;
+    data_.reactionIntensity = (uint8_t)idx;
+    data_.presetId          = (uint8_t)PRESET_CUSTOM;
+    storage_.markChanged(data_, nowMs);
+    return true;
+  }
+
+  bool setAmbientStrict(int32_t idx, uint32_t nowMs) {
+    if (idx < 0 || idx >= (int32_t)FX_COUNT) return false;
+    if (!isAmbientUnlockedNow((AmbientEffectId)idx)) return false;
+    data_.ambientEffect = (uint8_t)idx;
+    data_.presetId      = (uint8_t)PRESET_CUSTOM;
+    storage_.markChanged(data_, nowMs);
+    return true;
+  }
+
+  bool setFavoriteIdleStrict(int32_t idx, uint32_t nowMs) {
+    if (idx < 0 || idx >= (int32_t)FAV_IDLE_COUNT) return false;
+    data_.favoriteIdle = (uint8_t)idx;
+    data_.presetId     = (uint8_t)PRESET_CUSTOM;
+    storage_.markChanged(data_, nowMs);
+    return true;
+  }
+
+  // Cycle helpers for OLED Customize menu (skips locked items cleanly!)
+  void cyclePreset(uint32_t nowMs) {
+    uint8_t base = (data_.presetId < PRESET_COUNT) ? data_.presetId : (PRESET_COUNT - 1);
+    for (uint8_t step = 1; step <= PRESET_COUNT; step++) {
+      uint8_t cand = (base + step) % PRESET_COUNT;
+      if (isPresetUnlockedNow((IdentityPresetId)cand)) { applyPresetStrict(cand, nowMs); return; }
+    }
+  }
+  void cycleExpression(uint32_t nowMs) {
+    for (uint8_t step = 1; step <= EXPR_COUNT; step++) {
+      uint8_t cand = (data_.preferredExpr + step) % EXPR_COUNT;
+      if (isExpressionUnlockedNow((ExpressionId)cand)) { setExpressionStrict(cand, nowMs); return; }
+    }
+  }
+  void cycleGreeting(uint32_t nowMs) {
+    for (uint8_t step = 1; step <= GREET_COUNT; step++) {
+      uint8_t cand = (data_.greetingStyle + step) % GREET_COUNT;
+      if (isGreetingUnlockedNow((GreetingStyle)cand)) { setGreetingStrict(cand, nowMs); return; }
+    }
+  }
+  void cycleIntensity(uint32_t nowMs) {
+    setIntensityStrict((data_.reactionIntensity + 1) % REACT_COUNT, nowMs);
+  }
+  void cycleAmbient(uint32_t nowMs) {
+    for (uint8_t step = 1; step <= FX_COUNT; step++) {
+      uint8_t cand = (data_.ambientEffect + step) % FX_COUNT;
+      if (isAmbientUnlockedNow((AmbientEffectId)cand)) { setAmbientStrict(cand, nowMs); return; }
+    }
+  }
+  void cycleFavoriteIdle(uint32_t nowMs) {
+    setFavoriteIdleStrict((data_.favoriteIdle + 1) % FAV_IDLE_COUNT, nowMs);
+  }
   void cycleTheme(uint32_t nowMs) {
     for (uint8_t step = 1; step <= THEME_COUNT; step++) {
       uint8_t cand = (data_.theme + step) % THEME_COUNT;
@@ -162,13 +306,28 @@ public:
   }
 
   // --- Read-Only Accessors ---
-  EyeStyle      eyeStyle() const            { return (EyeStyle)data_.eyeStyle; }
-  AccessoryId   accessory() const           { return (AccessoryId)data_.accessory; }
-  ThemeId       theme() const               { return (ThemeId)data_.theme; }
-  bool          animalsEnabled() const      { return data_.animalsEnabled != 0; }
-  bool          secretEventsEnabled() const { return data_.secretEventsEnabled != 0; }
-  IdleCategory  idleCategory() const        { return (IdleCategory)data_.idleCategory; }
-  AnimFreq      animFreq() const            { return (AnimFreq)data_.animFreq; }
+  EyeStyle          eyeStyle() const            { return (EyeStyle)data_.eyeStyle; }
+  AccessoryId       accessory() const           { return (AccessoryId)data_.accessory; }
+  ThemeId           theme() const               { return (ThemeId)data_.theme; }
+  bool              animalsEnabled() const      { return data_.animalsEnabled != 0; }
+  bool              secretEventsEnabled() const { return data_.secretEventsEnabled != 0; }
+  IdleCategory      idleCategory() const        { return (IdleCategory)data_.idleCategory; }
+  AnimFreq          animFreq() const            { return (AnimFreq)data_.animFreq; }
+  uint8_t           presetId() const            { return data_.presetId; }
+  ExpressionId      preferredExpression() const { return (ExpressionId)data_.preferredExpr; }
+  uint8_t           preferredEmotionRaw() const { return EXPRESSION_DEFS[data_.preferredExpr % EXPR_COUNT].baseEmotion; }
+  GreetingStyle     greetingStyle() const       { return (GreetingStyle)data_.greetingStyle; }
+  const char*       activeGreetingText() const  { return greetingCaption(greetingStyle()); }
+  ReactionIntensity reactionIntensity() const   { return (ReactionIntensity)data_.reactionIntensity; }
+  AmbientEffectId   ambientEffect() const       { return (AmbientEffectId)data_.ambientEffect; }
+  FavoriteIdleId    favoriteIdle() const        { return (FavoriteIdleId)data_.favoriteIdle; }
+
+  // Scale reaction hold time using active ReactionIntensity (real behavioral effect!)
+  uint32_t scaleReactionHoldMs(uint32_t baseMs) const {
+    if (reactionIntensity() == REACT_SUBTLE)     return (baseMs * 70UL) / 100UL;
+    if (reactionIntensity() == REACT_EXPRESSIVE) return (baseMs * 135UL) / 100UL;
+    return baseMs;
+  }
 
   CustomizationSnapshot snapshot() const {
     CustomizationSnapshot s;
@@ -180,27 +339,34 @@ public:
     s.idleCategory        = idleCategory();
     s.animFreq            = animFreq();
     s.activeSecret        = secrets_.activeEvent();
+    s.presetId            = data_.presetId;
+    s.preferredExpr       = preferredExpression();
+    s.greetingStyle       = greetingStyle();
+    s.reactionIntensity   = reactionIntensity();
+    s.ambientEffect       = ambientEffect();
+    s.favoriteIdle        = favoriteIdle();
     s.dirty               = storage_.isDirty();
     s.nvsWriteCount       = storage_.writeCount();
     return s;
   }
 
-  // Should an idle Home cycle show an animal animation based on preferences + Personality?
   bool shouldPickAnimalIdle(uint8_t tickCounter, PersonalityMod::PersonalityType pers) const {
     if (!animalsEnabled()) return false;
+    if (favoriteIdle() == FAV_IDLE_PENGUIN && (tickCounter % 2) == 0) return true;
     if (idleCategory() == IDLE_CLASSIC) return false;
     if (idleCategory() == IDLE_ANIMALS || idleCategory() == IDLE_WINTER) return true;
 
-    // IDLE_ALL: frequency + personality determine how often animal scenes appear
     uint8_t mod = (animFreq() == FREQ_HIGH) ? 2 : ((animFreq() == FREQ_LOW) ? 6 : 4);
     if (pers == PersonalityMod::PERS_PLAYFUL && mod > 2) mod--;
     else if (pers == PersonalityMod::PERS_FOCUSED)       mod += 2;
     return (tickCounter % mod) == 0;
   }
 
-  // Choose an animal scene suited to current preferences & Personality!
   AnimalMod::AnimalSceneId chooseIdleAnimalScene(uint8_t tickCounter,
                                                  PersonalityMod::PersonalityType pers) const {
+    if (favoriteIdle() == FAV_IDLE_PENGUIN && (tickCounter % 2) == 0) {
+      return AnimalMod::ANIMAL_PENGUIN_WINTER;
+    }
     if (idleCategory() == IDLE_WINTER) {
       return ((tickCounter & 1) == 0) ? AnimalMod::ANIMAL_PENGUIN_WINTER : AnimalMod::ANIMAL_PENGUIN_NAP;
     }
@@ -221,34 +387,59 @@ public:
     return (AnimalMod::AnimalSceneId)(tickCounter % AnimalMod::ANIMAL_SCENE_COUNT);
   }
 
-  // --- 60 FPS Zero-Heap Home Screen Overlays (Theme + Eye Effect + Accessory + Secrets!) ---
-  void renderHomeOverlays(Adafruit_SSD1306& oled, bool isEmotionMode, uint32_t nowMs) const {
-    // 1. Active Theme ambient frame (lightweight corner/sky decorations)
-    drawThemeOverlay(oled, theme(), nowMs);
+  // Returns mapped ActivityScene ID (1..28) if Favorite Idle is a Cute Scene and chosen on this tick (0 otherwise)
+  uint8_t chooseFavoriteSceneId(uint8_t tickCounter) const {
+    if ((tickCounter % 3) != 0) return 0; // Blended naturally so idle stays varied!
+    switch (favoriteIdle()) {
+      case FAV_IDLE_READING: return 1;  // SCENE_READING
+      case FAV_IDLE_COFFEE:  return 3;  // SCENE_COFFEE
+      case FAV_IDLE_PARTY:   return 15; // SCENE_PARTY
+      case FAV_IDLE_OCEAN:   return 26; // SCENE_OCEAN_WAVE
+      case FAV_IDLE_STARS:   return 27; // SCENE_SHOOTING_STARS
+      case FAV_IDLE_RETRO:   return 28; // SCENE_RETRO_GAME
+      default:               return 0;
+    }
+  }
 
-    // 2. Eye Style & Accessories (only on clean Emotion face so Cute Scenes stay crisp!)
+  // --- 60 FPS Zero-Heap Home Screen Overlays (Theme + Eye + Accessory + Ambient FX + Expr Aura + Secrets!) ---
+  void renderHomeOverlays(Adafruit_SSD1306& oled, bool isEmotionMode, uint32_t nowMs) const {
+    drawThemeOverlay(oled, theme(), nowMs);
+    drawAmbientEffectOverlay(oled, ambientEffect(), nowMs);
+
     if (isEmotionMode) {
       drawEyeStyleOverlay(oled, eyeStyle(), nowMs);
       drawAccessoryOverlay(oled, accessory(), nowMs);
+      drawExpressionAura(oled, EXPRESSION_DEFS[data_.preferredExpr % EXPR_COUNT].auraStyle, nowMs);
     }
 
-    // 3. Active Secret Surprise Event overlay (if triggered on Home)
     secrets_.renderOverlay(oled, nowMs);
   }
 
   // Fixed-buffer JSON serializer for GET /api/custom (zero heap churn!)
   int formatCustomizationJson(char* buf, size_t cap) const {
-    uint8_t eyeMask = 0, accMask = 0, thmMask = 0;
-    for (uint8_t i = 0; i < EYE_STYLE_COUNT; i++) if (isEyeUnlocked((EyeStyle)i))       eyeMask |= (1U << i);
-    for (uint8_t i = 0; i < ACC_COUNT;       i++) if (isAccessoryUnlocked((AccessoryId)i)) accMask |= (1U << i);
-    for (uint8_t i = 0; i < THEME_COUNT;     i++) if (isThemeUnlocked((ThemeId)i))       thmMask |= (1U << i);
+    IdentityUnlockContext uc = unlockContext();
+    uint8_t  eyeMask = 0, accMask = 0, thmMask = 0, preMask = 0, grtMask = 0, fxMask = 0;
+    uint16_t exprMask = 0;
+    for (uint8_t i = 0; i < EYE_STYLE_COUNT; i++) if (isEyeUnlocked((EyeStyle)i))           eyeMask  |= (1U << i);
+    for (uint8_t i = 0; i < ACC_COUNT;       i++) if (isAccessoryUnlocked((AccessoryId)i))  accMask  |= (1U << i);
+    for (uint8_t i = 0; i < THEME_COUNT;     i++) if (isThemeUnlocked((ThemeId)i))          thmMask  |= (1U << i);
+    for (uint8_t i = 0; i < PRESET_COUNT;    i++) if (isPresetUnlocked((IdentityPresetId)i, uc)) preMask |= (1U << i);
+    for (uint8_t i = 0; i < EXPR_COUNT;      i++) if (isExpressionUnlocked((ExpressionId)i, uc)) exprMask |= (uint16_t)(1U << i);
+    for (uint8_t i = 0; i < GREET_COUNT;     i++) if (isGreetingUnlocked((GreetingStyle)i, uc))  grtMask |= (1U << i);
+    for (uint8_t i = 0; i < FX_COUNT;        i++) if (isAmbientUnlocked((AmbientEffectId)i, uc)) fxMask  |= (1U << i);
 
     return snprintf(buf, cap,
       "{\"eye\":%u,\"eyeName\":\"%s\",\"acc\":%u,\"accName\":\"%s\","
       "\"thm\":%u,\"thmName\":\"%s\",\"ani\":%s,\"sec\":%s,"
       "\"cat\":%u,\"catName\":\"%s\",\"frq\":%u,\"frqName\":\"%s\","
       "\"eyeMask\":%u,\"accMask\":%u,\"thmMask\":%u,"
-      "\"activeSec\":\"%s\",\"evoStage\":\"%s\"}",
+      "\"activeSec\":\"%s\",\"evoStage\":\"%s\","
+      "\"pre\":%u,\"preName\":\"%s\",\"preMask\":%u,"
+      "\"expr\":%u,\"exprName\":\"%s\",\"exprMask\":%u,"
+      "\"grt\":%u,\"grtName\":\"%s\",\"grtMask\":%u,"
+      "\"int\":%u,\"intName\":\"%s\","
+      "\"fx\":%u,\"fxName\":\"%s\",\"fxMask\":%u,"
+      "\"fav\":%u,\"favName\":\"%s\"}",
       (unsigned)data_.eyeStyle, eyeStyleName(eyeStyle()),
       (unsigned)data_.accessory, accessoryName(accessory()),
       (unsigned)data_.theme, themeName(theme()),
@@ -258,7 +449,13 @@ public:
       (unsigned)data_.animFreq, animFreqName(animFreq()),
       (unsigned)eyeMask, (unsigned)accMask, (unsigned)thmMask,
       secretEventName(secrets_.activeEvent()),
-      EvolutionMod::stageName(currentEvoStage())
+      EvolutionMod::stageName(currentEvoStage()),
+      (unsigned)data_.presetId, identityPresetName(data_.presetId), (unsigned)preMask,
+      (unsigned)data_.preferredExpr, expressionName(preferredExpression()), (unsigned)exprMask,
+      (unsigned)data_.greetingStyle, greetingStyleName(greetingStyle()), (unsigned)grtMask,
+      (unsigned)data_.reactionIntensity, reactionIntensityName(reactionIntensity()),
+      (unsigned)data_.ambientEffect, ambientEffectName(ambientEffect()), (unsigned)fxMask,
+      (unsigned)data_.favoriteIdle, favoriteIdleName(favoriteIdle())
     );
   }
 
@@ -269,9 +466,66 @@ private:
     if (!isThemeUnlocked((ThemeId)data_.theme))             data_.theme = THEME_CLASSIC;
   }
 
+  static void drawAmbientEffectOverlay(Adafruit_SSD1306& oled, AmbientEffectId fx, uint32_t nowMs) {
+    if (fx == FX_NONE) return;
+    float t = nowMs * 0.002f;
+    if (fx == FX_SPARKLES) {
+      if ((nowMs / 300) & 1) {
+        oled.drawFastHLine(7, 26, 3, SSD1306_WHITE); oled.drawFastVLine(8, 25, 3, SSD1306_WHITE);
+        oled.drawFastHLine(118, 38, 3, SSD1306_WHITE); oled.drawFastVLine(119, 37, 3, SSD1306_WHITE);
+      } else {
+        oled.drawPixel(10, 42, SSD1306_WHITE);
+        oled.drawPixel(118, 22, SSD1306_WHITE);
+      }
+    } else if (fx == FX_SNOW_DUST) {
+      for (uint8_t i = 0; i < 5; i++) {
+        int16_t sx = (int16_t)((12 + i * 26 + (int16_t)(sinf(t + i) * 4.0f)) % 128);
+        int16_t sy = (int16_t)(10 + ((nowMs / (55 + i * 8) + i * 13) % 50));
+        oled.drawPixel(sx, sy, SSD1306_WHITE);
+      }
+    } else if (fx == FX_FIREFLIES) {
+      for (uint8_t i = 0; i < 3; i++) {
+        int16_t fxX = (i == 0) ? 10 : ((i == 1) ? 117 : 64);
+        int16_t fxY = 48 + (int16_t)(sinf(t * 1.4f + i * 2.1f) * 6.0f);
+        if (((nowMs / (240 + i * 60)) & 1) == 0) oled.fillCircle(fxX, fxY, 1, SSD1306_WHITE);
+      }
+    } else if (fx == FX_PULSE) {
+      int16_t bar = 3 + (int16_t)(fabsf(sinf(t * 3.0f)) * 5.0f);
+      oled.drawFastVLine(2, 54 - bar, bar, SSD1306_WHITE);
+      oled.drawFastVLine(125, 54 - bar, bar, SSD1306_WHITE);
+    } else if (fx == FX_CELESTIAL) {
+      int16_t ox = 64 + (int16_t)(cosf(t * 1.1f) * 56.0f);
+      int16_t oy = 32 + (int16_t)(sinf(t * 1.1f) * 22.0f);
+      oled.drawPixel(ox, oy, SSD1306_WHITE);
+      oled.drawPixel(128 - ox, 64 - oy, SSD1306_WHITE);
+    }
+  }
+
+  static void drawExpressionAura(Adafruit_SSD1306& oled, uint8_t auraStyle, uint32_t nowMs) {
+    if (auraStyle == 0) return;
+    bool blink = ((nowMs / 340) & 1) == 0;
+    if (auraStyle == 1 && blink) { // Proud / Starry glint
+      oled.drawFastHLine(112, 12, 5, SSD1306_WHITE); oled.drawFastVLine(114, 10, 5, SSD1306_WHITE);
+    } else if (auraStyle == 2 && blink) { // Meadow blush shimmer
+      oled.drawPixel(16, 44, SSD1306_WHITE); oled.drawPixel(111, 44, SSD1306_WHITE);
+    } else if (auraStyle == 3) { // Soulbound tiny twin hearts
+      int16_t dy = blink ? 0 : -1;
+      oled.drawPixel(11, 18 + dy, SSD1306_WHITE); oled.drawPixel(13, 18 + dy, SSD1306_WHITE);
+      oled.drawPixel(12, 19 + dy, SSD1306_WHITE);
+      oled.drawPixel(114, 18 - dy, SSD1306_WHITE); oled.drawPixel(116, 18 - dy, SSD1306_WHITE);
+      oled.drawPixel(115, 19 - dy, SSD1306_WHITE);
+    } else if (auraStyle == 4) { // Ascended orbital halo
+      oled.drawFastHLine(56, 3, 16, SSD1306_WHITE);
+      if (blink) { oled.drawPixel(53, 4, SSD1306_WHITE); oled.drawPixel(74, 4, SSD1306_WHITE); }
+    } else if (auraStyle == 5) { // Celestial constellation crest
+      oled.drawFastHLine(54, 2, 20, SSD1306_WHITE);
+      oled.drawPixel(64, 0, SSD1306_WHITE);
+      if (blink) { oled.drawPixel(50, 4, SSD1306_WHITE); oled.drawPixel(78, 4, SSD1306_WHITE); }
+    }
+  }
+
   static void drawThemeOverlay(Adafruit_SSD1306& oled, ThemeId t, uint32_t nowMs) {
     if (t == THEME_WINTER_ICE) {
-      // Subtle falling snowflakes & tiny top-corner icicles
       oled.drawFastVLine(2, 9, 4, SSD1306_WHITE);
       oled.drawFastVLine(5, 9, 6, SSD1306_WHITE);
       oled.drawFastVLine(125, 9, 5, SSD1306_WHITE);
@@ -282,7 +536,6 @@ private:
         oled.drawPixel(sx, sy, SSD1306_WHITE);
       }
     } else if (t == THEME_FOREST) {
-      // Tiny pine silhouettes in bottom corners + gentle fireflies
       oled.drawTriangle(7, 52, 2, 62, 12, 62, SSD1306_WHITE);
       oled.drawTriangle(120, 52, 115, 62, 125, 62, SSD1306_WHITE);
       if ((nowMs / 350) & 1) {
@@ -290,7 +543,6 @@ private:
         oled.fillCircle(112, 44 + (int16_t)(cosf(nowMs * 0.0025f) * 3), 1, SSD1306_WHITE);
       }
     } else if (t == THEME_SPACE) {
-      // Twinkling corner stars + tiny orbiting crescent
       if ((nowMs / 400) & 1) {
         oled.drawPixel(6, 14, SSD1306_WHITE);
         oled.drawPixel(121, 52, SSD1306_WHITE);
@@ -301,7 +553,6 @@ private:
       int16_t my = 20 + (int16_t)(sinf(nowMs * 0.0018f) * 4.0f);
       oled.drawCircle(mx, my, 2, SSD1306_WHITE);
     } else if (t == THEME_RETRO) {
-      // Crisp arcade corner brackets
       oled.drawFastHLine(1, 10, 6, SSD1306_WHITE); oled.drawFastVLine(1, 10, 6, SSD1306_WHITE);
       oled.drawFastHLine(121, 10, 6, SSD1306_WHITE); oled.drawFastVLine(126, 10, 6, SSD1306_WHITE);
       oled.drawFastHLine(1, 62, 6, SSD1306_WHITE); oled.drawFastVLine(1, 57, 6, SSD1306_WHITE);
@@ -316,7 +567,6 @@ private:
         oled.drawFastHLine(102, 12, 5, SSD1306_WHITE); oled.drawFastVLine(104, 10, 5, SSD1306_WHITE);
       }
     } else if (e == EYE_COZY) {
-      // Soft cozy top-lid curve hints
       oled.fillRect(16, 8, 40, 4, SSD1306_BLACK);
       oled.fillRect(72, 8, 40, 4, SSD1306_BLACK);
       oled.drawFastHLine(20, 12, 32, SSD1306_WHITE);
@@ -334,10 +584,8 @@ private:
 
   static void drawAccessoryOverlay(Adafruit_SSD1306& oled, AccessoryId a, uint32_t nowMs) {
     if (a == ACC_WINTER_SCARF) {
-      // Cozy winter scarf wrapped over DeskBuddy's lower face/cheeks on Home!
       AnimalMod::drawCozyWinterScarf(oled, 64, 41, 46, 22, nowMs, false);
     } else if (a == ACC_BEANIE) {
-      // Warm knitted beanie rim + pom-pom at top center!
       oled.fillRect(28, 0, 72, 10, SSD1306_BLACK);
       oled.drawFastHLine(30, 9, 68, SSD1306_WHITE);
       oled.drawFastHLine(32, 7, 64, SSD1306_WHITE);
@@ -347,7 +595,6 @@ private:
       oled.drawFastHLine(46, 2, 36, SSD1306_WHITE);
       oled.fillCircle(64, 2, 3, SSD1306_WHITE);
     } else if (a == ACC_SHADES) {
-      // Sleek sunglasses overlay across both eyes
       oled.fillRoundRect(16, 17, 40, 15, 3, SSD1306_BLACK);
       oled.drawRoundRect(16, 17, 40, 15, 3, SSD1306_WHITE);
       oled.fillRoundRect(72, 17, 40, 15, 3, SSD1306_BLACK);
@@ -356,14 +603,12 @@ private:
       oled.drawLine(21, 28, 28, 20, SSD1306_WHITE);
       oled.drawLine(77, 28, 84, 20, SSD1306_WHITE);
     } else if (a == ACC_HEADPHONES) {
-      // Cozy DJ headphones around DeskBuddy's sides + top band!
       oled.drawFastHLine(20, 2, 88, SSD1306_WHITE);
       oled.drawLine(20, 2, 10, 14, SSD1306_WHITE);
       oled.drawLine(108, 2, 118, 14, SSD1306_WHITE);
       oled.fillRoundRect(4, 15, 8, 26, 3, SSD1306_WHITE);
       oled.fillRoundRect(116, 15, 8, 26, 3, SSD1306_WHITE);
     } else if (a == ACC_CROWN) {
-      // Gleaming Elite pixel crown floating gently above center!
       int16_t bob = (int16_t)roundf(sinf(nowMs * 0.004f) * 1.0f);
       oled.fillRect(48, 1 + bob, 32, 11, SSD1306_BLACK);
       oled.fillTriangle(50, 10 + bob, 54, 2 + bob, 59, 10 + bob, SSD1306_WHITE);
@@ -378,6 +623,11 @@ private:
   CustomizationStorage               storage_;
   CustomizationBlob                  data_;
   SecretEventEngine                  secrets_;
+  uint8_t                            bondLevel_     = 0;
+  uint8_t                            resonanceRank_ = 0;
+  uint8_t                            bossesCleared_ = 0;
+  uint8_t                            worldSecrets_  = 0;
+  uint8_t                            achCount_      = 0;
 };
 
 } // namespace CustomMod

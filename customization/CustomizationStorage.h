@@ -6,11 +6,12 @@
 
 // ============================================================================
 // customization/CustomizationStorage.h
-// Isolated NVS persistence for DeskBuddy v1.0 Phase 4 Customization.
+// Isolated NVS persistence for DeskBuddy Customization & Identity Studio (v2).
 //
 // Design Guarantees:
 //   - Dedicated isolated NVS namespace ("cust_v1"); NEVER touches or
-//     overwrites "mini_agent", "wifi_cfg", "evo_core", "pers_cfg", or "prog_v1".
+//     overwrites other modules' namespaces.
+//   - Lossless v1 -> v2 migration preserves all Phase 4..10 customizations!
 //   - Fixed-size checksummed blob with dirty flag + 5000 ms write debounce.
 //   - Skips writes when unchanged (`memcmp` guard).
 //   - NEVER called inside render() or 60 FPS drawing loops.
@@ -21,7 +22,7 @@ namespace CustomMod {
 class CustomizationStorage {
 public:
   static constexpr const char* NVS_NAMESPACE     = "cust_v1";
-  static constexpr uint8_t     SCHEMA_VERSION    = 1;
+  static constexpr uint8_t     SCHEMA_VERSION    = 2;
   static constexpr uint32_t    WRITE_DEBOUNCE_MS = 5000UL;
 
   bool load(CustomizationBlob& out) {
@@ -29,14 +30,27 @@ public:
     out.version = SCHEMA_VERSION;
 
     bool ok = false;
+    bool migratedFromV1 = false;
     Preferences p;
     if (p.begin(NVS_NAMESPACE, true)) {
-      if (p.isKey("blob") && p.getBytesLength("blob") == sizeof(CustomizationBlob)) {
-        CustomizationBlob tmp;
-        if (p.getBytes("blob", &tmp, sizeof(tmp)) == sizeof(tmp)) {
-          if (tmp.version == SCHEMA_VERSION && tmp.checksum == computeCustomChecksum(tmp)) {
+      if (p.isKey("blob")) {
+        size_t len = p.getBytesLength("blob");
+        if (len == sizeof(CustomizationBlob)) {
+          CustomizationBlob tmp;
+          if (p.getBytes("blob", &tmp, sizeof(tmp)) == sizeof(tmp) &&
+              tmp.version == SCHEMA_VERSION &&
+              tmp.checksum == computeCustomChecksum(tmp)) {
             out = tmp;
             ok  = true;
+          }
+        } else if (len == sizeof(CustomizationBlobV1)) {
+          CustomizationBlobV1 v1{};
+          if (p.getBytes("blob", &v1, sizeof(v1)) == sizeof(v1) &&
+              v1.version == 1 &&
+              v1.checksum == computeCustomStructChecksum(v1)) {
+            migrateCustomV1ToV2(v1, out);
+            ok = true;
+            migratedFromV1 = true;
           }
         }
       }
@@ -44,11 +58,17 @@ public:
     }
 
     // Clamp loaded enum fields strictly into valid ranges
-    if (out.eyeStyle >= EYE_STYLE_COUNT) out.eyeStyle = EYE_CLASSIC;
-    if (out.accessory >= ACC_COUNT)      out.accessory = ACC_NONE;
-    if (out.theme >= THEME_COUNT)        out.theme = THEME_CLASSIC;
-    if (out.idleCategory >= IDLE_CAT_COUNT) out.idleCategory = IDLE_ALL;
-    if (out.animFreq >= FREQ_COUNT)      out.animFreq = FREQ_NORMAL;
+    if (out.eyeStyle >= EYE_STYLE_COUNT)     out.eyeStyle = EYE_CLASSIC;
+    if (out.accessory >= ACC_COUNT)          out.accessory = ACC_NONE;
+    if (out.theme >= THEME_COUNT)            out.theme = THEME_CLASSIC;
+    if (out.idleCategory >= IDLE_CAT_COUNT)  out.idleCategory = IDLE_ALL;
+    if (out.animFreq >= FREQ_COUNT)          out.animFreq = FREQ_NORMAL;
+    if (out.presetId > PRESET_CUSTOM)        out.presetId = PRESET_CUSTOM;
+    if (out.preferredExpr >= EXPR_COUNT)     out.preferredExpr = EXPR_CURIOUS;
+    if (out.greetingStyle >= GREET_COUNT)    out.greetingStyle = GREET_WARM;
+    if (out.reactionIntensity >= REACT_COUNT) out.reactionIntensity = REACT_BALANCED;
+    if (out.ambientEffect >= FX_COUNT)       out.ambientEffect = FX_NONE;
+    if (out.favoriteIdle >= FAV_IDLE_COUNT)  out.favoriteIdle = FAV_IDLE_AUTO;
     out.animalsEnabled      = out.animalsEnabled ? 1 : 0;
     out.secretEventsEnabled = out.secretEventsEnabled ? 1 : 0;
     out.checksum            = computeCustomChecksum(out);
@@ -56,6 +76,16 @@ public:
     lastCommitted_ = out;
     pending_       = out;
     dirty_         = false;
+
+    if (migratedFromV1) {
+      Serial.printf("[CUST-NVS] Migrated v1->v2 losslessly (thm=%s acc=%s eye=%s)\n",
+                    themeName((ThemeId)out.theme), accessoryName((AccessoryId)out.accessory),
+                    eyeStyleName((EyeStyle)out.eyeStyle));
+      // Commit upgraded v2 blob safely outside render loop!
+      lastCommitted_.checksum ^= 1UL;
+      dirty_ = true;
+      commitInternal(millis());
+    }
     return ok;
   }
 
@@ -113,13 +143,14 @@ private:
     lastWriteMs_   = nowMs;
     writeCount_++;
 
-    Serial.printf("[CUST-NVS] Committed thm=%s acc=%s eye=%s ani=%u sec=%u frq=%s (writes=%lu)\n",
+    Serial.printf("[CUST-NVS] Committed v2 pre=%s expr=%s thm=%s acc=%s eye=%s fx=%s grt=%s (writes=%lu)\n",
+                  identityPresetName(lastCommitted_.presetId),
+                  expressionName((ExpressionId)lastCommitted_.preferredExpr),
                   themeName((ThemeId)lastCommitted_.theme),
                   accessoryName((AccessoryId)lastCommitted_.accessory),
                   eyeStyleName((EyeStyle)lastCommitted_.eyeStyle),
-                  (unsigned)lastCommitted_.animalsEnabled,
-                  (unsigned)lastCommitted_.secretEventsEnabled,
-                  animFreqName((AnimFreq)lastCommitted_.animFreq),
+                  ambientEffectName((AmbientEffectId)lastCommitted_.ambientEffect),
+                  greetingStyleName((GreetingStyle)lastCommitted_.greetingStyle),
                   (unsigned long)writeCount_);
     return true;
   }

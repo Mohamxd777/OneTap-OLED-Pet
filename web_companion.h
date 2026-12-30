@@ -52,7 +52,7 @@ class WebCompanion {
 public:
   static constexpr size_t STATUS_JSON_BUF_SIZE      = 832;
   static constexpr size_t PROGRESSION_JSON_BUF_SIZE = 2816;
-  static constexpr size_t CUSTOM_JSON_BUF_SIZE      = 512;
+  static constexpr size_t CUSTOM_JSON_BUF_SIZE      = 896;
   static constexpr size_t BOSS_JSON_BUF_SIZE        = 512;
   static constexpr size_t WORLD_JSON_BUF_SIZE       = 576;
   static constexpr size_t WORLD_EVT_JSON_BUF_SIZE   = 768;
@@ -236,6 +236,24 @@ public:
       } else if (server_.hasArg("frq")) {
         ok = parseStrictNonNegInt(server_.arg("frq"), v) && custom_->setAnimFreqStrict(v, now);
         msg = ok ? CustomMod::animFreqName(custom_->animFreq()) : "Invalid frequency";
+      } else if (server_.hasArg("pre")) {
+        ok = parseStrictNonNegInt(server_.arg("pre"), v) && custom_->applyPresetStrict(v, now);
+        msg = ok ? CustomMod::identityPresetName(custom_->presetId()) : "Identity preset invalid or locked";
+      } else if (server_.hasArg("expr")) {
+        ok = parseStrictNonNegInt(server_.arg("expr"), v) && custom_->setExpressionStrict(v, now);
+        msg = ok ? CustomMod::expressionName(custom_->preferredExpression()) : "Expression invalid or locked";
+      } else if (server_.hasArg("grt")) {
+        ok = parseStrictNonNegInt(server_.arg("grt"), v) && custom_->setGreetingStrict(v, now);
+        msg = ok ? CustomMod::greetingStyleName(custom_->greetingStyle()) : "Greeting style invalid or locked";
+      } else if (server_.hasArg("int")) {
+        ok = parseStrictNonNegInt(server_.arg("int"), v) && custom_->setIntensityStrict(v, now);
+        msg = ok ? CustomMod::reactionIntensityName(custom_->reactionIntensity()) : "Invalid reaction intensity";
+      } else if (server_.hasArg("fx")) {
+        ok = parseStrictNonNegInt(server_.arg("fx"), v) && custom_->setAmbientStrict(v, now);
+        msg = ok ? CustomMod::ambientEffectName(custom_->ambientEffect()) : "Ambient effect invalid or locked";
+      } else if (server_.hasArg("fav")) {
+        ok = parseStrictNonNegInt(server_.arg("fav"), v) && custom_->setFavoriteIdleStrict(v, now);
+        msg = ok ? CustomMod::favoriteIdleName(custom_->favoriteIdle()) : "Invalid favorite idle";
       } else {
         server_.send(400, "text/plain", "Missing param");
         return;

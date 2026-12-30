@@ -257,8 +257,12 @@ public:
     }
     preview_.sectionMask |= (1U << BSEC_PROG);
 
-    if (!decodeAndCheckBlob(json, len, "cust", custB, 1, &CustomMod::computeCustomChecksum)) {
-      return rejectRestore("Corrupted section: cust");
+    if (!decodeAndCheckBlob(json, len, "cust", custB, 2, &CustomMod::computeCustomChecksum)) {
+      CustomMod::CustomizationBlobV1 cv1{};
+      if (!decodeAndCheckBlob(json, len, "cust", cv1, 1, &CustomMod::computeCustomStructChecksum<CustomMod::CustomizationBlobV1>)) {
+        return rejectRestore("Corrupted section: cust");
+      }
+      CustomMod::migrateCustomV1ToV2(cv1, custB);
     }
     preview_.sectionMask |= (1U << BSEC_CUST);
 

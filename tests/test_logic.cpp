@@ -28,6 +28,7 @@
 #include "../legacy/LegacyTypes.h"
 #include "../life/LifeTypes.h"
 #include "../world/WorldTypes.h"
+#include "../customization/CustomizationTypes.h"
 
 namespace {
 
@@ -435,6 +436,89 @@ void testPhase10WorldEvents() {
          "Migrated WorldBlob v2 checksum is valid");
 }
 
+// ----------------------------------------------------------------------------
+// 8. Phase 11: Identity Studio Presets, Expressions, Unlocks & V1->V2 Migration
+// ----------------------------------------------------------------------------
+void testPhase11IdentityStudio() {
+  std::printf("\n--- Suite 8: Phase 11 Identity Studio ---\n");
+
+  // 6 curated presets & 12 expressions properly bounded
+  expect(CustomMod::PRESET_COUNT == 6 && CustomMod::EXPR_COUNT == 12 &&
+         CustomMod::GREET_COUNT == 6 && CustomMod::FX_COUNT == 6 &&
+         CustomMod::FAV_IDLE_COUNT == 8,
+         "Identity Studio catalog sizes match specification");
+
+  // Fresh Baby Bot unlock gating (no fabricated unlocks!)
+  CustomMod::IdentityUnlockContext baby{};
+  expect(CustomMod::isPresetUnlocked(CustomMod::PRESET_COZY, baby) &&
+         CustomMod::isPresetUnlocked(CustomMod::PRESET_PLAYFUL, baby),
+         "Cozy & Playful presets unlocked for all companions");
+  expect(!CustomMod::isPresetUnlocked(CustomMod::PRESET_EXPLORER, baby) &&
+         !CustomMod::isPresetUnlocked(CustomMod::PRESET_CHAMPION, baby) &&
+         !CustomMod::isPresetUnlocked(CustomMod::PRESET_DREAMER, baby) &&
+         !CustomMod::isPresetUnlocked(CustomMod::PRESET_CELESTIAL, baby),
+         "Milestone presets remain locked on fresh Baby Bot");
+  expect(CustomMod::isExpressionUnlocked(CustomMod::EXPR_HAPPY, baby) &&
+         !CustomMod::isExpressionUnlocked(CustomMod::EXPR_SOULBOUND, baby) &&
+         !CustomMod::isExpressionUnlocked(CustomMod::EXPR_ASCENDED, baby) &&
+         !CustomMod::isExpressionUnlocked(CustomMod::EXPR_CELESTIAL, baby),
+         "Rare/Bond/Evolution expressions gated until earned");
+  expect(CustomMod::isGreetingUnlocked(CustomMod::GREET_WARM, baby) &&
+         !CustomMod::isGreetingUnlocked(CustomMod::GREET_SOULBOUND, baby) &&
+         !CustomMod::isGreetingUnlocked(CustomMod::GREET_CELESTIAL, baby),
+         "Bond & Celestial greetings gated until earned");
+  expect(CustomMod::isAmbientUnlocked(CustomMod::FX_SPARKLES, baby) &&
+         !CustomMod::isAmbientUnlocked(CustomMod::FX_CELESTIAL, baby),
+         "Celestial ambient FX gated until Ascension/Resonance R2+");
+
+  // Earned Evolution + Bond + World + Boss unlocks
+  CustomMod::IdentityUnlockContext elite{};
+  elite.evoStage = 2; elite.ascRank = 2; elite.evoPath = 2;
+  elite.bondLevel = 4; elite.resonanceRank = 2;
+  elite.bossesCleared = 3; elite.worldSecrets = 5; elite.achCount = 14;
+  for (uint8_t i = 0; i < CustomMod::PRESET_COUNT; i++) {
+    expect(CustomMod::isPresetUnlocked((CustomMod::IdentityPresetId)i, elite),
+           "Ascended + Resonant companion unlocks preset");
+  }
+  expect(CustomMod::isExpressionUnlocked(CustomMod::EXPR_CELESTIAL, elite) &&
+         CustomMod::isExpressionUnlocked(CustomMod::EXPR_SOULBOUND, elite) &&
+         CustomMod::isAmbientUnlocked(CustomMod::FX_CELESTIAL, elite) &&
+         CustomMod::isGreetingUnlocked(CustomMod::GREET_CELESTIAL, elite),
+         "Ascension R2 + Resonance R2 unlocks Celestial expression, greeting & FX");
+
+  // Lossless CustomizationBlobV1 -> CustomizationBlob v2 migration check
+  CustomMod::CustomizationBlobV1 cv1{};
+  cv1.version             = 1;
+  cv1.eyeStyle            = (uint8_t)CustomMod::EYE_SPARKLE;
+  cv1.accessory           = (uint8_t)CustomMod::ACC_CROWN;
+  cv1.theme               = (uint8_t)CustomMod::THEME_WINTER_ICE;
+  cv1.animalsEnabled      = 1;
+  cv1.secretEventsEnabled = 1;
+  cv1.idleCategory        = (uint8_t)CustomMod::IDLE_WINTER;
+  cv1.animFreq            = (uint8_t)CustomMod::FREQ_HIGH;
+  cv1.animalSeenMask      = 0xFFU;
+  cv1.secretSeenMask      = 0x3FU;
+  cv1.checksum            = CustomMod::computeCustomStructChecksum(cv1);
+
+  CustomMod::CustomizationBlob cv2{};
+  CustomMod::migrateCustomV1ToV2(cv1, cv2);
+  expect(cv2.version == 2, "Migrated CustomizationBlob has schema version 2");
+  expect(cv2.eyeStyle == (uint8_t)CustomMod::EYE_SPARKLE &&
+         cv2.accessory == (uint8_t)CustomMod::ACC_CROWN &&
+         cv2.theme == (uint8_t)CustomMod::THEME_WINTER_ICE,
+         "Migration preserves existing Eye Style, Accessory & Theme");
+  expect(cv2.idleCategory == (uint8_t)CustomMod::IDLE_WINTER &&
+         cv2.animFreq == (uint8_t)CustomMod::FREQ_HIGH &&
+         cv2.animalSeenMask == 0xFFU,
+         "Migration preserves Idle Category, Anim Frequency & seen masks");
+  expect(cv2.presetId == (uint8_t)CustomMod::PRESET_CUSTOM &&
+         cv2.preferredExpr == (uint8_t)CustomMod::EXPR_CURIOUS &&
+         cv2.reactionIntensity == (uint8_t)CustomMod::REACT_BALANCED,
+         "Migration sets safe default Phase 11 Identity fields");
+  expect(cv2.checksum == CustomMod::computeCustomChecksum(cv2),
+         "Migrated CustomizationBlob v2 checksum is valid");
+}
+
 } // namespace
 
 int main() {
@@ -449,6 +533,7 @@ int main() {
   testPhase8AscensionAndResonance();
   testPhase9AutonomousLife();
   testPhase10WorldEvents();
+  testPhase11IdentityStudio();
 
   std::printf("\n============================================================\n");
   std::printf("  Unit Test Result: %d passed, %d failed\n", g_pass, g_fail);

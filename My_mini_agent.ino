@@ -304,11 +304,18 @@ void enterState(AppState s, int8_t defaultSel = 0) {
     PersonalityMod::PersonalityReaction pr;
     if (personality.consumeHomeReaction(pr)) {
       eyes.setEmotion(pr.emotion);
-      moodReturnMs = (pr.holdMs > 0) ? (millis() + pr.holdMs) : 0;
+      moodReturnMs = (pr.holdMs > 0) ? (millis() + custom.scaleReactionHoldMs(pr.holdMs)) : 0;
     } else {
       pr = personality.react(PersonalityMod::PCTX_RETURN_HOME, millis(), isLateNightHour());
-      eyes.setEmotion(pr.emotion);
-      moodReturnMs = (pr.holdMs > 0) ? (millis() + pr.holdMs) : 0;
+      // Honor user's Identity Studio preferred expression & greeting style cleanly!
+      Emotion homeEmo = (custom.preferredExpression() != CustomMod::EXPR_CURIOUS)
+                          ? (Emotion)custom.preferredEmotionRaw()
+                          : pr.emotion;
+      eyes.setEmotion(homeEmo);
+      moodReturnMs = (pr.holdMs > 0) ? (millis() + custom.scaleReactionHoldMs(pr.holdMs)) : 0;
+      if (custom.greetingStyle() != CustomMod::GREET_WARM) {
+        personality.setCaption(custom.activeGreetingText(), millis(), 2600UL);
+      }
     }
     nextAutoMoodMs = millis() + personality.scaleIdleDurationMs(5000);
   } else if (s == STATE_MUSIC) {
@@ -1833,11 +1840,32 @@ void processSerialLine(const String& cmd) {
     } else if (arg.startsWith("frq ")) {
       bool ok = custom.setAnimFreqStrict(arg.substring(4).toInt(), now);
       Serial.printf("[CUST-CLI] frq -> %s (%s)\n", ok ? "OK" : "REJECTED", CustomMod::animFreqName(custom.animFreq()));
+    } else if (arg.startsWith("pre ")) {
+      bool ok = custom.applyPresetStrict(arg.substring(4).toInt(), now);
+      Serial.printf("[CUST-CLI] pre -> %s (%s)\n", ok ? "OK" : "REJECTED/LOCKED", CustomMod::identityPresetName(custom.presetId()));
+    } else if (arg.startsWith("expr ")) {
+      bool ok = custom.setExpressionStrict(arg.substring(5).toInt(), now);
+      Serial.printf("[CUST-CLI] expr -> %s (%s)\n", ok ? "OK" : "REJECTED/LOCKED", CustomMod::expressionName(custom.preferredExpression()));
+    } else if (arg.startsWith("grt ")) {
+      bool ok = custom.setGreetingStrict(arg.substring(4).toInt(), now);
+      Serial.printf("[CUST-CLI] grt -> %s (%s)\n", ok ? "OK" : "REJECTED/LOCKED", CustomMod::greetingStyleName(custom.greetingStyle()));
+    } else if (arg.startsWith("int ")) {
+      bool ok = custom.setIntensityStrict(arg.substring(4).toInt(), now);
+      Serial.printf("[CUST-CLI] int -> %s (%s)\n", ok ? "OK" : "REJECTED", CustomMod::reactionIntensityName(custom.reactionIntensity()));
+    } else if (arg.startsWith("fx ")) {
+      bool ok = custom.setAmbientStrict(arg.substring(3).toInt(), now);
+      Serial.printf("[CUST-CLI] fx -> %s (%s)\n", ok ? "OK" : "REJECTED/LOCKED", CustomMod::ambientEffectName(custom.ambientEffect()));
+    } else if (arg.startsWith("fav ")) {
+      bool ok = custom.setFavoriteIdleStrict(arg.substring(4).toInt(), now);
+      Serial.printf("[CUST-CLI] fav -> %s (%s)\n", ok ? "OK" : "REJECTED", CustomMod::favoriteIdleName(custom.favoriteIdle()));
     } else {
       CustomMod::CustomizationSnapshot cs = custom.snapshot();
-      Serial.printf("[CUST-CLI] thm=%s acc=%s eye=%s ani=%d sec=%d cat=%s frq=%s dirty=%d writes=%lu\n",
+      Serial.printf("[CUST-CLI] pre=%s expr=%s thm=%s acc=%s eye=%s fx=%s grt=%s int=%s fav=%s ani=%d sec=%d cat=%s frq=%s dirty=%d writes=%lu\n",
+                    CustomMod::identityPresetName(cs.presetId), CustomMod::expressionName(cs.preferredExpr),
                     CustomMod::themeName(cs.theme), CustomMod::accessoryName(cs.accessory),
-                    CustomMod::eyeStyleName(cs.eyeStyle), cs.animalsEnabled ? 1 : 0,
+                    CustomMod::eyeStyleName(cs.eyeStyle), CustomMod::ambientEffectName(cs.ambientEffect),
+                    CustomMod::greetingStyleName(cs.greetingStyle), CustomMod::reactionIntensityName(cs.reactionIntensity),
+                    CustomMod::favoriteIdleName(cs.favoriteIdle), cs.animalsEnabled ? 1 : 0,
                     cs.secretEventsEnabled ? 1 : 0, CustomMod::idleCategoryName(cs.idleCategory),
                     CustomMod::animFreqName(cs.animFreq), cs.dirty ? 1 : 0, (unsigned long)cs.nvsWriteCount);
     }
@@ -2371,8 +2399,10 @@ void updatePetMode(const TouchEvents& ev, const ButtonEvents& btn, float dt, uin
     legacy.recordQualityInteraction(nowMs);
       PersonalityMod::PersonalityReaction pr =
         personality.react(PersonalityMod::PCTX_USER_TAP, nowMs, isLateNightHour());
-      setRobotEmotion(pr.emotion, false, pr.holdMs);
-      if (pr.sfx != SFX_NONE) sound.play(pr.sfx);
+      setRobotEmotion(pr.emotion, false, custom.scaleReactionHoldMs(pr.holdMs));
+      if (pr.sfx != SFX_NONE && custom.reactionIntensity() != CustomMod::REACT_SUBTLE) {
+        sound.play(pr.sfx);
+      }
     }
     nextAutoMoodMs = nowMs + personality.scaleIdleDurationMs(9000);
   }
@@ -2381,13 +2411,21 @@ void updatePetMode(const TouchEvents& ev, const ButtonEvents& btn, float dt, uin
     moodReturnMs = 0;
     activeMainAnim = ANIM_EMOTION;
     eyes.setScene(SCENE_NONE);
-    setRobotEmotion(personality.profile().defaultHomeEmotion, false);
+    Emotion idleBase = (custom.preferredExpression() != CustomMod::EXPR_CURIOUS)
+                         ? (Emotion)custom.preferredEmotionRaw()
+                         : personality.profile().defaultHomeEmotion;
+    setRobotEmotion(idleBase, false);
   }
 
   if (settingAutoMood && !settingLocked && !ev.down && moodReturnMs == 0 && nowMs >= nextAutoMoodMs) {
     idleTickCounter++;
     PersonalityMod::PersonalityType pType = personality.active();
-    if (custom.shouldPickAnimalIdle(idleTickCounter, pType)) {
+    uint8_t favScene = custom.chooseFavoriteSceneId(idleTickCounter);
+    if (favScene != 0) {
+      activeMainAnim = ANIM_SCENE;
+      eyes.setScene((ActivityScene)favScene);
+      nextAutoMoodMs = nowMs + personality.scaleIdleDurationMs(7000);
+    } else if (custom.shouldPickAnimalIdle(idleTickCounter, pType)) {
       AnimalMod::AnimalSceneId ani = custom.chooseIdleAnimalScene(idleTickCounter, pType);
       animals.setScene(ani);
       activeMainAnim = ANIM_ANIMAL;
@@ -2535,7 +2573,7 @@ void setup() {
   animals.begin();
   custom.begin(&evolution, &personality);
   custom.setSecretTriggerCallback(onSecretEventTriggered);
-  customUI.begin(&custom, &sound);
+  customUI.begin(&custom, &sound, &eyes);
 
   boss.begin(&sound, &evolution, &personality, &progression);
   boss.setResultCallback(onBossResultForArcade);
@@ -2555,6 +2593,12 @@ void setup() {
   legacy.begin(&evolution, &personality, &progression, &boss, &world, &arcade);
   legacyUI.begin(&legacy, &sound);
   webUI.setLegacy(&legacy);
+  {
+    LegacyMod::LegacySnapshot ls = legacy.snapshot();
+    custom.setIdentitySignals((uint8_t)ls.bondLevel, (uint8_t)ls.resonanceRank,
+                              boss.snapshot().clearedCount, world.snapshot().discoveryCount,
+                              progression.unlockedCount());
+  }
   ghost.begin(&personality);
   legacy.setGhost(&ghost);
   webUI.setGhost(&ghost);
@@ -2633,8 +2677,8 @@ void setup() {
   lastFrameUs    = micros();
 
   Serial.println(F("\n========================================"));
-  Serial.println(F("  DeskBuddy v2.0-P10 - Ready! (60 FPS)"));
-  Serial.println(F("  Dynamic Living World Events (15)"));
+  Serial.println(F("  DeskBuddy v2.0-P11 - Ready! (60 FPS)"));
+  Serial.println(F("  Identity Studio (6 Presets / 12 Expr)"));
   Serial.println(F("========================================"));
 }
 
@@ -2652,6 +2696,9 @@ void loop() {
     evolution.service(nowMs);
     personality.service(nowMs);
     progression.service(nowMs);
+    custom.setIdentitySignals((uint8_t)legacy.bondLevel(), (uint8_t)legacy.resonanceRank(),
+                              boss.snapshot().clearedCount, world.snapshot().discoveryCount,
+                              progression.unlockedCount());
     custom.service(nowMs);
     boss.service(nowMs);
     world.service(nowMs);
