@@ -41,6 +41,7 @@
 #include "ghost/Ghost.h"
 #include "backup/Backup.h"
 #include "life/Life.h"
+#include "diagnostics/Diagnostics.h"
 #include "web_companion.h"
 
 Adafruit_SSD1306           oled(OLED_WIDTH, OLED_HEIGHT, &Wire, -1, 600000UL, 400000UL);
@@ -81,7 +82,13 @@ GhostMod::GhostModule             ghost;
 BackupMod::BackupModule           backup;
 BackupMod::BackupUI               backupUI;
 LifeMod::LifeModule               life;
+DiagMod::DiagnosticsModule        diag;
+DiagMod::DiagnosticsUI            diagUI;
 WebCompanion               webUI;
+
+bool     oledInitOk   = false;
+uint8_t  oledI2cAddr  = OLED_ADDR_PRIMARY;
+bool     nvsInitOk    = false;
 
 enum AppState : uint8_t {
   STATE_PET = 0,
@@ -116,7 +123,8 @@ enum AppState : uint8_t {
   STATE_STOPWATCH,
   STATE_QUOTES,
   STATE_CLOCK,
-  STATE_BACKUP_CONFIRM
+  STATE_BACKUP_CONFIRM,
+  STATE_DIAGNOSTICS
 };
 
 AppState appState = STATE_PET;
@@ -1347,7 +1355,8 @@ const char* settingsMenuLabel(uint8_t idx) {
       return (life.mode() == LifeMod::LIFE_OFF)
         ? "Auto Life: PAUSED"
         : ((life.mode() == LifeMod::LIFE_CALM) ? "Auto Life: CALM" : "Auto Life: LIVELY");
-    case 4: return "Reset High Scores";
+    case 4: return "Hardware Diag";
+    case 5: return "Reset High Scores";
     default: return "< Back";
   }
 }
@@ -1399,11 +1408,14 @@ void scanI2CAndInitOLED() {
   Wire.begin(PIN_OLED_SDA, PIN_OLED_SCL);
   Wire.setClock(400000);
   uint8_t foundAddr = OLED_ADDR_PRIMARY;
+  bool foundAck = false;
   for (uint8_t addr : {OLED_ADDR_PRIMARY, OLED_ADDR_SECONDARY}) {
     Wire.beginTransmission(addr);
-    if (Wire.endTransmission() == 0) { foundAddr = addr; break; }
+    if (Wire.endTransmission() == 0) { foundAddr = addr; foundAck = true; break; }
   }
-  if (!oled.begin(SSD1306_SWITCHCAPVCC, foundAddr)) Serial.println(F("[ERR] SSD1306 init failed!"));
+  oledI2cAddr = foundAddr;
+  oledInitOk  = oled.begin(SSD1306_SWITCHCAPVCC, foundAddr) && foundAck;
+  if (!oledInitOk) Serial.println(F("[ERR] SSD1306 init failed!"));
   else { applyContrast(); oled.clearDisplay(); oled.display(); }
 }
 
@@ -2244,6 +2256,89 @@ void processSerialLine(const String& cmd) {
     }
     return;
   }
+  if (cmd == "diag" || cmd.startsWith("diag ")) {
+    String arg = (cmd.length() > 5) ? cmd.substring(5) : "status";
+    arg.trim(); arg.toLowerCase();
+    uint32_t now = millis();
+    bool inGame = (appState == STATE_GAME_PLAY) || (appState == STATE_GAME_2P_PLAY) ||
+                  (appState == STATE_BOSS && boss.inCombat());
+    if (arg == "ui") {
+      diagUI.enter();
+      enterState(STATE_DIAGNOSTICS);
+    } else if (arg == "run") {
+      diag.runSafeSelfTestSuite(now, inGame);
+    } else if (arg == "oled") {
+      DiagMod::SelfTestState r = diag.runOledTest(now);
+      const DiagMod::DiagSnapshot& s = diag.snapshot();
+      Serial.printf("[DIAG-CLI] oled -> %s (init=%d addr=0x%02X ack=%d)\n",
+                    DiagMod::selfTestName(r), s.oledInitOk ? 1 : 0,
+                    (unsigned)s.oledAddr, s.oledI2cAck ? 1 : 0);
+    } else if (arg == "buzzer") {
+      DiagMod::SelfTestState r = diag.runBuzzerTest(inGame);
+      Serial.printf("[DIAG-CLI] buzzer -> %s (muted=%d inGame=%d)\n",
+                    DiagMod::selfTestName(r), sound.isMuted() ? 1 : 0, inGame ? 1 : 0);
+    } else if (arg == "batt") {
+      DiagMod::SelfTestState r = diag.runBatteryTest();
+      const DiagMod::DiagSnapshot& s = diag.snapshot();
+      Serial.printf("[DIAG-CLI] batt -> %s (valid=%d mock=%d raw=%.2fV filt=%.2fV state=%s)\n",
+                    DiagMod::selfTestName(r), s.battSensorValid ? 1 : 0, s.battMockActive ? 1 : 0,
+                    s.battRawV, s.battFiltV,
+                    BatteryMod::stateName((BatteryMod::BatteryState)s.battState));
+    } else if (arg == "nvs") {
+      DiagMod::SelfTestState r = diag.runNvsSelfTest(now);
+      Serial.printf("[DIAG-CLI] nvs -> %s (init=%d probe=%d)\n",
+                    DiagMod::selfTestName(r), diag.snapshot().nvsInitOk ? 1 : 0,
+                    diag.snapshot().nvsProbeOk ? 1 : 0);
+    } else if (arg == "save") {
+      bool w = diag.flushIfDirty(now);
+      Serial.printf("[DIAG-CLI] save -> %s (dirty=%d writes=%lu)\n",
+                    w ? "WROTE" : "SKIPPED (clean)", diag.snapshot().nvsDirty ? 1 : 0,
+                    (unsigned long)diag.snapshot().nvsWrites);
+    } else if (arg == "errors") {
+      const DiagMod::DiagErrorLog& log = diag.errorLog();
+      Serial.printf("[DIAG-ERR] active=%u/%u totalSeen=%lu\n",
+                    (unsigned)log.count, (unsigned)DiagMod::DIAG_ERR_CAP,
+                    (unsigned long)log.totalSeen);
+      for (uint8_t i = 0; i < log.count; i++) {
+        const DiagMod::DiagErrorEntry* e = log.recent(i);
+        if (e) Serial.printf("  #%u code=%u(%s) sev=%s x%u @%lus note='%s'\n",
+                             (unsigned)i, (unsigned)e->code,
+                             DiagMod::diagEventName((DiagMod::DiagEventCode)e->code),
+                             DiagMod::healthStatusName((DiagMod::HealthStatus)e->severity),
+                             (unsigned)e->count, (unsigned long)e->uptimeSec, e->note);
+      }
+    } else if (arg == "simerr") {
+      diag.recordEvent(DiagMod::DEVT_WIFI_DISCONN, DiagMod::HEALTH_ATTENTION, now / 1000UL, "Sim WiFi Drop");
+      diag.recordEvent(DiagMod::DEVT_WIFI_DISCONN, DiagMod::HEALTH_ATTENTION, now / 1000UL, "Sim WiFi Drop");
+      diag.recordEvent(DiagMod::DEVT_RECOVERED, DiagMod::HEALTH_HEALTHY, now / 1000UL, "Sim Recovered");
+      Serial.printf("[DIAG-CLI] simerr logged -> active=%u totalSeen=%lu\n",
+                    (unsigned)diag.errorLog().count, (unsigned long)diag.errorLog().totalSeen);
+    } else if (arg == "clear") {
+      diag.clearErrorHistory();
+      Serial.println(F("[DIAG-CLI] Error history cleared"));
+    } else {
+      const DiagMod::DiagSnapshot& s = diag.snapshot();
+      Serial.printf("[DIAG-CLI] overall=%s mem=%s conn=%s batt=%s | heap=%lu min=%lu maxBlk=%lu | app=%luK freeApp=%luK | up=%lus boot=#%lu rst=%s abn=%u | oled=%s(0x%02X) touch=%s(%u) btn=%s(%u) buz=%s battT=%s nvs=%s | errs=%u writes=%lu\n",
+                    DiagMod::healthStatusName(s.overall),
+                    DiagMod::healthStatusName(s.memHealth),
+                    DiagMod::healthStatusName(s.connHealth),
+                    DiagMod::healthStatusName(s.battHealth),
+                    (unsigned long)s.freeHeap, (unsigned long)s.minFreeHeap,
+                    (unsigned long)s.maxAllocBlock,
+                    (unsigned long)(s.sketchBytes / 1024UL),
+                    (unsigned long)(s.freeSketchBytes / 1024UL),
+                    (unsigned long)s.uptimeSec, (unsigned long)s.bootCount,
+                    DiagMod::resetReasonName(s.resetReason), (unsigned)s.abnormalResets,
+                    DiagMod::selfTestName(s.testOled), (unsigned)s.oledAddr,
+                    DiagMod::selfTestName(s.testTouch), (unsigned)s.touchHits,
+                    DiagMod::selfTestName(s.testBtn), (unsigned)s.btnHits,
+                    DiagMod::selfTestName(s.testBuzzer),
+                    DiagMod::selfTestName(s.testBatt),
+                    DiagMod::selfTestName(s.testNvs),
+                    (unsigned)diag.errorLog().count, (unsigned long)s.nvsWrites);
+    }
+    return;
+  }
   if (cmd == "backup" || cmd.startsWith("backup ")) {
     String arg = (cmd.length() > 7) ? cmd.substring(7) : "status";
     arg.trim(); arg.toLowerCase();
@@ -2494,7 +2589,7 @@ void setup() {
   Serial.begin(115200);
   delay(250);
 
-  prefs.begin("mini_agent", false);
+  nvsInitOk = prefs.begin("mini_agent", false);
   settingAutoMood = prefs.getBool("automood", true);
   settingDimMode  = prefs.getBool("dim", false);
   petCuddles      = prefs.getUInt("cuddles", 0);
@@ -2636,6 +2731,15 @@ void setup() {
     life.begin(lRefs);
     webUI.setLife(&life, buildLifeContext);
   }
+  {
+    DiagMod::DiagnosticsModule::Refs dRefs;
+    dRefs.wifi    = &wifiMgr;
+    dRefs.ble     = &music;
+    dRefs.battery = &battery;
+    dRefs.sound   = &sound;
+    diag.begin(dRefs, oledInitOk, oledI2cAddr, nvsInitOk);
+    diagUI.begin(&diag, &sound);
+  }
 
   WebCompanion::Hooks webHooks;
   webHooks.onMode        = onWebMode;
@@ -2677,8 +2781,8 @@ void setup() {
   lastFrameUs    = micros();
 
   Serial.println(F("\n========================================"));
-  Serial.println(F("  DeskBuddy v2.0-P11 - Ready! (60 FPS)"));
-  Serial.println(F("  Identity Studio (6 Presets / 12 Expr)"));
+  Serial.println(F("  DeskBuddy v2.0-P12 - Ready! (60 FPS)"));
+  Serial.println(F("  Hardware Health & Diagnostics (OLED)"));
   Serial.println(F("========================================"));
 }
 
@@ -2706,6 +2810,7 @@ void loop() {
     legacy.service(nowMs);
     ghost.service(nowMs);
   }
+  diag.service(nowMs, !backup.isRebootPending());
   if (!battery.shouldShutdownHeavyTasks()) {
     wifiMgr.update(nowMs);
     webUI.update();
@@ -2718,6 +2823,7 @@ void loop() {
 
   TouchEvents  ev  = touch.update(nowMs);
   ButtonEvents btn = navBtn.update(nowMs);
+  diag.observeInputs(ev, btn);
 
   // Device-First Physical Input Priority Tracking (always overrides incoming remote commands & autonomous acts!)
   physicalHeldNow = (ev.down || btn.down);
@@ -3103,7 +3209,7 @@ void loop() {
       break;
 
     case STATE_SETTINGS_MENU: {
-      const uint8_t cnt = 6;
+      const uint8_t cnt = 7;
       if (ev.exitHold || btn.shortPress) { sound.play(SFX_MENU_BACK); enterState(STATE_MAIN_MENU, 17); break; }
       if (ev.tap)      { menuSel = (menuSel + 1) % cnt; sound.play(SFX_MENU_TICK); }
       if (ev.selectHold) {
@@ -3124,6 +3230,11 @@ void loop() {
           life.cycleMode(nowMs);
           sound.play(SFX_MENU_SELECT);
         } else if (menuSel == 4) {
+          sound.play(SFX_MENU_SELECT);
+          diagUI.enter();
+          enterState(STATE_DIAGNOSTICS);
+          break;
+        } else if (menuSel == 5) {
           games.resetHighScores();
           sound.play(SFX_WIN);
         } else {
@@ -3135,6 +3246,12 @@ void loop() {
       drawListMenu("SETTINGS", cnt, ev, settingsMenuLabel);
       break;
     }
+
+    case STATE_DIAGNOSTICS:
+      if (diagUI.updateAndDraw(oled, ev, btn, nowMs)) {
+        enterState(STATE_SETTINGS_MENU, 4);
+      }
+      break;
 
     case STATE_POMODORO:
       if (btn.shortPress || pomodoro.updateAndDraw(oled, ev, nowMs)) {

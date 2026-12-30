@@ -29,6 +29,7 @@
 #include "../life/LifeTypes.h"
 #include "../world/WorldTypes.h"
 #include "../customization/CustomizationTypes.h"
+#include "../diagnostics/DiagnosticsTypes.h"
 
 namespace {
 
@@ -519,6 +520,77 @@ void testPhase11IdentityStudio() {
          "Migrated CustomizationBlob v2 checksum is valid");
 }
 
+// ----------------------------------------------------------------------------
+// 9. Phase 12: Hardware Health Classification, Bounded Error Log & Checksum
+// ----------------------------------------------------------------------------
+void testPhase12Diagnostics() {
+  std::printf("\n--- Suite 9: Phase 12 Hardware Health & Diagnostics ---\n");
+
+  // Memory classification thresholds
+  expect(DiagMod::classifyMemoryHealth(0, 0) == DiagMod::HEALTH_UNKNOWN,
+         "Zero/unmeasured heap classifies as UNKNOWN");
+  expect(DiagMod::classifyMemoryHealth(45000, 32000) == DiagMod::HEALTH_HEALTHY,
+         "45KB free / 32KB maxBlk classifies as HEALTHY");
+  expect(DiagMod::classifyMemoryHealth(28000, 22000) == DiagMod::HEALTH_ATTENTION,
+         "28KB free classifies as ATTENTION");
+  expect(DiagMod::classifyMemoryHealth(20000, 10000) == DiagMod::HEALTH_WARNING,
+         "20KB free / 10KB maxBlk classifies as WARNING");
+  expect(DiagMod::classifyMemoryHealth(12000, 5000) == DiagMod::HEALTH_CRITICAL,
+         "12KB free / 5KB maxBlk classifies as CRITICAL");
+
+  // Battery classification: NEVER claims Healthy when uncalibrated / USB fallback!
+  expect(DiagMod::classifyBatteryHealth(false, false, false, 0) == DiagMod::HEALTH_UNKNOWN,
+         "Unsampled battery classifies as UNKNOWN");
+  expect(DiagMod::classifyBatteryHealth(true, false, false, 0) == DiagMod::HEALTH_ATTENTION,
+         "Uncalibrated / USB fallback battery classifies as ATTENTION (never fake Healthy)");
+  expect(DiagMod::classifyBatteryHealth(true, true, false, 0) == DiagMod::HEALTH_HEALTHY,
+         "Valid live LiPo normal reading classifies as HEALTHY");
+  expect(DiagMod::classifyBatteryHealth(true, true, false, 1) == DiagMod::HEALTH_WARNING,
+         "Battery LOW_WARNING classifies as WARNING");
+  expect(DiagMod::classifyBatteryHealth(true, true, false, 2) == DiagMod::HEALTH_CRITICAL,
+         "Battery CRITICAL_SHUTDOWN classifies as CRITICAL");
+
+  // Overall health NEVER reports HEALTHY when core subsystems are untested/unverified!
+  DiagMod::DiagSnapshot snap{};
+  expect(DiagMod::classifyOverallHealth(snap) == DiagMod::HEALTH_UNKNOWN,
+         "Untested snapshot classifies as UNKNOWN (never fake Healthy)");
+
+  snap.memSampled = true; snap.connSampled = true; snap.battSampled = true;
+  snap.oledInitOk = true; snap.oledI2cAck = true; snap.nvsInitOk = true;
+  snap.memHealth  = DiagMod::HEALTH_HEALTHY;
+  snap.connHealth = DiagMod::HEALTH_HEALTHY;
+  snap.battHealth = DiagMod::HEALTH_HEALTHY;
+  expect(DiagMod::classifyOverallHealth(snap) == DiagMod::HEALTH_HEALTHY,
+         "All verified healthy subsystems classify as HEALTHY");
+
+  snap.oledI2cAck = false;
+  expect(DiagMod::classifyOverallHealth(snap) == DiagMod::HEALTH_UNKNOWN,
+         "Unverified OLED I2C ACK prevents HEALTHY classification");
+  snap.oledI2cAck = true; snap.oledInitOk = false;
+  expect(DiagMod::classifyOverallHealth(snap) == DiagMod::HEALTH_CRITICAL,
+         "Failed OLED init elevates overall health to CRITICAL");
+
+  // Bounded Error History: anti-flooding coalescing & 8-slot ring cap
+  DiagMod::DiagErrorLog log{};
+  expect(log.record(DiagMod::DEVT_WIFI_DISCONN, DiagMod::HEALTH_ATTENTION, 10, "Drop") == true,
+         "First error creates a new log entry");
+  expect(log.record(DiagMod::DEVT_WIFI_DISCONN, DiagMod::HEALTH_ATTENTION, 12, "Drop") == false &&
+         log.count == 1 && log.recent(0)->count == 2,
+         "Repeated identical error coalesces cleanly without flooding");
+  for (uint8_t i = 0; i < 12; i++) {
+    DiagMod::DiagEventCode c = (i & 1) ? DiagMod::DEVT_HEAP_WARN : DiagMod::DEVT_BLE_DISCONN;
+    log.record(c, DiagMod::HEALTH_WARNING, 30UL + i * 20UL, "Burst");
+  }
+  expect(log.count == DiagMod::DIAG_ERR_CAP, "Error log strictly bounded to DIAG_ERR_CAP (8)");
+
+  // Persisted DiagBlob checksum integrity
+  DiagMod::DiagBlob db{};
+  db.bootCount = 7; db.abnormalResets = 1; db.totalErrors = 3;
+  db.checksum = DiagMod::computeDiagChecksum(db);
+  expect(db.checksum == DiagMod::computeDiagChecksum(db) && db.checksum != 0,
+         "DiagBlob FNV-1a checksum is deterministic & non-zero");
+}
+
 } // namespace
 
 int main() {
@@ -534,6 +606,7 @@ int main() {
   testPhase9AutonomousLife();
   testPhase10WorldEvents();
   testPhase11IdentityStudio();
+  testPhase12Diagnostics();
 
   std::printf("\n============================================================\n");
   std::printf("  Unit Test Result: %d passed, %d failed\n", g_pass, g_fail);

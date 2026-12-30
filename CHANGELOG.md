@@ -2,6 +2,26 @@
 
 All notable changes to **OneTap OLED Pet (DeskBuddy)** are documented in this file.
 
+## [1.6.0] - 2026-12-30
+
+**DeskBuddy Phase 12 (`v2.0-P12`) — Hardware Health & Diagnostics (Strictly Firmware-Only).**
+
+### Added
+- **Modular Firmware Diagnostics Engine (`diagnostics/DiagnosticsTypes.h`, `diagnostics/DiagnosticsModule.h`, `diagnostics/DiagnosticsUI.h`, `diagnostics/Diagnostics.h`):**
+  - Strictly firmware-only release: **zero modifications** to any WebUI HTML, CSS, JavaScript, sprite, or PROGMEM frontend asset.
+  - Non-blocking 2000 ms telemetry sampler (zero background tasks, zero heap churn) monitoring real ESP32-C3 values: free heap, min free heap, max contiguous block, sketch/free Flash KB, uptime, `esp_reset_reason()`, NVS init & live probe status, OLED init & I2C `0x3C`/`0x3D` ACK status, Wi-Fi state/RSSI, BLE state, and existing `BatteryModule` ADC0 raw/filtered readings (honestly reporting `USB/UNCAL` when uncalibrated).
+  - **5-State Honest Health Classifier** (`Unknown`, `Healthy`, `Attention`, `Warning`, `Critical`) with verified ESP32-C3 thresholds; never fabricates percentage scores and never reports `Healthy` for untested/unverified subsystems.
+  - **Safe Hardware Self-Tests** respecting active gameplay and mute state: OLED I2C ACK + 1.2 s pixel border pattern, passive `GPIO4` Touch & `GPIO5` Push Button validation, non-intrusive `GPIO3` Buzzer chirp, `GPIO0` Battery ADC readout, and `"diag_v1"` NVS probe.
+  - **Bounded 8-Entry Error History Ring** (`DIAG_ERR_CAP = 8`) with anti-flooding coalescing (counts consecutive/recent identical events without flooding) and strict privacy (never logs SSIDs or credentials), backed by minimal 10 s debounced `"diag_v1"` NVS boot/error summary counters.
+  - **5-Page Compact 128×64 OLED Interface (`Settings → Hardware Diag`)** using existing `GPIO4`/`GPIO5` controls + `diag [status|ui|run|oled|buzzer|batt|nvs|errors|save|clear]` Serial CLI.
+- **CI Regression Lab Expansion (`scripts/check_invariants.py`, `tests/test_logic.cpp` Suite 9):**
+  - Directly includes `diagnostics/DiagnosticsTypes.h` to verify memory/battery/overall classification, untested-never-healthy rule, 8-slot anti-flooding error log, and `DiagBlob` FNV-1a checksum.
+
+### Verified Metrics (`ESP32-C3 SuperMini`, Core `4.0.0`, `huge_app`)
+- Flash: `1,937,349 / 3,145,728 B` (`61%`)
+- Static SRAM: `55,968 / 327,680 B` (`17%`)
+- Runtime Free Heap (Wi-Fi + mDNS + BLE active): `~44.5 KB` (`maxBlk = 32.8 KB`)
+
 ## [1.5.0] - 2026-12-30
 
 **DeskBuddy Phase 11 (`v2.0-P11`) — Identity Studio.**

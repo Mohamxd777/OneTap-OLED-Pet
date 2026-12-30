@@ -141,6 +141,14 @@ def main():
         check("Identity Studio defines 6 presets, 12 expressions & V1->V2 migration",
               has_6_pre and has_12_ex and has_cv1_v2)
 
+    diag_t = read_text(os.path.join("diagnostics", "DiagnosticsTypes.h"))
+    check("diagnostics/DiagnosticsTypes.h exists", diag_t is not None)
+    if diag_t:
+        has_5_hlth = all(k in diag_t for k in ("HEALTH_UNKNOWN", "HEALTH_HEALTHY", "HEALTH_ATTENTION", "HEALTH_WARNING", "HEALTH_CRITICAL"))
+        has_bound = "DIAG_ERR_CAP      = 8" in diag_t and "classifyOverallHealth" in diag_t
+        check("Diagnostics defines 5 health states, bounded error log & honest classifier",
+              has_5_hlth and has_bound)
+
     # 8. WebUI Immutable Visual-First Homepage Order + Gzipped Asset Consistency
     idx_html = read_text(os.path.join("webui", "index.html"))
     check("webui/index.html exists", idx_html is not None)
