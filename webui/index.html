@@ -389,6 +389,60 @@
       </div>
     </div>
 
+    <!-- Smart Desk Integration (Phase 13 — Scoped inside Remaining Features #sec-dj) -->
+    <div class="panel desk-box" id="deskPanel">
+      <div class="desk-head">
+        <div>
+          <h3 style="margin:0">Smart Desk Mode <span id="deskProfBadge" class="badge cy">Work</span> <span id="deskBleBadge" class="badge mint">BLE Ready</span></h3>
+          <div id="deskSub" class="sec-sub">Device-first desk profiles &amp; BLE Consumer Control media actions (never Keyboard HID; never resets progression).</div>
+        </div>
+        <button class="btn-sm" onclick="cmd('/api/mode?m=desk')">OLED Smart Desk</button>
+      </div>
+      <div class="desk-split">
+        <div>
+          <div class="meta-k" style="margin-bottom:6px">Desk Profiles (Persisted Safely in Device NVS)</div>
+          <div id="deskProfBtns" class="actions-row" style="margin-bottom:8px">
+            <button data-dprof="0" class="btn-sm" onclick="cmd('/api/desk/profile?p=0')">Work</button>
+            <button data-dprof="1" class="btn-sm" onclick="cmd('/api/desk/profile?p=1')">Study</button>
+            <button data-dprof="2" class="btn-sm" onclick="cmd('/api/desk/profile?p=2')">Gaming</button>
+            <button data-dprof="3" class="btn-sm" onclick="cmd('/api/desk/profile?p=3')">Relax</button>
+          </div>
+          <div id="deskPrefs" class="desk-stats"></div>
+        </div>
+        <div>
+          <div class="meta-k" style="margin-bottom:6px">BLE Consumer Control Media Actions (6 Valid HID Usages)</div>
+          <div class="actions-row" style="margin-bottom:8px">
+            <button class="btn-pri btn-sm" onclick="cmd('/api/desk/media?a=0')">Play / Pause</button>
+            <button class="btn-sm" onclick="cmd('/api/desk/media?a=2')">&laquo; Prev</button>
+            <button class="btn-sm" onclick="cmd('/api/desk/media?a=1')">Next &raquo;</button>
+            <button class="btn-mint btn-sm" onclick="cmd('/api/desk/media?a=3')">Vol +</button>
+            <button class="btn-mint btn-sm" onclick="cmd('/api/desk/media?a=4')">Vol -</button>
+            <button class="btn-amber btn-sm" onclick="cmd('/api/desk/media?a=5')">Mute</button>
+          </div>
+          <div id="deskLastMedia" class="sec-sub" style="margin:0">Last BLE Action: None</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Hardware Health & Diagnostics (Phase 12 — Scoped inside Remaining Features #sec-dj) -->
+    <div class="panel diag-box" id="diagPanel">
+      <div class="diag-head">
+        <div>
+          <h3 style="margin:0">Hardware Health &amp; Diagnostics <span id="diagOverallBadge" class="badge">Unknown</span></h3>
+          <div id="diagSub" class="sec-sub">Live ESP32-C3 hardware telemetry, safe self-tests &amp; bounded error log (zero fabricated scores).</div>
+        </div>
+        <div class="actions-row">
+          <button class="btn-pri btn-sm" onclick="cmd('/api/diag/run')">Run Safe Self-Tests</button>
+          <button class="btn-sm" onclick="cmd('/api/mode?m=diag')">OLED Diagnostics</button>
+        </div>
+      </div>
+      <div id="diagStats" class="diag-stats"></div>
+      <div class="meta-k">Hardware Self-Test Results (GPIO3/4/5/8/9/0 &amp; NVS)</div>
+      <div id="diagTests" class="diag-tests"></div>
+      <div class="meta-k">Bounded Diagnostic Error History (Max 8, Zero Credentials)</div>
+      <div id="diagErrs" class="life-hist"></div>
+    </div>
+
     <!-- Save & Restore Center (Phase 7 — Scoped inside Remaining Features) -->
     <div class="panel bak-box" id="backupPanel">
       <div class="bak-head">

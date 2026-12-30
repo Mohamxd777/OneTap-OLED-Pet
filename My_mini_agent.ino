@@ -831,6 +831,23 @@ void onWebMode(const char* mode) {
     }
   }
   else if (strcmp(mode, "games") == 0)   { enterState(STATE_GAMES_MODE); }
+  else if (strcmp(mode, "diag") == 0)    { diagUI.enter(); sound.play(SFX_MENU_OPEN); enterState(STATE_DIAGNOSTICS); }
+  else if (strcmp(mode, "desk") == 0)    { smartDeskUI.enter(); sound.play(SFX_MENU_OPEN); enterState(STATE_SMART_DESK); }
+}
+
+bool onWebDeskProfile(int32_t pid) {
+  bool ok = smartDesk.applyProfileStrict(pid, millis(), settingDimMode, settingAutoMood);
+  if (ok) {
+    prefs.putBool("dim", settingDimMode);
+    prefs.putBool("automood", settingAutoMood);
+    applyContrast();
+  }
+  return ok;
+}
+
+void getWebDeskState(bool& dimOut, bool& autoMoodOut) {
+  dimOut      = settingDimMode;
+  autoMoodOut = settingAutoMood;
 }
 
 void onWebEmo(uint8_t emo) {
@@ -2303,6 +2320,12 @@ void processSerialLine(const String& cmd) {
                       smartDesk.isBleConnected() ? "CONNECTED" : "ADV",
                       (unsigned)smartDesk.bleSentCount());
       }
+    } else if (arg == "json") {
+      char buf[WebCompanion::DESK_JSON_BUF_SIZE];
+      int len = webUI.formatDeskJson(buf, sizeof(buf));
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[DESK-JSON] buf=%u len=%d truncated=%s\n%s\n",
+                    (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
     } else if (arg == "save") {
       bool w = smartDesk.flushIfDirty(now);
       Serial.printf("[DESK-CLI] save -> %s (profile=%s dirty=%d writes=%lu)\n",
@@ -2357,6 +2380,12 @@ void processSerialLine(const String& cmd) {
       Serial.printf("[DIAG-CLI] nvs -> %s (init=%d probe=%d)\n",
                     DiagMod::selfTestName(r), diag.snapshot().nvsInitOk ? 1 : 0,
                     diag.snapshot().nvsProbeOk ? 1 : 0);
+    } else if (arg == "json") {
+      char buf[WebCompanion::DIAG_JSON_BUF_SIZE];
+      int len = webUI.formatDiagJson(buf, sizeof(buf));
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[DIAG-JSON] buf=%u len=%d truncated=%s\n%s\n",
+                    (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
     } else if (arg == "save") {
       bool w = diag.flushIfDirty(now);
       Serial.printf("[DIAG-CLI] save -> %s (dirty=%d writes=%lu)\n",
@@ -2807,6 +2836,7 @@ void setup() {
     dRefs.sound   = &sound;
     diag.begin(dRefs, oledInitOk, oledI2cAddr, nvsInitOk);
     diagUI.begin(&diag, &sound);
+    webUI.setDiagnostics(&diag);
   }
   {
     SmartDeskMod::SmartDeskModule::Refs sdRefs;
@@ -2818,6 +2848,7 @@ void setup() {
     sdRefs.sound = &sound;
     smartDesk.begin(sdRefs);
     smartDeskUI.begin(&smartDesk, &sound);
+    webUI.setSmartDesk(&smartDesk, onWebDeskProfile, getWebDeskState);
   }
 
   WebCompanion::Hooks webHooks;
@@ -2860,8 +2891,8 @@ void setup() {
   lastFrameUs    = micros();
 
   Serial.println(F("\n========================================"));
-  Serial.println(F("  DeskBuddy v2.0-P13 - Ready! (60 FPS)"));
-  Serial.println(F("  Smart Desk Integration (Device-First)"));
+  Serial.println(F("  DeskBuddy v2.0-P14 - Ready! (60 FPS)"));
+  Serial.println(F("  Complete WebUI & Cute Scenes Edition"));
   Serial.println(F("========================================"));
 }
 

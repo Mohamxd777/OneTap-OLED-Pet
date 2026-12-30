@@ -313,8 +313,12 @@ const S = {
   life: null,
   wevt: null,
   wevtFilter: 'all',
+  diag: null,
+  desk: null,
   backup: null,
+  sig: {},
   animCards: [],
+  animDom: [],
   animObs: null,
   bakLocalRaw: null,
   bakLocalValid: false,
@@ -345,6 +349,7 @@ const PX_COL = ['#35f3ff','#9beeff','#4df2b2','#b8a0ff','#ffbe55'];
 function getPxColor(thmId){ return PX_COL[(thmId || 0) % PX_COL.length]; }
 
 function clearOled(ctx){
+  ctx.imageSmoothingEnabled = false;
   ctx.fillStyle = '#040a10';
   ctx.fillRect(0, 0, 128, 64);
 }
@@ -669,7 +674,7 @@ function drawCuteScene(ctx, id, t, thmId){
   else if (id === 2) { const rep = Math.sin(t * 7.5); lx = 0; ly = -1.5; topLid = rep > 0.3 ? 0.34 : 0.12; brow = 0.55; by = -4 - rep * 2.5; mCurve = rep > 0.3 ? -0.35 : 0.6; }
   else if (id === 3) { lx = -2.5; ly = 1.5; botLid = 0.25; by = -4.5 + Math.sin(t * 3); }
   else if (id === 4 || id === 18) { lx = Math.sin(t * 4.2) * 4.5; ly = -2; botLid = 0.22; by = -3 - beat * 3.5; sx = Math.sin(t * 4.2) * 2.4; }
-  else if (id === 5) { topLid = 0.96; by = 2 + Math.sin(t * 1.5) * 2; mCurve = 0.2; mW = 4; }
+  else if (id === 5) { topLid = 0.85; by = 2 + Math.sin(t * 1.5) * 2; mCurve = 0.2; mW = 4; }
   else if (id === 6) { lx = Math.sin(t * 9) * 5; ly = 2.5; topLid = 0.22; brow = 0.4; by = -5.5; }
   else if (id === 7) { r = 14; pr = 8.5; lx = Math.sin(t * 6) * 4; topLid = 0.15; by = -2; }
   else if (id === 8) { r = 14.5; lx = 0; ly = -2 - Math.abs(Math.sin(t * 5)) * 3; by = 1.5; }
@@ -678,14 +683,14 @@ function drawCuteScene(ctx, id, t, thmId){
   else if (id === 11) { r = 16; by = 1 + Math.sin(t * 3) * 1.5; }
   else if (id === 12) { r = 16; pr = 10; lx = Math.cos(t * 2) * 4.5; ly = -3; by = 2; }
   else if (id === 13) { const p = Math.pow(0.5 + 0.5 * Math.sin(t * 7), 4); r = 14.5 + p * 2; botLid = 0.25; by = -4; }
-  else if (id === 14) { topLid = 0.96; by = Math.sin(t * 2.2) * 3.5 - 2; mCurve = 0.65; mW = 6; }
+  else if (id === 14) { topLid = 0.88; by = Math.sin(t * 2.2) * 3.5 - 2; mCurve = 0.65; mW = 6; }
   else if (id === 15) { botLid = 0.22; by = 2 - Math.abs(Math.sin(t * 8)) * 3.5; }
   else if (id === 16) { pr = 8; lx = 4; ly = -1; by = Math.sin(t * 4) * 3; mOpen = 1; mW = 4; }
   else if (id === 17) { botLid = 0.25; by = -5; }
-  else if (id >= 19) { r = 14.5; pr = 9; lx = Math.sin(t * 3.2) * 3.5; ly = 1; by = -5 + Math.sin(t * 6) * 1.2; }
+  else if (id >= 19) { r = 14.5; pr = 9; lx = Math.sin(t * 3.2) * 3.5; ly = 1; by = -4.5 + Math.sin(t * 6) * 1.2; }
 
   const lcx = Math.round(32 + sx), rcx = Math.round(96 + sx), ecy = Math.round(24 + by);
-  const blink = (topLid < 0.9) && ((t % 3.8) > 3.66);
+  const blink = (topLid < 0.80) && ((t % 3.8) > 3.66);
 
   function drawSceneEye(cx, isR){
     if (topLid >= 0.92 || blink) {
@@ -735,10 +740,10 @@ function drawCuteScene(ctx, id, t, thmId){
   drawSceneEye(lcx, false);
   drawSceneEye(rcx, true);
 
-  // 2. Draw mouth (skip only where bottom prop occupies mouth area, matching eyes.h!)
-  const hideMouth = (id === 1 || id === 3 || id === 6 || id === 9 || id === 13 || id === 17 || id === 18 || id >= 19);
+  // 2. Draw mouth (skip ONLY where bottom prop occupies mouth area, matching eyes.h line 364!)
+  const hideMouth = (id === 1 || id === 3 || id === 6 || id === 9 || id === 13 || id === 17 || id === 18);
   if (!hideMouth) {
-    const mx = Math.round(64 + sx), my = Math.round(45 + by * 0.55);
+    const mx = Math.round(64 + sx), my = Math.round((id >= 19 ? 41 : 45) + by * 0.55);
     ctx.strokeStyle = col; ctx.lineWidth = 2;
     ctx.beginPath();
     if (mOpen) ctx.arc(mx, my + 2, mW, 0, Math.PI * 2);
@@ -897,10 +902,10 @@ function drawCuteScene(ctx, id, t, thmId){
       strokeCircle(ctx, 64, 32, r1, col); strokeCircle(ctx, 64, 32, r2, col);
       break;
     }
-    case 15: { // Party Confetti — party hat + 10 falling confetti sparks!
+    case 15: { // Party Confetti — party hat (unclipped!) + 10 falling confetti sparks!
       ctx.fillStyle = col; ctx.beginPath();
-      ctx.moveTo(64, 0); ctx.lineTo(56, 12); ctx.lineTo(72, 12); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = bg; ctx.fillRect(59, 8, 10, 1.5);
+      ctx.moveTo(64, 2); ctx.lineTo(56, 13); ctx.lineTo(72, 13); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = bg; ctx.fillRect(59, 9, 10, 1.5);
       ctx.fillStyle = col;
       for (let i = 0; i < 10; i++) {
         const cx = ((i * 13 + Math.sin(t * 4 + i) * 6) + 128) % 128;
@@ -925,8 +930,10 @@ function drawCuteScene(ctx, id, t, thmId){
       for (let i = 0; i < bars; i++) ctx.fillRect(49 + i * 7, 49, 5, 8);
       break;
     }
-    case 18: { // DJ Party — shades + headphone earcups + 14-bar bouncing EQ!
+    case 18: { // DJ Party — shades + full DJ headphones (headband + earcups) + 14-bar bouncing EQ!
       drawShades();
+      ctx.strokeStyle = col; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(3, ecy - 10); ctx.lineTo(14, 2); ctx.lineTo(114, 2); ctx.lineTo(125, ecy - 10); ctx.stroke();
       ctx.fillStyle = col;
       ctx.fillRect(0, ecy - 10, 6, 20); ctx.fillRect(122, ecy - 10, 6, 20);
       for (let i = 0; i < 14; i++) {
@@ -1004,15 +1011,15 @@ function drawCuteScene(ctx, id, t, thmId){
       ctx.moveTo(rx + 3, ry + 5); ctx.lineTo(rx + 5 - (arm > 0 ? 2 : 0), ry + 11);
       ctx.stroke(); break;
     }
-    case 25: { // Neon City — scrolling cyberpunk skyline + twinkling windows!
-      const hs = [14, 20, 11, 18, 13, 22, 12, 17, 15, 19];
+    case 25: { // Neon City — scrolling cyberpunk skyline cleanly framed below eyes + twinkling windows!
+      const hs = [12, 16, 10, 15, 11, 18, 10, 14, 13, 16];
       const sh = (t * 14) % 14;
       for (let i = 0; i < 10; i++) {
-        const bx = Math.round(i * 14 - sh), bh = hs[i], by = 64 - bh;
-        ctx.fillStyle = bg; ctx.fillRect(bx, by, 12, bh);
-        ctx.strokeStyle = col; ctx.strokeRect(bx, by, 12, bh);
+        const bx = Math.round(i * 14 - sh), bh = hs[i], bTop = 64 - bh;
+        ctx.fillStyle = bg; ctx.fillRect(bx, bTop, 12, bh);
+        ctx.strokeStyle = col; ctx.strokeRect(bx, bTop, 12, bh);
         ctx.fillStyle = col;
-        for (let wy = by + 3; wy < 61; wy += 4) {
+        for (let wy = bTop + 3; wy < 61; wy += 4) {
           if ((Math.floor(t * 2.2) + i + wy) % 3 !== 0) ctx.fillRect(bx + 3, wy, 2, 2);
           if ((Math.floor(t * 1.9) + i * 2 + wy) % 3 !== 0) ctx.fillRect(bx + 7, wy, 2, 2);
         }
@@ -1185,6 +1192,7 @@ function drawGameThumb(ctx, kind, id, t){
 let heroLastFrame = 0;
 function renderHeroCanvas(ts){
   requestAnimationFrame(renderHeroCanvas);
+  if (document.hidden) return; // Zero CPU/GPU waste while tab is backgrounded
   if (ts - heroLastFrame < 50) return; // Lean ~20 FPS client render
   heroLastFrame = ts;
   const cv = $('heroCanvas');
@@ -1333,6 +1341,7 @@ function renderAnimGallery(){
   grid.innerHTML = '';
   if (S.animObs) { S.animObs.disconnect(); S.animObs = null; }
   S.animCards = [];
+  S.animDom = [];
   const st = S.status || {};
   const thm = (S.custom && S.custom.thm !== undefined) ? S.custom.thm : (st.thm ?? 0);
   const useIO = typeof IntersectionObserver !== 'undefined';
@@ -1351,7 +1360,7 @@ function renderAnimGallery(){
     const card = document.createElement('div');
     card.className = 'card' + (isAct ? ' active-card' : '');
     card.innerHTML =
-      `<div class="thumb"><canvas width="128" height="64"></canvas><span class="thumb-tag">${item.cat}</span>${isAct?'<span class="thumb-tag r mint">LIVE</span>':''}</div>`+
+      `<div class="thumb"><canvas width="128" height="64"></canvas><span class="thumb-tag">${item.cat}</span><span class="thumb-tag r mint${isAct?'':' hidden'}" data-live="1">LIVE</span></div>`+
       `<h4 class="c-title">${item.n}</h4>`+
       `<p class="c-desc">${item.d}</p>`+
       `<div class="c-foot">`+
@@ -1370,6 +1379,7 @@ function renderAnimGallery(){
       S.animCards.push(rec);
       if (S.animObs) S.animObs.observe(cv);
     }
+    S.animDom.push({ card, badge: card.querySelector('[data-live]'), kind: item.kind, id: item.id });
 
     card.querySelector('[data-p]').onclick = () => setPreview({
       kind: item.kind, [item.kind]: item.id, label: item.n
@@ -1377,6 +1387,19 @@ function renderAnimGallery(){
     card.querySelector('[data-go]').onclick = () => cmd(item.url);
     grid.appendChild(card);
   });
+}
+
+// In-place active highlight update (zero DOM teardown -> eliminates Cute Scenes gallery flicker!)
+function updateAnimActiveCards(){
+  const st = S.status || {};
+  for (let i = 0; i < S.animDom.length; i++) {
+    const it = S.animDom[i];
+    const isAct = (it.kind==='emo' && st.mainKind===0 && st.emo===it.id) ||
+                  (it.kind==='scene' && st.mainKind===1 && st.scene===it.id) ||
+                  (it.kind==='ani' && st.mainKind===2 && st.ani===it.id);
+    it.card.classList.toggle('active-card', isAct);
+    if (it.badge) it.badge.classList.toggle('hidden', !isAct);
+  }
 }
 
 // ===== 4. VISUAL ARCADE CENTER =====
@@ -2204,6 +2227,73 @@ function renderLyrics(){
   ).join('');
 }
 
+// ===== PHASE 13 SMART DESK & PHASE 12 DIAGNOSTICS =====
+function renderSmartDesk(){
+  const d = S.desk || {id:0,name:'Work',cap:'Deep work mode',quick:'Pomodoro',dim:false,auto:false,life:'Calm',quiet:true,ble:false,sent:0,wifi:false,rssi:0,last:'None',ok:false};
+  if ($('deskProfBadge')) $('deskProfBadge').textContent = d.name || 'Work';
+  if ($('deskBleBadge')) {
+    $('deskBleBadge').textContent = d.ble ? ('BLE Live (' + (d.sent || 0) + ' sent)') : 'BLE Advertising';
+    $('deskBleBadge').className = 'badge ' + (d.ble ? 'mint' : 'amber');
+  }
+  document.querySelectorAll('#deskProfBtns [data-dprof]').forEach(b => {
+    const act = Number(b.dataset.dprof) === (d.id ?? 0);
+    b.className = (act ? 'btn-pri ' : '') + 'btn-sm';
+  });
+  if ($('deskPrefs')) {
+    $('deskPrefs').innerHTML = [
+      ['AutoMood', d.auto ? 'ON' : 'OFF'],
+      ['OLED Dim', d.dim ? 'ON' : 'OFF'],
+      ['Auto Life', d.life || 'Calm'],
+      ['Quick Tool', d.quick || 'Pomodoro']
+    ].map(x => `<div class="stat-tile"><div class="stat-n" style="font-size:12.5px">${x[1]}</div><div class="stat-l">${x[0]}</div></div>`).join('');
+  }
+  if ($('deskLastMedia')) {
+    $('deskLastMedia').textContent = 'Caption: "' + (d.cap || '') + '" · Last BLE Action: ' + (d.last || 'None');
+  }
+}
+
+function renderDiagnostics(){
+  const dg = S.diag || {overall:'Unknown',memH:'Unknown',connH:'Unknown',battH:'Unknown',heap:0,minHeap:0,maxBlk:0,appK:0,freeAppK:0,up:0,boot:0,rst:'Unknown',abn:0,oledOk:false,oledAddr:0,i2cAck:false,nvsOk:false,wifi:'DISCONNECTED',rssi:0,ble:false,battValid:false,battMock:false,battRaw:0,battFilt:0,battState:'NORMAL',tOled:'UNTESTED',tTouch:'UNTESTED',tBtn:'UNTESTED',tBuz:'UNTESTED',tBatt:'UNTESTED',tNvs:'UNTESTED',tHits:0,bHits:0,errTot:0,errs:[]};
+  const ov = dg.overall || 'Unknown';
+  if ($('diagOverallBadge')) {
+    $('diagOverallBadge').textContent = ov;
+    $('diagOverallBadge').className = 'badge ' + (ov==='Healthy'?'mint':(ov==='Attention'?'amber':(ov==='Warning'||ov==='Critical'?'coral':'')));
+  }
+  if ($('diagStats')) {
+    const battLbl = dg.battValid ? (dg.battFilt.toFixed(2) + 'V LIVE') : ('USB/UNCAL (' + (dg.battRaw||0).toFixed(2) + 'V)');
+    $('diagStats').innerHTML = [
+      ['Free Heap', dg.heap ? (dg.heap + ' B') : 'Unavailable'],
+      ['Min Free', dg.minHeap ? (dg.minHeap + ' B') : 'Unavailable'],
+      ['Max Block', dg.maxBlk ? (dg.maxBlk + ' B') : 'Unavailable'],
+      ['Flash App', dg.appK ? (dg.appK + 'K / ' + (dg.freeAppK||0) + 'K') : 'Unavailable'],
+      ['Uptime', (dg.up || 0) + 's · Boot #' + (dg.boot || 0)],
+      ['Reset Reason', (dg.rst || 'Unknown') + (dg.abn ? (' (' + dg.abn + ' abn)') : '')],
+      ['OLED I2C', dg.oledOk ? ('0x' + (dg.oledAddr||60).toString(16).toUpperCase() + (dg.i2cAck ? ' ACK' : ' NACK')) : 'FAIL'],
+      ['NVS Storage', dg.nvsOk ? 'OK' : 'FAIL'],
+      ['Wi-Fi / BLE', (dg.wifi||'OFF') + ' · BLE:' + (dg.ble?'ON':'ADV')],
+      ['Battery ADC0', battLbl]
+    ].map(x => `<div class="stat-tile"><div class="stat-n" style="font-size:11.5px">${x[1]}</div><div class="stat-l">${x[0]}</div></div>`).join('');
+  }
+  if ($('diagTests')) {
+    const cls = s => s==='PASS' ? ' pass' : (s==='ATTN' ? ' attn' : (s==='FAIL' ? ' fail' : ''));
+    const tests = [
+      ['OLED I2C', dg.tOled || 'UNTESTED'],
+      ['Touch G4', (dg.tTouch || 'UNTESTED') + ' (' + (dg.tHits||0) + ')'],
+      ['Button G5', (dg.tBtn || 'UNTESTED') + ' (' + (dg.bHits||0) + ')'],
+      ['Buzzer G3', dg.tBuz || 'UNTESTED'],
+      ['Batt ADC0', dg.tBatt || 'UNTESTED'],
+      ['NVS Probe', dg.tNvs || 'UNTESTED']
+    ];
+    $('diagTests').innerHTML = tests.map(t => `<div class="diag-pill${cls(t[1].split(' ')[0])}"><span class="muted">${t[0]}</span><b>${t[1]}</b></div>`).join('');
+  }
+  if ($('diagErrs')) {
+    const errs = dg.errs || [];
+    $('diagErrs').innerHTML = errs.length
+      ? errs.map(e => `<div class="life-item"><div class="msn-top"><span>${e.n}</span><span class="badge ${e.s==='Healthy'?'mint':(e.s==='Attention'?'amber':'coral')}">x${e.c} · ${e.u}s</span></div></div>`).join('')
+      : '<div class="muted" style="font-size:11px">No diagnostic errors recorded this session.</div>';
+  }
+}
+
 // ===== PHASE 7: SAVE & RESTORE CENTER =====
 function renderBackup(){
   const b = S.backup || {};
@@ -2451,32 +2541,47 @@ function applyArcade(a){
   renderProgression();
 }
 
-// ===== SAFE SEQUENTIAL POLLING (ZERO PARALLEL SOCKET STORMS ON ESP32-C3) =====
+// ===== SAFE SEQUENTIAL POLLING (ZERO PARALLEL SOCKET STORMS + TIMEOUT + DIFF GUARD) =====
 let pollBusy = false, pollTick = 0;
 async function fetchJson(u){
-  const r = await fetch(u);
-  if (!r.ok) throw new Error(r.status);
-  return r.json();
+  const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  const tid = ctrl ? setTimeout(() => ctrl.abort(), 4500) : null;
+  try {
+    const r = await fetch(u, ctrl ? { signal: ctrl.signal } : undefined);
+    if (!r.ok) throw new Error(r.status);
+    return await r.json();
+  } finally {
+    if (tid) clearTimeout(tid);
+  }
+}
+
+function changedSig(key, obj){
+  const s = JSON.stringify(obj);
+  if (S.sig[key] === s) return false;
+  S.sig[key] = s;
+  return true;
 }
 
 async function seqRefresh(all){
-  if (pollBusy) return;
+  if (pollBusy || (document.hidden && !all)) return;
   pollBusy = true;
   try {
     const st = await fetchJson('/api/status');
     applyStatus(st);
-    if (all || (pollTick % 11 === 0)) applyCustom(await fetchJson('/api/custom'));
-    if (all || (pollTick % 11 === 1)) applyArcade(await fetchJson('/api/arcade'));
-    if (all || (pollTick % 11 === 2)) { S.boss = await fetchJson('/api/boss'); renderArcade(); renderProgression(); }
-    if (all || (pollTick % 11 === 3)) { S.world = await fetchJson('/api/world'); renderPersonalityAndWorld(); }
-    if (all || (pollTick % 11 === 4)) { S.prog = await fetchJson('/api/progression'); renderProgression(); }
-    if (all || (pollTick % 11 === 5)) { S.legacy = await fetchJson('/api/legacy'); renderLegacy(); }
-    if (all || (pollTick % 11 === 6)) { S.ghost = await fetchJson('/api/ghost'); if (S.arcadeTab === 'ghost') renderArcade(); }
-    if (all || (pollTick % 11 === 7)) { S.backup = await fetchJson('/api/backup/status'); renderBackup(); }
-    if (all || (pollTick % 11 === 8)) { S.evo = await fetchJson('/api/evolution'); renderAscension(); renderLegacy(); }
-    if (all || (pollTick % 11 === 9)) { S.life = await fetchJson('/api/life'); renderLife(); }
-    if (all || (pollTick % 11 === 10)) { S.wevt = await fetchJson('/api/world/events'); renderWorldEvents(); }
-    if (all) renderAnimGallery();
+    updateAnimActiveCards();
+    if (all || (pollTick % 13 === 0)) { const d = await fetchJson('/api/custom'); if (all || changedSig('cust', d)) applyCustom(d); }
+    if (all || (pollTick % 13 === 1)) { const d = await fetchJson('/api/arcade'); if (all || changedSig('arc', d)) applyArcade(d); }
+    if (all || (pollTick % 13 === 2)) { const d = await fetchJson('/api/boss'); S.boss = d; if (all || changedSig('boss', d)) { renderArcade(); renderProgression(); } }
+    if (all || (pollTick % 13 === 3)) { const d = await fetchJson('/api/world'); S.world = d; if (all || changedSig('world', d)) renderPersonalityAndWorld(); }
+    if (all || (pollTick % 13 === 4)) { const d = await fetchJson('/api/progression'); S.prog = d; if (all || changedSig('prog', d)) renderProgression(); }
+    if (all || (pollTick % 13 === 5)) { const d = await fetchJson('/api/legacy'); S.legacy = d; if (all || changedSig('leg', d)) renderLegacy(); }
+    if (all || (pollTick % 13 === 6)) { const d = await fetchJson('/api/ghost'); S.ghost = d; if ((all || changedSig('gh', d)) && S.arcadeTab === 'ghost') renderArcade(); }
+    if (all || (pollTick % 13 === 7)) { const d = await fetchJson('/api/backup/status'); S.backup = d; if (all || changedSig('bak', d)) renderBackup(); }
+    if (all || (pollTick % 13 === 8)) { const d = await fetchJson('/api/evolution'); S.evo = d; if (all || changedSig('evo', d)) { renderAscension(); renderLegacy(); } }
+    if (all || (pollTick % 13 === 9)) { const d = await fetchJson('/api/life'); S.life = d; if (all || changedSig('life', d)) renderLife(); }
+    if (all || (pollTick % 13 === 10)) { const d = await fetchJson('/api/world/events'); S.wevt = d; if (all || changedSig('wevt', d)) renderWorldEvents(); }
+    if (all || (pollTick % 13 === 11)) { const d = await fetchJson('/api/desk'); S.desk = d; if (all || changedSig('desk', d)) renderSmartDesk(); }
+    if (all || (pollTick % 13 === 12)) { const d = await fetchJson('/api/diag'); S.diag = d; if (all || changedSig('diag', d)) renderDiagnostics(); }
     pollTick++;
   } catch (e) {
     S.online = false;
@@ -2500,6 +2605,8 @@ renderAscension();
 renderWorldEvents();
 renderLife();
 renderLyrics();
+renderSmartDesk();
+renderDiagnostics();
 renderBackup();
 requestAnimationFrame(renderHeroCanvas);
 
@@ -2507,8 +2614,8 @@ requestAnimationFrame(renderHeroCanvas);
 if (window.__MOCK_DATA__) {
   const m = window.__MOCK_DATA__;
   applyStatus(m.status); applyCustom(m.custom); applyArcade(m.arcade);
-  S.boss = m.boss; S.world = m.world; S.prog = m.prog; S.legacy = m.legacy; S.ghost = m.ghost; S.backup = m.backup; S.evo = m.evo; S.life = m.life; S.wevt = m.wevt;
-  renderAnimGallery(); renderArcade(); renderPersonalityAndWorld(); renderProgression(); renderAscension(); renderLegacy(); renderWorldEvents(); renderLife(); renderBackup();
+  S.boss = m.boss; S.world = m.world; S.prog = m.prog; S.legacy = m.legacy; S.ghost = m.ghost; S.backup = m.backup; S.evo = m.evo; S.life = m.life; S.wevt = m.wevt; S.desk = m.desk; S.diag = m.diag;
+  updateAnimActiveCards(); renderArcade(); renderPersonalityAndWorld(); renderProgression(); renderAscension(); renderLegacy(); renderWorldEvents(); renderLife(); renderSmartDesk(); renderDiagnostics(); renderBackup();
 } else {
   seqRefresh(true);
   setInterval(() => seqRefresh(false), 5500);

@@ -245,6 +245,59 @@ public:
   const DiagSnapshot& snapshot() const { return snap_; }
   const DiagErrorLog& errorLog() const { return errors_; }
 
+  // Fixed-buffer JSON serializer for GET /api/diag (zero heap, zero credentials, zero fake scores!)
+  int formatDiagnosticsJson(char* buf, size_t cap) const {
+    size_t pos = 0;
+    auto app = [&](const char* fmt, ...) {
+      if (pos >= cap) return;
+      va_list ap;
+      va_start(ap, fmt);
+      int w = vsnprintf(buf + pos, cap - pos, fmt, ap);
+      va_end(ap);
+      if (w > 0) pos += (size_t)w;
+    };
+    app("{\"overall\":\"%s\",\"memH\":\"%s\",\"connH\":\"%s\",\"battH\":\"%s\","
+        "\"heap\":%lu,\"minHeap\":%lu,\"maxBlk\":%lu,\"appK\":%lu,\"freeAppK\":%lu,"
+        "\"up\":%lu,\"boot\":%lu,\"rst\":\"%s\",\"abn\":%u,"
+        "\"oledOk\":%s,\"oledAddr\":%u,\"i2cAck\":%s,\"nvsOk\":%s,"
+        "\"wifi\":\"%s\",\"rssi\":%d,\"ble\":%s,"
+        "\"battValid\":%s,\"battMock\":%s,\"battRaw\":%.2f,\"battFilt\":%.2f,\"battState\":\"%s\","
+        "\"tOled\":\"%s\",\"tTouch\":\"%s\",\"tBtn\":\"%s\",\"tBuz\":\"%s\",\"tBatt\":\"%s\",\"tNvs\":\"%s\","
+        "\"tHits\":%u,\"bHits\":%u,\"errTot\":%lu,\"errs\":[",
+        healthStatusName(snap_.overall), healthStatusName(snap_.memHealth),
+        healthStatusName(snap_.connHealth), healthStatusName(snap_.battHealth),
+        (unsigned long)snap_.freeHeap, (unsigned long)snap_.minFreeHeap,
+        (unsigned long)snap_.maxAllocBlock,
+        (unsigned long)(snap_.sketchBytes / 1024UL),
+        (unsigned long)(snap_.freeSketchBytes / 1024UL),
+        (unsigned long)snap_.uptimeSec, (unsigned long)snap_.bootCount,
+        resetReasonName(snap_.resetReason), (unsigned)snap_.abnormalResets,
+        snap_.oledInitOk ? "true" : "false", (unsigned)snap_.oledAddr,
+        snap_.oledI2cAck ? "true" : "false", snap_.nvsInitOk ? "true" : "false",
+        WifiMod::stateName((WifiMod::WifiState)snap_.wifiState), (int)snap_.wifiRssi,
+        snap_.bleConnected ? "true" : "false",
+        snap_.battSensorValid ? "true" : "false", snap_.battMockActive ? "true" : "false",
+        (double)snap_.battRawV, (double)snap_.battFiltV,
+        BatteryMod::stateName((BatteryMod::BatteryState)snap_.battState),
+        selfTestName(snap_.testOled), selfTestName(snap_.testTouch),
+        selfTestName(snap_.testBtn), selfTestName(snap_.testBuzzer),
+        selfTestName(snap_.testBatt), selfTestName(snap_.testNvs),
+        (unsigned)snap_.touchHits, (unsigned)snap_.btnHits,
+        (unsigned long)errors_.totalSeen);
+
+    uint8_t lim = (errors_.count < 5) ? errors_.count : 5;
+    for (uint8_t i = 0; i < lim; i++) {
+      const DiagErrorEntry* e = errors_.recent(i);
+      if (!e) break;
+      app("%s{\"n\":\"%s\",\"s\":\"%s\",\"c\":%u,\"u\":%lu}",
+          (i > 0) ? "," : "", e->note,
+          healthStatusName((HealthStatus)e->severity),
+          (unsigned)e->count, (unsigned long)e->uptimeSec);
+    }
+    app("]}");
+    return (int)pos;
+  }
+
   void recordEvent(DiagEventCode code, HealthStatus sev, uint32_t upSec, const char* note) {
     bool added = errors_.record(code, sev, upSec, note);
     if (added && code != DEVT_RECOVERED) {

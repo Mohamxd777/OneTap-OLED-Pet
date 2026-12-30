@@ -175,6 +175,8 @@ def main():
             "sec-progress",
             "ascPanel",
             "sec-dj",
+            "deskPanel",
+            "diagPanel",
             "backupPanel",
         ]
         positions = [idx_html.find(f'id="{sid}"') for sid in order_ids]

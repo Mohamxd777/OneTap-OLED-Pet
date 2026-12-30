@@ -113,6 +113,25 @@ public:
     return commitToExistingPrefs(nowMs);
   }
 
+  // Fixed-buffer JSON serializer for GET /api/desk (zero heap!)
+  int formatSmartDeskJson(char* buf, size_t cap, bool dimNow, bool autoMoodNow) const {
+    const DeskProfileConfig& c = activeConfig();
+    const char* lMode = refs_.life ? LifeMod::lifeModeName(refs_.life->mode()) : "Calm";
+    bool qLife = refs_.life ? refs_.life->quietAudio() : c.quietLifeAudio;
+    return snprintf(buf, cap,
+      "{\"id\":%u,\"name\":\"%s\",\"cap\":\"%s\",\"quick\":\"%s\","
+      "\"dim\":%s,\"auto\":%s,\"life\":\"%s\",\"quiet\":%s,"
+      "\"ble\":%s,\"sent\":%u,\"wifi\":%s,\"rssi\":%d,"
+      "\"last\":\"%s\",\"ok\":%s}",
+      (unsigned)activeProfile(), c.name, c.caption, c.quickToolName,
+      dimNow ? "true" : "false", autoMoodNow ? "true" : "false",
+      lMode, qLife ? "true" : "false",
+      isBleConnected() ? "true" : "false", (unsigned)bleSentCount(),
+      isWifiOnline() ? "true" : "false", (int)wifiRssi(),
+      lastMediaText_[0] ? lastMediaText_ : "None",
+      lastMediaDelivered_ ? "true" : "false");
+  }
+
 private:
   void loadFromExistingPrefs() {
     blob_ = DeskProfileBlob{};

@@ -18,6 +18,8 @@
 #include "ghost/Ghost.h"
 #include "backup/Backup.h"
 #include "life/Life.h"
+#include "diagnostics/Diagnostics.h"
+#include "smartdesk/SmartDesk.h"
 #include "webui/WebUiAssets.h"
 #include "eyes.h"
 
@@ -62,8 +64,12 @@ public:
   static constexpr size_t BACKUP_JSON_BUF_SIZE      = 640;
   static constexpr size_t EVO_JSON_BUF_SIZE         = 512;
   static constexpr size_t LIFE_JSON_BUF_SIZE        = 768;
+  static constexpr size_t DIAG_JSON_BUF_SIZE        = 896;
+  static constexpr size_t DESK_JSON_BUF_SIZE        = 384;
 
   using LifeContextCb      = LifeMod::LifeContext (*)(uint32_t nowMs);
+  using DeskProfileCb      = bool (*)(int32_t profileId);
+  using DeskStateCb        = void (*)(bool& dimOut, bool& autoMoodOut);
 
   using ModeCallback       = void (*)(const char* mode);
   using EmoCallback        = void (*)(uint8_t emo);
@@ -122,6 +128,10 @@ public:
   void setGhost(GhostMod::GhostModule* ghost)     { ghost_  = ghost; }
   void setBackup(BackupMod::BackupModule* backup) { backup_ = backup; }
   void setLife(LifeMod::LifeModule* life, LifeContextCb ctxCb) { life_ = life; lifeCtxCb_ = ctxCb; }
+  void setDiagnostics(DiagMod::DiagnosticsModule* dg) { diag_ = dg; }
+  void setSmartDesk(SmartDeskMod::SmartDeskModule* sd, DeskProfileCb pCb, DeskStateCb sCb) {
+    desk_ = sd; deskProfileCb_ = pCb; deskStateCb_ = sCb;
+  }
 
   int formatLegacyJson(char* buf, size_t cap) const {
     if (!legacy_) return snprintf(buf, cap, "{}");
@@ -356,6 +366,56 @@ public:
       char buf[GHOST_JSON_BUF_SIZE];
       formatGhostJson(buf, sizeof(buf));
       server_.send(200, "application/json", buf);
+    });
+
+    // Dedicated Phase 12 Hardware Health & Diagnostics endpoints (read-only + safe self-test)
+    server_.on("/api/diag", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      char buf[DIAG_JSON_BUF_SIZE];
+      formatDiagJson(buf, sizeof(buf));
+      server_.send(200, "application/json", buf);
+    });
+
+    server_.on("/api/diag/run", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
+      if (!diag_) { server_.send(500, "text/plain", "ERR"); return; }
+      diag_->runSafeSelfTestSuite(millis(), false);
+      server_.send(200, "text/plain", String("Self-Tests -> ") + DiagMod::healthStatusName(diag_->snapshot().overall));
+    });
+
+    // Dedicated Phase 13 Smart Desk Integration endpoints (Device-First guarded!)
+    server_.on("/api/desk", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      char buf[DESK_JSON_BUF_SIZE];
+      formatDeskJson(buf, sizeof(buf));
+      server_.send(200, "application/json", buf);
+    });
+
+    server_.on("/api/desk/profile", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
+      if (!desk_ || !deskProfileCb_) { server_.send(500, "text/plain", "ERR"); return; }
+      int32_t pid = -1;
+      if (!parseStrictNonNegInt(server_.arg("p"), pid) || !deskProfileCb_(pid)) {
+        server_.send(400, "text/plain", "Invalid desk profile (0=Work, 1=Study, 2=Gaming, 3=Relax)");
+        return;
+      }
+      server_.send(200, "text/plain", String("Smart Desk -> ") + SmartDeskMod::deskProfileName(desk_->activeProfile()));
+    });
+
+    server_.on("/api/desk/media", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
+      if (!desk_) { server_.send(500, "text/plain", "ERR"); return; }
+      int32_t aid = -1;
+      if (!parseStrictNonNegInt(server_.arg("a"), aid) || aid < 0 || aid >= (int32_t)SmartDeskMod::DMEDIA_COUNT) {
+        server_.send(400, "text/plain", "Invalid media action (0..5)");
+        return;
+      }
+      bool sent = desk_->sendMediaAction((SmartDeskMod::DeskMediaAction)aid, millis());
+      server_.send(200, "text/plain", String(SmartDeskMod::deskMediaLabel((SmartDeskMod::DeskMediaAction)aid)) +
+                   (sent ? " [BT Sent]" : " [BT Not Paired]"));
     });
 
     // Dedicated Phase 7 Save & Restore Center endpoints
@@ -819,6 +879,18 @@ public:
     return arcade_->formatArcadeJson(buf, cap, hooks_.getHighScore);
   }
 
+  int formatDiagJson(char* buf, size_t cap) const {
+    if (!diag_) return snprintf(buf, cap, "{}");
+    return diag_->formatDiagnosticsJson(buf, cap);
+  }
+
+  int formatDeskJson(char* buf, size_t cap) const {
+    if (!desk_) return snprintf(buf, cap, "{}");
+    bool d = false, a = true;
+    if (deskStateCb_) deskStateCb_(d, a);
+    return desk_->formatSmartDeskJson(buf, cap, d, a);
+  }
+
   size_t maxObservedJsonLen() const { return maxJsonLen_; }
 
 private:
@@ -860,6 +932,10 @@ private:
   BackupMod::BackupModule*           backup_      = nullptr;
   LifeMod::LifeModule*               life_        = nullptr;
   LifeContextCb                      lifeCtxCb_   = nullptr;
+  DiagMod::DiagnosticsModule*        diag_        = nullptr;
+  SmartDeskMod::SmartDeskModule*     desk_        = nullptr;
+  DeskProfileCb                      deskProfileCb_ = nullptr;
+  DeskStateCb                        deskStateCb_   = nullptr;
   Hooks                              hooks_;
   bool                           started_           = false;
   bool                           mdnsStarted_       = false;

@@ -2,6 +2,32 @@
 
 All notable changes to **OneTap OLED Pet (DeskBuddy)** are documented in this file.
 
+## [1.8.0] - 2026-12-30
+
+**DeskBuddy Phase 14 (`v2.0-P14`) — Complete WebUI Integration, Cute Scenes Precision Repair & Frontend Optimization.**
+
+### Fixed
+- **Cute Scenes Precision Visual Repair (`webui/app.js`, `webui/styles.css`):**
+  - Audited every one of the 28 Cute Scenes line-by-line against firmware `eyes.h` and repaired:
+    - Disabled canvas bilinear smoothing (`ctx.imageSmoothingEnabled = false`) inside `clearOled()` for razor-sharp 128×64 OLED pixel fidelity without anti-aliased edge halos.
+    - Fixed `hideMouth` mismatch (restoring DeskBuddy's mouth across all 10 scenes `19..28`: *Vinyl Scratch*, *Equalizer Wave*, *Laser Pulse*, *Cassette Spin*, *Retro Scope*, *Dancing Robot*, *Neon City*, *Ocean Wave*, *Shooting Stars*, *Retro Game* to match `eyes.h` line 364).
+    - Repaired `Night Sleep` (`topLid = 0.85`) and `Zen Meditate` (`topLid = 0.88`) serene half-closed lids, added the missing top headphone headband arc on `DJ Party` (`id = 18`), prevented top-border hat clipping on `Party Confetti` (`id = 15`), framed `Neon City` (`id = 25`) skyline cleanly below DeskBuddy's eyes, and tightened `.thumb-tag` badges so narrow 360px/390px thumbnails never obstruct compositions.
+    - Replaced full 50-canvas DOM teardown on refresh with in-place `updateAnimActiveCards()` to eliminate gallery flicker when switching scenes.
+
+### Added
+- **Complete Phase 12 & Phase 13 WebUI + Minimal Fixed-Buffer API Integration (`web_companion.h`, `diagnostics/`, `smartdesk/`, `webui/`):**
+  - Added fixed-buffer, zero-heap, Device-First guarded endpoints: `GET /api/diag` (`896 B`), `GET /api/diag/run`, `GET /api/desk` (`384 B`), `GET /api/desk/profile?p=0..3`, and `GET /api/desk/media?a=0..5`.
+  - Added scoped `.desk-*` (**Smart Desk Mode** — 4 profiles, 6 valid BLE Consumer Control actions, live BLE/Wi-Fi badges, preference tiles) and `.diag-*` (**Hardware Health & Diagnostics** — honest 5-state health badge, 10 real telemetry tiles, 6 self-test pills, bounded error history, zero fabricated percentages) inside Section 6C (`#sec-dj`) while preserving the exact immutable homepage order `1..6` and all prior panels (`#sec-studio`, `#worldEventsPanel`, `#lifePanel`, `#legacyPanel`, `#ascPanel`, `#backupPanel`).
+- **Frontend Performance & Communication Hardening (`webui/app.js`):**
+  - Background-tab `requestAnimationFrame` & polling pause (`document.hidden`), `4500 ms` `AbortController` fetch timeout, and JSON-signature diff guards (`changedSig`) eliminating redundant DOM rebuilds on unchanged polls.
+
+### Verified Metrics (`ESP32-C3 SuperMini`, Core `4.0.0`, `huge_app`)
+- Flash: `1,952,875 / 3,145,728 B` (`62%`)
+- Static SRAM: `56,080 / 327,680 B` (`17%`)
+- Gzipped PROGMEM WebUI: `52,462 B` (`199,132 B` raw, `0 B` SRAM)
+- Runtime Free Heap (Wi-Fi + mDNS + BLE active): `~43.3 KB` (`maxBlk = 29.7 KB`)
+- 4-Viewport Browser QA (`1280×900`, `1920×1080`, `390×844`, `360×800`): `0` console errors, `0` horizontal overflow, all `28/28` Cute Scenes & all 6 sections verified.
+
 ## [1.7.0] - 2026-12-30
 
 **DeskBuddy Phase 13 (`v2.0-P13`) — Smart Desk Integration (Strictly Firmware-Only).**
