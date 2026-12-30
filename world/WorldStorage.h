@@ -30,7 +30,7 @@ public:
     memset(&out, 0, sizeof(out));
     out.version     = SCHEMA_VERSION;
     out.currentArea = (uint8_t)AREA_COZY_MEADOW;
-    out.visitedMask = 1;
+    out.visitedMask = 0;
     out.checksum    = computeWorldChecksum(out);
 
     bool valid = false;

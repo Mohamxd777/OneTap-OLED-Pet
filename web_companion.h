@@ -964,13 +964,38 @@ private:
     return (uint16_t)(n / 2);
   }
 
-  // Single zero-heap dispatcher for all 28 Phase 15-22 routes (avoids 28 WebServer::on heap allocations)
+  // Single zero-heap dispatcher for all Phase 15-25 routes (avoids dozens of WebServer::on heap allocations)
   __attribute__((noinline)) bool handlePhase23Api() {
     const String& uri = server_.uri();
-    if (!uri.startsWith("/api/")) return false;
     const HTTPMethod m = server_.method();
     const bool isGet  = (m == HTTP_GET);
     const bool isPost = (m == HTTP_POST);
+
+    // Phase 25: Real QR Pairing landing route (GET /pair?t=<token>&lbl=<optional>)
+    if (isGet && uri == "/pair") {
+      server_.sendHeader("Connection", "close");
+      if (!p23_.knowPair) { server_.send(503, "text/plain", "Pairing unavailable"); return true; }
+      String tok = server_.arg("t");
+      tok.trim();
+      String lbl = server_.hasArg("lbl") ? server_.arg("lbl") : "QRPhone";
+      uint32_t sid = 0;
+      bool ok = (tok.length() > 0) && p23_.knowPair->pairWithToken(tok.c_str(), lbl.c_str(), millis(), &sid);
+      char hbuf[512];
+      snprintf(hbuf, sizeof(hbuf),
+        "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>"
+        "<body style='font-family:system-ui;background:#090e17;color:#e6f7ff;padding:24px;max-width:420px;margin:auto'>"
+        "<h2 style='color:%s'>%s</h2><p>%s</p>"
+        "<p><a href='/' style='display:inline-block;padding:10px 16px;background:#00d4ff;color:#05101a;"
+        "border-radius:10px;text-decoration:none;font-weight:700'>Open DeskBuddy Companion</a></p></body>",
+        ok ? "#4ade80" : "#fb7185",
+        ok ? "DeskBuddy Paired!" : "Pairing Link Invalid or Expired",
+        ok ? "Your browser is now linked to DeskBuddy (session confirmed)."
+           : "This one-time pairing token is invalid, expired, or was already used. Generate a new QR code on DeskBuddy.");
+      server_.send(ok ? 200 : 400, "text/html; charset=utf-8", hbuf);
+      return true;
+    }
+
+    if (!uri.startsWith("/api/")) return false;
     char buf[1024];
 
     // --- Phase 15: Memory Timeline & Digital Postcards ---
@@ -1300,14 +1325,14 @@ private:
       return true;
     }
 
-    // --- Phase 22C & 22D: Companion Mailbox & Mini Calendar ---
+    // --- Phase 22C & 22D (Phase 25 Enhanced): Companion Mailbox & Mini Calendar ---
     if (isGet && uri == "/api/mailbox") {
       server_.sendHeader("Connection", "close");
       if (!p23_.mailCal) { server_.send(503, "application/json", "{\"err\":\"unavail\"}"); return true; }
-      int32_t off = 0, lim = 4;
+      int32_t off = 0, lim = 8;
       if (server_.hasArg("off")) parseStrictNonNegInt(server_.arg("off"), off);
       if (server_.hasArg("lim")) parseStrictNonNegInt(server_.arg("lim"), lim);
-      p23_.mailCal->formatMailboxJson(buf, 768, (uint8_t)off, (uint8_t)lim);
+      p23_.mailCal->formatMailboxJson(buf, sizeof(buf), (uint8_t)off, (uint8_t)lim);
       server_.send(200, "application/json", buf);
       return true;
     }
@@ -1319,24 +1344,28 @@ private:
       if (op == "send") {
         uint32_t sch = (uint32_t)server_.arg("sch").toInt();
         ok = p23_.mailCal->addMessage(server_.arg("from").c_str(), server_.arg("txt").c_str(), sch, millis(), &id);
-      } else if (op == "ack") {
+      } else if (op == "ack" || op == "read") {
         int32_t mid = 0; parseStrictNonNegInt(server_.arg("id"), mid);
-        ok = p23_.mailCal->markRead((uint32_t)mid, true);
+        ok = p23_.mailCal->setReadState((uint32_t)mid, true, true);
+      } else if (op == "unread") {
+        int32_t mid = 0; parseStrictNonNegInt(server_.arg("id"), mid);
+        ok = p23_.mailCal->setReadState((uint32_t)mid, false, false);
       } else if (op == "delete") {
         int32_t mid = 0; parseStrictNonNegInt(server_.arg("id"), mid);
         ok = p23_.mailCal->deleteMessage((uint32_t)mid);
       }
-      snprintf(buf, 64, "{\"ok\":%s,\"id\":%lu}", ok ? "true" : "false", (unsigned long)id);
+      snprintf(buf, 96, "{\"ok\":%s,\"id\":%lu,\"unread\":%u}",
+               ok ? "true" : "false", (unsigned long)id, (unsigned)p23_.mailCal->unreadCount());
       server_.send(ok ? 200 : 400, "application/json", buf);
       return true;
     }
     if (isGet && uri == "/api/calendar") {
       server_.sendHeader("Connection", "close");
       if (!p23_.mailCal) { server_.send(503, "application/json", "{\"err\":\"unavail\"}"); return true; }
-      int32_t off = 0, lim = 4;
+      int32_t off = 0, lim = 10;
       if (server_.hasArg("off")) parseStrictNonNegInt(server_.arg("off"), off);
       if (server_.hasArg("lim")) parseStrictNonNegInt(server_.arg("lim"), lim);
-      p23_.mailCal->formatCalendarJson(buf, 768, (uint8_t)off, (uint8_t)lim);
+      p23_.mailCal->formatCalendarJson(buf, sizeof(buf), (uint8_t)off, (uint8_t)lim);
       server_.send(200, "application/json", buf);
       return true;
     }
@@ -1345,14 +1374,25 @@ private:
       if (!p23_.mailCal) { server_.send(503, "application/json", "{\"ok\":false}"); return true; }
       String op = server_.arg("op");
       bool ok = false; uint32_t id = 0;
-      if (op == "add") {
-        int32_t y = 0, mo = 0, d = 0, rem = 1;
+      if (op == "add" || op == "edit") {
+        int32_t y = 0, mo = 0, d = 0, rem = 1, hr = 255, mn = 0, cid = 0;
         parseStrictNonNegInt(server_.arg("y"), y);
         parseStrictNonNegInt(server_.arg("m"), mo);
         parseStrictNonNegInt(server_.arg("d"), d);
         if (server_.hasArg("rem")) parseStrictNonNegInt(server_.arg("rem"), rem);
-        ok = p23_.mailCal->addEvent((uint16_t)y, (uint8_t)mo, (uint8_t)d,
-                                    server_.arg("t").c_str(), server_.arg("ds").c_str(), rem != 0, &id);
+        if (server_.hasArg("hr") && server_.arg("hr").length() > 0) parseStrictNonNegInt(server_.arg("hr"), hr);
+        if (server_.hasArg("mn") && server_.arg("mn").length() > 0) parseStrictNonNegInt(server_.arg("mn"), mn);
+        if (op == "add") {
+          ok = p23_.mailCal->addEvent((uint16_t)y, (uint8_t)mo, (uint8_t)d,
+                                      server_.arg("t").c_str(), server_.arg("ds").c_str(),
+                                      rem != 0, &id, (uint8_t)hr, (uint8_t)mn);
+        } else {
+          parseStrictNonNegInt(server_.arg("id"), cid);
+          id = (uint32_t)cid;
+          ok = p23_.mailCal->editEvent((uint32_t)cid, (uint16_t)y, (uint8_t)mo, (uint8_t)d,
+                                       server_.arg("t").c_str(), server_.arg("ds").c_str(),
+                                       rem != 0, (uint8_t)hr, (uint8_t)mn);
+        }
       } else if (op == "complete") {
         int32_t cid = 0, dn = 1;
         parseStrictNonNegInt(server_.arg("id"), cid);
@@ -1389,7 +1429,15 @@ private:
       server_.sendHeader("Connection", "close");
       if (!p23_.knowPair) { server_.send(503, "application/json", "{\"err\":\"unavail\"}"); return true; }
       const char* ip = wifi_ ? wifi_->getInfo().ipStr : "";
-      p23_.knowPair->formatPairingJson(buf, 320, ip, millis());
+      int n = p23_.knowPair->formatPairingJson(buf, 512, ip, millis());
+      if (n > 1 && buf[n - 1] == '}' && wifi_) {
+        snprintf(buf + n - 1, sizeof(buf) - (size_t)(n - 1),
+                 ",\"apActive\":%s,\"apSsid\":\"MiniAgent-Setup\",\"apIp\":\"192.168.4.1\","
+                 "\"provState\":\"%s\",\"provSsid\":\"%s\",\"provReason\":%u}",
+                 wifi_->isPortalOpen() ? "true" : "false",
+                 WifiMod::WifiManager::provStateName(wifi_->provState()),
+                 wifi_->provSsid(), (unsigned)wifi_->provFailReason());
+      }
       server_.send(200, "application/json", buf);
       return true;
     }
@@ -1400,7 +1448,7 @@ private:
       if (op == "gen") {
         p23_.knowPair->generateToken(millis());
         const char* ip = wifi_ ? wifi_->getInfo().ipStr : "";
-        p23_.knowPair->formatPairingJson(buf, 320, ip, millis());
+        p23_.knowPair->formatPairingJson(buf, 512, ip, millis());
         server_.send(200, "application/json", buf); return true;
       }
       if (op == "revoke") {
@@ -1417,11 +1465,11 @@ private:
       return true;
     }
 
-    // --- Phase 22G: Desk Command Sequences (strict HTTP 409 Conflict!) ---
+    // --- Phase 22G (Phase 25 Enhanced): Desk Command Sequences (strict HTTP 409 Conflict!) ---
     if (isGet && uri == "/api/sequences/status") {
       server_.sendHeader("Connection", "close");
       if (!p23_.deskSeq) { server_.send(503, "application/json", "{\"err\":\"unavail\"}"); return true; }
-      p23_.deskSeq->formatStatusJson(buf, 512);
+      p23_.deskSeq->formatStatusJson(buf, sizeof(buf));
       server_.send(200, "application/json", buf);
       return true;
     }
@@ -1438,11 +1486,21 @@ private:
       if (op == "run") {
         const char* why = nullptr;
         auto st = p23_.deskSeq->executeSlot((uint8_t)s, &why);
-        snprintf(buf, 128, "{\"ok\":%s,\"err\":\"%s\"}",
+        const auto& rep = p23_.deskSeq->lastReport();
+        const char* cKind = "";
+        if (st == StudioMod::SEQ_ERR_CONFLICT_409) {
+          cKind = (why && strstr(why, "Game") != nullptr) ? "blocked_gameplay" : "blocked_input";
+        }
+        snprintf(buf, 224,
+                 "{\"ok\":%s,\"status\":\"%s\",\"stepsDone\":%u,\"stepsTot\":%u,\"failStep\":%u,"
+                 "\"conflictKind\":\"%s\",\"err\":\"%s\"}",
                  (st == StudioMod::SEQ_OK) ? "true" : "false",
-                 (why && why[0]) ? why : StudioMod::seqExecStatusName(st));
-        server_.send((st == StudioMod::SEQ_OK) ? 200 : ((st == StudioMod::SEQ_ERR_CONFLICT_409) ? 409 : 400),
-                     "application/json", buf);
+                 StudioMod::seqExecStatusName(st),
+                 (unsigned)rep.stepsDone, (unsigned)rep.stepsTotal, (unsigned)rep.failedStep,
+                 cKind, (why && why[0]) ? why : StudioMod::seqExecStatusName(st));
+        int httpCode = (st == StudioMod::SEQ_OK) ? 200
+                     : ((st == StudioMod::SEQ_ERR_CONFLICT_409 || st == StudioMod::SEQ_ERR_DUPLICATE) ? 409 : 400);
+        server_.send(httpCode, "application/json", buf);
         return true;
       }
       if (op == "save") {

@@ -32,3 +32,90 @@
   .p23-grid2,.p23-grid3,.p23-hl-layout,.p23-px-split{grid-template-columns:1fr}
   .p23-const-mobile{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 }
+
+/* ===== MULTI-PAGE APPLICATION NAVIGATION & FOCUSED VIEW SHELL ===== */
+.app-nav{
+  position:sticky;top:8px;z-index:60;backdrop-filter:blur(16px);
+  background:rgba(7,12,22,.92);border:1px solid var(--line);border-radius:14px;
+  padding:8px 12px;margin-bottom:16px;box-shadow:0 12px 30px rgba(0,0,0,.44);
+}
+.app-nav-bar{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.app-brand{
+  display:inline-flex;align-items:center;gap:8px;text-decoration:none;color:var(--txt);
+  font-weight:800;font-size:14.5px;letter-spacing:.2px;white-space:nowrap;flex:none;
+}
+.app-nav-links{display:flex;align-items:center;gap:4px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.app-nav-links::-webkit-scrollbar{display:none}
+.app-nav-item{
+  text-decoration:none;font-size:12px;font-weight:700;color:var(--muted);
+  padding:6px 11px;border-radius:10px;border:1px solid transparent;white-space:nowrap;
+  transition:background .15s ease,color .15s ease,border-color .15s ease;
+}
+.app-nav-item:hover{color:var(--txt);background:rgba(0,234,255,.08);border-color:rgba(0,234,255,.2)}
+.app-nav-item:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+.app-nav-item.act{
+  color:#e8fcff;background:linear-gradient(135deg,rgba(0,234,255,.2),rgba(155,123,255,.16));
+  border-color:rgba(0,234,255,.45);box-shadow:0 0 14px rgba(0,234,255,.14);
+}
+.app-nav-mobile-ctl{display:none;align-items:center;gap:6px;flex:none}
+
+.page-view{display:none;margin-top:4px;animation:pageIn .18s ease}
+.page-view.page-active{display:block}
+@keyframes pageIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+
+/* Page 1: Device Information Dashboard */
+.dev-status-strip{margin-bottom:12px;padding:11px 14px}
+.dev-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.dev-val{font-size:15px;font-weight:800;color:var(--txt);margin:4px 0 2px;word-break:break-word}
+
+/* Page 6: Remaining Features Focused Sidebar + Stage */
+.rf-layout{display:grid;grid-template-columns:228px minmax(0,1fr);gap:14px;align-items:start}
+.rf-sidebar{
+  position:sticky;top:72px;background:var(--panel);border:1px solid var(--line);
+  border-radius:14px;padding:10px 8px;display:flex;flex-direction:column;gap:3px;
+  max-height:calc(100vh - 96px);overflow-y:auto;scrollbar-width:thin;
+}
+.rf-group{
+  font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.7px;
+  color:var(--muted);padding:8px 8px 3px;margin-top:2px;
+}
+.rf-group:first-child{margin-top:0;padding-top:2px}
+.rf-btn{
+  width:100%;text-align:left;background:transparent;border:1px solid transparent;
+  color:#bfd7ee;font-size:12px;font-weight:600;padding:6px 9px;border-radius:9px;
+  cursor:pointer;transition:.14s ease;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.rf-btn:hover{background:rgba(0,234,255,.08);color:var(--txt)}
+.rf-btn:focus-visible{outline:2px solid var(--cyan);outline-offset:1px}
+.rf-btn.act{
+  background:rgba(0,234,255,.16);border-color:rgba(0,234,255,.38);color:#ecfcff;font-weight:700;
+}
+.rf-stage{min-width:0}
+.rf-sec{margin:0!important}
+.rf-sec .p23-box,.rf-sec .wevt-box,.rf-sec .life-box,.rf-sec .leg-box,
+.rf-sec .desk-box,.rf-sec .diag-box,.rf-sec .bak-box{margin-top:0!important}
+.rf-stage .p23-rec-wrap.rf-rec-solo{margin-top:0;padding-top:0;border-top:none}
+.rf-mobile-bar{display:none;width:100%}
+.rf-mobile-bar select{width:100%;max-width:100%}
+
+@media (max-width:960px){
+  .dev-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .rf-layout{grid-template-columns:1fr}
+  .rf-sidebar{display:none}
+  .rf-mobile-bar{display:block}
+}
+@media (max-width:860px){
+  .app-nav{top:4px;padding:8px 10px}
+  .app-nav-bar{flex-wrap:wrap}
+  .app-nav-mobile-ctl{display:flex}
+  .app-nav-links{
+    display:none;width:100%;flex-direction:column;align-items:stretch;gap:4px;
+    padding-top:8px;margin-top:8px;border-top:1px solid rgba(255,255,255,.08);
+  }
+  .app-nav.nav-open .app-nav-links{display:flex}
+  .app-nav-item{padding:8px 10px;text-align:left}
+  .app-brand .brand-sub{display:none}
+}
+@media (max-width:520px){
+  .dev-grid{grid-template-columns:1fr}
+}

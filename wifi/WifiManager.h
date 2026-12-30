@@ -93,7 +93,21 @@ public:
   WifiPowerMode powerMode() const { return powerMode_; }
 
   // --- Public Clean Status API (ZERO heap allocations!) ---
-  bool       isOnline() const     { return state_ == WIFI_STATE_CONNECTED && WiFi.status() == WL_CONNECTED && cachedIp_[0] != '\0'; }
+  enum ProvState : uint8_t { PROV_IDLE = 0, PROV_TESTING = 1, PROV_SUCCESS = 2, PROV_FAILED = 3 };
+
+  static const char* provStateName(ProvState s) {
+    switch (s) {
+      case PROV_TESTING: return "TESTING";
+      case PROV_SUCCESS: return "SUCCESS";
+      case PROV_FAILED:  return "FAILED";
+      default:           return "IDLE";
+    }
+  }
+
+  ProvState   provState() const      { return provState_; }
+  const char* provSsid() const       { return provSsid_; }
+  uint8_t     provFailReason() const { return provFailReason_; }
+  bool        isOnline() const       { return state_ == WIFI_STATE_CONNECTED && WiFi.status() == WL_CONNECTED && cachedIp_[0] != '\0'; }
   WifiState  state() const        { return state_; }
   int8_t     rssi() const         { return isOnline() ? cachedRssi_ : 0; }
   uint8_t    signalBars() const   { return isOnline() ? rssiToBars(cachedRssi_) : 0; }
@@ -225,6 +239,50 @@ public:
   }
   bool isOfflineMode() const { return offlineForced_; }
 
+  // Validate-Before-Commit Wi-Fi Provisioning:
+  // Tests candidate credentials strictly in RAM without touching saved NVS networks.
+  // Commits to NVS ONLY after WL_CONNECTED + valid IP is confirmed; wipes password
+  // from RAM on completion or failure and preserves prior saved networks if failed!
+  bool startProvisioningConnect(const char* ssid, const char* pass) {
+    if (powerMode_ == WIFI_PWR_CRITICAL_SHUTDOWN || !ssid || !ssid[0]) return false;
+    size_t slen = strlen(ssid);
+    size_t plen = pass ? strlen(pass) : 0;
+    if (slen == 0 || slen >= SSID_MAX_LEN || plen >= PASS_MAX_LEN) return false;
+
+    memset(provSsid_, 0, sizeof(provSsid_));
+    memset(provPass_, 0, sizeof(provPass_));
+    strncpy(provSsid_, ssid, SSID_MAX_LEN - 1);
+    if (pass && plen > 0) strncpy(provPass_, pass, PASS_MAX_LEN - 1);
+
+    strncpy(connectingSsid_, provSsid_, SSID_MAX_LEN - 1);
+    connectingSsid_[SSID_MAX_LEN - 1] = '\0';
+
+    provState_      = PROV_TESTING;
+    provFailReason_ = 0;
+    provStartMs_    = millis();
+    provApCloseMs_  = 0;
+    connectInFlight_ = false;
+    pendingCandidateMs_ = 0;
+
+    WiFi.setAutoReconnect(false);
+    if (WiFi.status() == WL_CONNECTED) {
+      WiFi.disconnect(false, false);
+      clearCachedLink();
+    }
+    if (portal_.isActive()) {
+      WiFi.mode(WIFI_AP_STA);
+    } else if (WiFi.getMode() != WIFI_STA) {
+      WiFi.mode(WIFI_STA);
+    }
+    WiFi.setSleep(true);
+    WiFi.setMinSecurity(WIFI_AUTH_WPA_WPA2_PSK);
+    WiFi.begin(provSsid_, provPass_);
+    WiFi.setTxPower(WIFI_POWER_8_5dBm);
+    setState(WIFI_STATE_CONNECTING);
+    Serial.printf("[WIFI-PROV] Validating '%s' in RAM (NVS untouched, TX=8.5dBm)...\n", provSsid_);
+    return true;
+  }
+
   // Save new/updated credentials at priority #0 & connect immediately
   void saveAndConnect(const char* ssid, const char* pass) {
     if (!ssid || !ssid[0]) return;
@@ -331,6 +389,11 @@ public:
       j += ",\"bars\":";     j += info.signalBars;
       j += ",\"reason\":";   j += info.lastDisconnectReason;
       j += ",\"reconn\":";   j += info.reconnectCount;
+      j += ",\"apActive\":"; j += (portal_.isActive() ? "true" : "false");
+      j += ",\"apSsid\":\""; j += WifiPortal::AP_SSID;
+      j += "\",\"apIp\":\"192.168.4.1\",\"provState\":\""; j += provStateName(provState_);
+      j += "\",\"provSsid\":\""; appendEscapedJson(j, provSsid_);
+      j += "\",\"provReason\":"; j += provFailReason_;
       j += ",\"saved\":[";
       for (uint8_t i = 0; i < storage_.count(); i++) {
         if (i) j += ',';
@@ -359,8 +422,33 @@ public:
       String p = server.arg("pass");
       s.trim();
       if (s.length() == 0) { server.send(400, "text/plain", "Missing SSID"); return; }
-      saveAndConnect(s.c_str(), p.c_str());
-      server.send(200, "text/plain", "Connecting to " + s + "...");
+      // Validate-Before-Commit: never overwrite saved NVS credentials before proving connection!
+      bool ok = startProvisioningConnect(s.c_str(), p.c_str());
+      server.send(ok ? 200 : 400, "text/plain",
+                  ok ? ("Testing \"" + s + "\" before saving...") : "Invalid SSID or password length");
+    });
+
+    server.on("/api/wifi/provision", HTTP_POST, [this, &server]() {
+      String s = server.arg("ssid");
+      String p = server.arg("pass");
+      s.trim();
+      if (s.length() == 0) { server.send(400, "application/json", "{\"ok\":false,\"err\":\"missing_ssid\"}"); return; }
+      bool ok = startProvisioningConnect(s.c_str(), p.c_str());
+      server.send(ok ? 200 : 400, "application/json",
+                  ok ? "{\"ok\":true,\"provState\":\"TESTING\"}" : "{\"ok\":false,\"err\":\"invalid_params\"}");
+    });
+
+    server.on("/api/wifi/portal", HTTP_POST, [this, &server]() {
+      String op = server.arg("op");
+      if (op == "start") {
+        startPortal(true);
+        server.send(200, "application/json", "{\"ok\":true,\"apActive\":true,\"apSsid\":\"MiniAgent-Setup\",\"apIp\":\"192.168.4.1\"}");
+      } else if (op == "stop") {
+        stopPortal();
+        server.send(200, "application/json", "{\"ok\":true,\"apActive\":false}");
+      } else {
+        server.send(400, "application/json", "{\"ok\":false,\"err\":\"use_start_or_stop\"}");
+      }
     });
 
     server.on("/api/wifi/forget", HTTP_POST, [this, &server]() {
@@ -391,6 +479,46 @@ public:
         setState(WIFI_STATE_RECONNECTING);
         scheduleBackoff(nowMs);
       }
+    }
+
+    // 0b. Deferred SoftAP auto-close after successful provisioning (gives phone 8s to read new IP)
+    if (provApCloseMs_ != 0 && (int32_t)(nowMs - provApCloseMs_) >= 0) {
+      provApCloseMs_ = 0;
+      if (portal_.isActive()) {
+        portalManual_ = false;
+        portal_.stopAP();
+        WiFi.setTxPower(WIFI_POWER_8_5dBm);
+        Serial.println(F("[WIFI-PROV] Setup SoftAP exited cleanly after successful provisioning"));
+      }
+    }
+
+    // 0c. Poll Validate-Before-Commit provisioning attempt (non-blocking, 12s timeout)
+    if (provState_ == PROV_TESTING) {
+      if (WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0)) {
+        onLinkGotIp(millis());
+        return;
+      }
+      uint32_t elapsed = millis() - provStartMs_;
+      bool authFail = (lastDiscReason_ == 2 || lastDiscReason_ == 15 ||
+                       lastDiscReason_ == 202 || lastDiscReason_ == 203 ||
+                       lastDiscReason_ == 204 || lastDiscReason_ == 205);
+      if (elapsed >= 12000UL || (authFail && elapsed >= 3500UL)) {
+        provFailReason_ = lastDiscReason_;
+        provState_      = PROV_FAILED;
+        memset(provPass_, 0, sizeof(provPass_)); // Immediately wipe unverified password from RAM!
+        WiFi.disconnect(false, false);
+        Serial.printf("[WIFI-PROV] Validation FAILED for '%s' (reason=%u) -> NVS preserved!\n",
+                      provSsid_, (unsigned)provFailReason_);
+        if (portal_.isActive()) {
+          setState(WIFI_STATE_AP_PORTAL);
+        } else if (storage_.count() > 0) {
+          // Restore prior working saved network cleanly
+          startPriorityScanAndConnect();
+        } else {
+          setState(WIFI_STATE_FAILED);
+        }
+      }
+      return;
     }
 
     // Refresh cached RSSI gently every 2s while connected (zero-heap!)
@@ -507,7 +635,19 @@ private:
     connectInFlight_  = false;
     clearBackoff();
 
-    if (portal_.isActive()) {
+    // If this connection came from Validate-Before-Commit provisioning, commit to NVS NOW!
+    bool fromProv = (provState_ == PROV_TESTING);
+    if (fromProv) {
+      storage_.upsert(provSsid_, provPass_, true);
+      memset(provPass_, 0, sizeof(provPass_)); // Never keep plaintext password in RAM!
+      provState_      = PROV_SUCCESS;
+      provFailReason_ = 0;
+      Serial.printf("[WIFI-PROV] Validated & committed '%s' to NVS!\n", provSsid_);
+      if (portal_.isActive()) {
+        // Defer SoftAP teardown by 8s so the phone's captive portal receives SUCCESS + new IP!
+        provApCloseMs_ = nowMs + 8000UL;
+      }
+    } else if (portal_.isActive()) {
       portalManual_ = false;
       portal_.stopAP();
     }
@@ -729,6 +869,14 @@ private:
   bool          portalManual_     = false;
   bool          offlineForced_    = false;
   uint32_t      portalProbeMs_    = 0;
+
+  // Validate-Before-Commit provisioning state (RAM-only password wiped immediately!)
+  ProvState     provState_        = PROV_IDLE;
+  char          provSsid_[SSID_MAX_LEN] = {};
+  char          provPass_[PASS_MAX_LEN] = {};
+  uint32_t      provStartMs_      = 0;
+  uint32_t      provApCloseMs_    = 0;
+  uint8_t       provFailReason_   = 0;
 };
 
 } // namespace WifiMod

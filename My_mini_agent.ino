@@ -51,6 +51,7 @@
 #include "highlights/Highlights.h"
 #include "recovery/Recovery.h"
 #include "studio/Studio.h"
+#include "progression_reset.h"
 #include "web_companion.h"
 
 Adafruit_SSD1306           oled(OLED_WIDTH, OLED_HEIGHT, &Wire, -1, 600000UL, 400000UL);
@@ -146,10 +147,15 @@ enum AppState : uint8_t {
   STATE_QUOTES,
   STATE_CLOCK,
   STATE_BACKUP_CONFIRM,
+  STATE_PROGRESSION_RESET_CONFIRM,
   STATE_DIAGNOSTICS,
   STATE_SMART_DESK,
   STATE_CONTRACTS
 };
+
+ProgressionResetMod::ResetConfirmation progResetConfirm;
+uint32_t                               progResetHoldStartMs = 0;
+bool                                   progResetWaitRelease = false;
 
 AppState appState = STATE_PET;
 int8_t   menuSel  = 0;
@@ -841,8 +847,10 @@ void onSecretEventTriggered(CustomMod::SecretEventId id) {
 
 const char* onWebAnimal(uint8_t idx) {
   if (quickSleepMode) setQuickSleep(false);
+  pixelShop.dismissDisplay();
   AnimalMod::AnimalSceneId sc = (AnimalMod::AnimalSceneId)(idx % AnimalMod::ANIMAL_SCENE_COUNT);
   animals.setScene(sc);
+  activeMainAnim = ANIM_ANIMAL;
   if (sc == AnimalMod::ANIMAL_PENGUIN_WINTER) {
     progression.onWinterSceneDiscovered(millis());
   }
@@ -887,8 +895,8 @@ const char* checkWebRemoteAllowed(bool allowDuringGame) {
   if (physicalHeldNow || (lastPhysicalInputMs != 0 && (now - lastPhysicalInputMs) < 1200UL)) {
     return "Device busy: physical input active";
   }
-  if (appState == STATE_BACKUP_CONFIRM) {
-    return "Backup confirmation active: hold G4 or press G5 on device";
+  if (appState == STATE_BACKUP_CONFIRM || appState == STATE_PROGRESSION_RESET_CONFIRM) {
+    return "Confirmation screen active on device";
   }
   bool inGame = (appState == STATE_GAME_PLAY) ||
                 (appState == STATE_GAME_2P_PLAY) ||
@@ -991,15 +999,32 @@ bool isGameplayActiveNow() {
           (appState == STATE_BOSS && boss.inCombat()));
 }
 
-void onSeqOledDim(bool dim) {
+void onWebEmo(uint8_t emo);
+void onWebScene(uint8_t sc);
+
+bool onSeqScene(uint8_t sc) {
+  if (sc < 1 || sc >= SCENE_COUNT) return false;
+  onWebScene(sc);
+  return (appState == STATE_PET && activeMainAnim == ANIM_SCENE && (uint8_t)eyes.getScene() == sc);
+}
+
+bool onSeqEmotion(uint8_t emo) {
+  if (emo >= EMO_COUNT) return false;
+  onWebEmo(emo);
+  return (appState == STATE_PET && activeMainAnim == ANIM_EMOTION && (uint8_t)eyes.getEmotion() == emo);
+}
+
+bool onSeqOledDim(bool dim) {
   settingDimMode = dim;
   if (nvsInitOk) prefs.putBool("dim", dim);
   applyContrast();
+  return true;
 }
 
-void onSeqAutoMood(bool en) {
+bool onSeqAutoMood(bool en) {
   settingAutoMood = en;
   if (nvsInitOk) prefs.putBool("automood", en);
+  return true;
 }
 
 bool onSeqMelodyPreset(uint8_t idx) {
@@ -1041,6 +1066,7 @@ void getWebDeskState(bool& dimOut, bool& autoMoodOut) {
 void onWebEmo(uint8_t emo) {
   if (quickSleepMode) setQuickSleep(false);
   if (emo < EMO_COUNT) {
+    pixelShop.dismissDisplay();
     enterState(STATE_PET);
     activeMainAnim = ANIM_EMOTION;
     eyes.setScene(SCENE_NONE);
@@ -1052,6 +1078,7 @@ void onWebEmo(uint8_t emo) {
 void onWebScene(uint8_t sc) {
   if (quickSleepMode) setQuickSleep(false);
   if (sc >= 1 && sc < SCENE_COUNT) {
+    pixelShop.dismissDisplay();
     enterState(STATE_PET);
     activeMainAnim = ANIM_SCENE;
     eyes.setScene((ActivityScene)sc);
@@ -1563,7 +1590,212 @@ const char* settingsMenuLabel(uint8_t idx) {
     case 4: return "Smart Desk Mode";
     case 5: return "Hardware Diag";
     case 6: return "Reset High Scores";
+    case 7: return "Reset Progress";
     default: return "< Back";
+  }
+}
+
+// Phase 24: Read-only 16-point Fresh Progression Validator + Preserved Config Check
+__attribute__((noinline)) ProgressionResetMod::FreshResetAudit auditFreshProgressionState(bool verbose) {
+  ProgressionResetMod::FreshResetAudit a{};
+  EvolutionMod::EvolutionSnapshot es = evolution.snapshot();
+  LegacyMod::LegacySnapshot       ls = legacy.snapshot();
+  WorldMod::WorldSnapshot         ws = world.snapshot();
+  BossMod::BossSnapshot           bs = boss.snapshot();
+  ArcadeMod::ArcadeSnapshot       as = arcade.snapshot();
+  GhostMod::GhostSnapshot         gs = ghost.snapshot();
+  TimelineMod::TimelineSnapshot   ts = timeline.snapshot();
+  DimensionMod::DimensionSnapshot ds = dimensions.snapshot();
+  ContractMod::ContractSnapshot   cs = contracts.snapshot();
+  ConstellationMod::ConstellationSnapshot ks = constellation.snapshot();
+  HighlightMod::HighlightSummary  hs = highlights.summary();
+  CustomMod::FormSnapshot         fs = custom.formSnapshot();
+
+  bool hsClean = (petCuddles == 0);
+  for (uint8_t i = 0; i < ProgressionResetMod::GAME_HS_COUNT; i++) {
+    int expected = (i == ProgressionResetMod::GAME_REACTION_IDX) ? ProgressionResetMod::REACTION_DEFAULT_MS : 0;
+    if (games.highScore((GameId)i) != expected) hsClean = false;
+  }
+
+  bool checks[16] = {
+    // 0: Evolution (Baby Bot, Lvl 1, XP 0, no ascension/path/milestones)
+    (es.stage == EvolutionMod::EVO_BABY && es.level == 1 && es.totalXp == 0 &&
+     es.ascension == EvolutionMod::ASC_NONE && es.path == EvolutionMod::PATH_NONE &&
+     es.ascMilestones == 0),
+    // 1: Personality (default Playful, zeroed habit memory)
+    (personality.active() == PersonalityMod::PERS_PLAYFUL &&
+     personality.memory().rareCount == 0 && personality.memory().returnCount == 0 &&
+     personality.memory().lastGameId == 0xFF && personality.memory().lastBossId == 0xFF),
+    // 2: Achievements & Daily Missions (0/14 ach, 0/56 tiers, 0/3 msn done)
+    (progression.unlockedCount() == 0 && progression.totalTiersUnlocked() == 0 &&
+     progression.missionsCompletedCount() == 0 && progression.rawData().gamesCompleted == 0),
+    // 3: Bond & Resonance (Lv1 / 0 pts, 0 resonance, 0 synergies)
+    (ls.bondLevel == LegacyMod::BOND_NEW && ls.bondPoints == 0 &&
+     ls.resonanceRank == LegacyMod::RES_NONE && ls.resSources == 0 && ls.synergyCount == 0),
+    // 4: Legacy Story & Museum (0/5 stories, 0/18 exhibits)
+    (ls.storiesUnlocked == 0 && ls.exhibitsUnlocked == 0),
+    // 5: Living World (Cozy Meadow, 0 visited, 0 secrets, 0 events discovered)
+    (ws.currentArea == WorldMod::AREA_COZY_MEADOW && ws.visitedMask == 0 &&
+     ws.discoveryCount == 0 && ws.totalVisits == 0 && ws.totalInteractions == 0 &&
+     ws.eventDiscMask == 0),
+    // 6: Secret Dimensions (all 4 locked, 0 discovered, 0 completed)
+    (ds.discoveredCount == 0 && ds.completedCount == 0 && ds.eligibleMask == 0 && ds.totalPoints == 0),
+    // 7: Memory Timeline & Postcards (0 memories, 0 postcards)
+    (ts.memoryCount == 0 && ts.permanentCount == 0 && ts.postcardCount == 0 && ts.postcardMask == 0),
+    // 8: Boss Battles (0/3 cleared, 0 wins, 0 attempts)
+    (bs.clearedCount == 0 && bs.totalWins == 0 && bs.totalAttempts == 0 && !bs.endingUnlocked),
+    // 9: Arcade Championships, Modifiers & Secret Vault (all zero/locked)
+    (as.cupsCompleted == 0 && as.bestScore3R == 0 && as.bestScore5R == 0 &&
+     !as.secretUnlocked && as.selectedMod == ArcadeMod::MOD_NONE),
+    // 10: High Scores & Cuddles ("mini_agent" selective progression keys)
+    hsClean,
+    // 11: Ghost Rival (0 ghosts, 0 wins/runs)
+    (gs.recordsSet == 0 && gs.totalGhostWins == 0 && gs.totalGhostRuns == 0),
+    // 12: Arcade Challenge Contracts (0 done, 0 master, fresh active board)
+    (cs.totalCompleted == 0 && cs.masterCleared == 0 && cs.activeCount == ContractMod::CONTRACT_SLOTS),
+    // 13: Constellation (0 stars unlocked, 0 branches, starting root node only)
+    (ks.unlockedCount == 0 && ks.unlockedMask == 0 && ks.choiceAction == 0 &&
+     ks.choiceSpirit == 0 && !ks.polarisActive),
+    // 14: Customization & Alternate Forms (default appearance, Classic Form only)
+    (custom.theme() == CustomMod::THEME_CLASSIC && custom.accessory() == CustomMod::ACC_NONE &&
+     custom.eyeStyle() == CustomMod::EYE_CLASSIC && fs.activeForm == CustomMod::FORM_STANDARD &&
+     fs.unlockedMask == 0x01U && !fs.rareAccVariant && fs.switchCount == 0),
+    // 15: Highlight Replay (0 highlights)
+    (hs.count == 0 && hs.readyCount == 0 && hs.pinnedCount == 0)
+  };
+
+  for (uint8_t i = 0; i < 16; i++) {
+    if (checks[i]) {
+      a.passedMask |= (uint16_t)(1U << i);
+      a.passedCount++;
+    }
+  }
+
+  // Verify preserved device/config/creative studio systems remain intact
+  bool wifiSavedOk = (wifiMgr.savedCount() > 0);
+  bool fsOk        = studioFsOk;
+  a.preservedOk    = nvsInitOk && wifiSavedOk && fsOk;
+  a.allOk          = (a.passedCount == 16) && a.preservedOk;
+
+  if (verbose) {
+    Serial.printf("[RESET-AUDIT] fresh=%u/16 (mask=0x%04X) preserved=%s (nvs=%d wifiSaved=%u fs=%d px=%u mus=%u mail=%u cal=%u seq=%u) ALL=%s\n",
+                  (unsigned)a.passedCount, (unsigned)a.passedMask,
+                  a.preservedOk ? "OK" : "WARN",
+                  nvsInitOk ? 1 : 0, (unsigned)wifiMgr.savedCount(), fsOk ? 1 : 0,
+                  (unsigned)pixelShop.usedSlotCount(), (unsigned)musicStudio.customCount(),
+                  (unsigned)mailCal.mailCount(), (unsigned)mailCal.calCount(),
+                  (unsigned)deskSeq.usedCount(),
+                  a.allOk ? "PASS" : "CHECK");
+  }
+  return a;
+}
+
+// Phase 24: Confirmed, Interruption-Safe, Repeatable Fresh Progression Reset
+// Resets ONLY player-earned progression; NEVER touches Wi-Fi, BLE, device settings,
+// diagnostics, recovery, backup snapshots, or LittleFS creative studio files!
+__attribute__((noinline)) bool executeFreshProgressionReset(uint32_t nowMs) {
+  Serial.println(F("[RESET-PROG] Executing confirmed Fresh Progression Reset..."));
+
+  // 1. Write schema-valid virgin progression records to all 16 progression NVS targets
+  uint8_t written = ProgressionResetMod::writeFreshProgressionToNvs(prefs, nvsInitOk);
+
+  // 2. Reload all in-memory progression state cleanly in exact dependency order
+  petCuddles = 0;
+  games.resetHighScores();
+
+  evolution.begin();
+  personality.begin();
+  personality.setEvolutionContext((uint8_t)evolution.stage(), evolution.level());
+  eyes.setEmotion(personality.profile().defaultHomeEmotion);
+
+  progression.begin(&evolution, &personality);
+  boss.begin(&sound, &evolution, &personality, &progression);
+  world.begin(&sound, &evolution, &personality, &progression, &boss);
+  arcade.begin(&sound, &evolution, &personality, &progression, &boss, &world);
+  ghost.begin(&personality);
+
+  // Zero cached signals before reloading customization & forms so unlock locks apply cleanly
+  custom.setIdentitySignals(0, 0, 0, 0, 0);
+  custom.setFormSignals(false, 0, 0, 0, 0, 0, 0);
+  custom.begin(&evolution, &personality);
+
+  timeline.begin();
+  highlights.begin();
+
+  legacy.begin(&evolution, &personality, &progression, &boss, &world, &arcade);
+  legacy.setGhost(&ghost);
+
+  {
+    DimensionMod::DimensionModule::Refs dimRefs;
+    dimRefs.evo      = &evolution;
+    dimRefs.legacy   = &legacy;
+    dimRefs.world    = &world;
+    dimRefs.prog     = &progression;
+    dimRefs.boss     = &boss;
+    dimRefs.arcade   = &arcade;
+    dimRefs.timeline = &timeline;
+    dimRefs.sfx      = &sound;
+    dimensions.begin(dimRefs);
+  }
+  contracts.begin(&evolution, &timeline, &sound);
+  {
+    ConstellationMod::ConstellationModule::Refs cRefs;
+    cRefs.evo       = &evolution;
+    cRefs.legacy    = &legacy;
+    cRefs.prog      = &progression;
+    cRefs.boss      = &boss;
+    cRefs.arcade    = &arcade;
+    cRefs.world     = &world;
+    cRefs.dims      = &dimensions;
+    cRefs.custom    = &custom;
+    cRefs.timeline  = &timeline;
+    cRefs.contracts = &contracts;
+    cRefs.sfx       = &sound;
+    constellation.begin(cRefs);
+  }
+
+  // Persist freshly seeded daily missions & fresh 3-slot contract board immediately (reboot-safe!)
+  flushAllModules(nowMs);
+
+  // 3. Validate every progression subsystem + preserved config/Wi-Fi/LittleFS
+  ProgressionResetMod::FreshResetAudit audit = auditFreshProgressionState(true);
+  bool ok = (written == ProgressionResetMod::RESET_TARGET_COUNT) && audit.allOk;
+
+  activeMainAnim = ANIM_EMOTION;
+  eyes.setScene(SCENE_NONE);
+  eyes.setEmotion(EMO_HAPPY);
+  personality.setCaption("Fresh Start!", nowMs, 3000UL);
+  sound.play(ok ? SFX_WIN : SFX_SAD);
+
+  Serial.printf("[RESET-PROG] %s written=%u/%u fresh=%u/16 preserved=%s\n",
+                ok ? "CONFIRMED" : "INCOMPLETE",
+                (unsigned)written, (unsigned)ProgressionResetMod::RESET_TARGET_COUNT,
+                (unsigned)audit.passedCount, audit.preservedOk ? "OK" : "WARN");
+  return ok;
+}
+
+__attribute__((noinline)) void handleResetProgSerialCmd(const String& cmd) {
+  String arg = (cmd.length() > 10) ? cmd.substring(10) : "verify";
+  arg.trim();
+  uint32_t now = millis();
+  if (arg == "stage") {
+    uint32_t tok = progResetConfirm.stage(now, esp_random());
+    Serial.printf("[RESET-PROG] STAGED token=%lu (30s TTL) - run 'resetprog confirm %lu' to reset player progression\n",
+                  (unsigned long)tok, (unsigned long)tok);
+  } else if (arg == "cancel") {
+    progResetConfirm.cancel();
+    if (appState == STATE_PROGRESSION_RESET_CONFIRM) enterState(STATE_SETTINGS_MENU, 7);
+    Serial.println(F("[RESET-PROG] CANCELLED"));
+  } else if (arg.startsWith("confirm ")) {
+    String tokStr = arg.substring(8); tokStr.trim();
+    uint32_t tok = (uint32_t)tokStr.toInt();
+    if (!progResetConfirm.validateAndConsume(tok, now)) {
+      Serial.println(F("[RESET-PROG] REJECTED: invalid or expired confirmation token"));
+    } else {
+      executeFreshProgressionReset(now);
+    }
+  } else {
+    auditFreshProgressionState(true);
   }
 }
 
@@ -1579,7 +1811,9 @@ LifeMod::LifeContext buildLifeContext(uint32_t nowMs) {
   c.inPetHome       = (appState == STATE_PET);
   c.userInputActive = physicalHeldNow || (lastPhysicalInputMs != 0 && (uint32_t)(nowMs - lastPhysicalInputMs) < 1500UL);
   c.inGameOrBoss    = (appState == STATE_GAME_PLAY) || (appState == STATE_GAME_2P_PLAY) ||
-                      (appState == STATE_BOSS && boss.inCombat()) || (appState == STATE_BACKUP_CONFIRM);
+                      (appState == STATE_BOSS && boss.inCombat()) ||
+                      (appState == STATE_BACKUP_CONFIRM) ||
+                      (appState == STATE_PROGRESSION_RESET_CONFIRM);
   c.screenLocked    = settingLocked;
   c.quickSleep      = quickSleepMode;
   c.secretActive    = custom.isSecretActive();
@@ -1808,6 +2042,56 @@ __attribute__((noinline)) void runStudioSelftest() {
                 allOk ? "ALL_PASS" : "FAIL");
 }
 
+struct ActiveCalReminder {
+  bool     active  = false;
+  uint32_t eventId = 0;
+  uint32_t startMs = 0;
+  uint8_t  hour    = 255;
+  uint8_t  minute  = 0;
+  char     title[StudioMod::CAL_TITLE_MAX] = {};
+};
+ActiveCalReminder activeCalRem;
+
+static void drawCalReminderCard(Adafruit_SSD1306& d, uint32_t nowMs) {
+  const ActiveCalReminder& r = activeCalRem;
+  d.fillRect(4, 11, 120, 44, SSD1306_BLACK);
+  d.drawRect(4, 11, 120, 44, SSD1306_WHITE);
+  d.fillRect(5, 12, 118, 10, SSD1306_WHITE);
+  d.setTextSize(1);
+  d.setTextColor(SSD1306_BLACK);
+  d.setCursor(8, 13);
+  if (r.hour <= 23) {
+    d.printf("REMINDER %02u:%02u", (unsigned)r.hour, (unsigned)r.minute);
+  } else {
+    d.print(F("CALENDAR REMINDER"));
+  }
+  d.setTextColor(SSD1306_WHITE);
+  d.setCursor(8, 26);
+  char line[20];
+  strncpy(line, r.title, 19); line[19] = '\0';
+  d.print(line);
+  if (((nowMs / 400UL) & 1U) == 0U) {
+    d.setCursor(8, 42);
+    d.print(F("TAP / BTN: DISMISS"));
+  }
+}
+
+static void triggerCalReminderAlert(const StudioMod::CalendarEvent& ev, uint32_t nowMs) {
+  activeCalRem.active  = true;
+  activeCalRem.eventId = ev.id;
+  activeCalRem.startMs = nowMs;
+  activeCalRem.hour    = ev.hour;
+  activeCalRem.minute  = ev.minute;
+  memset(activeCalRem.title, 0, sizeof(activeCalRem.title));
+  strncpy(activeCalRem.title, ev.title, StudioMod::CAL_TITLE_MAX - 1);
+  if (!sound.isMuted() && !sound.isActive()) {
+    sound.play(SFX_HAPPY);
+  }
+  Serial.printf("[CAL-REM] Physical alert fired: id=%lu '%s' (%02u:%02u) muted=%d\n",
+                (unsigned long)ev.id, activeCalRem.title,
+                (unsigned)ev.hour, (unsigned)ev.minute, sound.isMuted() ? 1 : 0);
+}
+
 __attribute__((noinline)) void handleStudioSerialCmd(const String& cmd) {
   String arg = (cmd.length() > 7) ? cmd.substring(7) : "status";
   arg.trim(); arg.toLowerCase();
@@ -1884,6 +2168,38 @@ __attribute__((noinline)) void handleStudioSerialCmd(const String& cmd) {
     Serial.printf("[ST-PAIR] credSafe=%d badRej=%d paired=%d(sid=%lu) replayRej=%d jsonLen=%d trunc=%s\n%s\n",
                   noCred, badRej, okPair, (unsigned long)sid, repRej,
                   len, (len < 0 || (size_t)len >= sizeof(buf)) ? "YES" : "NO", buf);
+  } else if (arg == "calremtest") {
+    uint32_t cid = 0;
+    bool added = mailCal.addEvent(2025, 1, 1, "DeskBuddy Bell", "Phase 25 Test", true, &cid, 0, 0);
+    mailCal.service(now + 6000UL);
+    StudioMod::CalendarEvent remEv{};
+    bool fired1 = mailCal.pollNextPhysicalReminder(remEv);
+    if (fired1) triggerCalReminderAlert(remEv, now);
+    bool fired2 = mailCal.pollNextPhysicalReminder(remEv);
+    if (cid > 0) mailCal.deleteEvent(cid);
+    Serial.printf("[ST-CALREM] add=%d(id=%lu) clkOk=%d fired1=%d dupBlocked=%d active=%d\n",
+                  added, (unsigned long)cid, mailCal.isClockReliable() ? 1 : 0,
+                  fired1 ? 1 : 0, (!fired2) ? 1 : 0, activeCalRem.active ? 1 : 0);
+  } else if (arg == "mailrwtest") {
+    uint32_t mid = 0;
+    bool add = mailCal.addMessage("QA", "Phase25 Unread Test", 0, now, &mid);
+    uint8_t u0 = mailCal.unreadCount();
+    bool r1  = (mid > 0) && mailCal.setReadState(mid, true, true);
+    uint8_t u1 = mailCal.unreadCount();
+    bool r2  = (mid > 0) && mailCal.setReadState(mid, false, false);
+    uint8_t u2 = mailCal.unreadCount();
+    bool del = (mid > 0) && mailCal.deleteMessage(mid);
+    Serial.printf("[ST-MAILRW] add=%d(id=%lu) u0=%u read=%d(u1=%u) unread=%d(u2=%u) del=%d\n",
+                  add, (unsigned long)mid, (unsigned)u0, r1, (unsigned)u1, r2, (unsigned)u2, del);
+  } else if (arg.startsWith("seqrun ")) {
+    uint8_t sl = (uint8_t)arg.substring(7).toInt();
+    const char* why = nullptr;
+    auto st = deskSeq.executeSlot(sl, &why);
+    const auto& rep = deskSeq.lastReport();
+    Serial.printf("[ST-SEQRUN] slot=%u st=%s done=%u/%u failStep=%u why=%s\n",
+                  (unsigned)sl, StudioMod::seqExecStatusName(st),
+                  (unsigned)rep.stepsDone, (unsigned)rep.stepsTotal, (unsigned)rep.failedStep,
+                  (why && why[0]) ? why : "none");
   } else if (arg == "seqtest") {
     StudioMod::DeskSequence good{};
     strncpy(good.name, "FocusStart", StudioMod::SEQ_NAME_MAX - 1);
@@ -2589,6 +2905,12 @@ void processSerialLine(const String& cmd) {
     } else if (arg == "ap") {
       if (wifiMgr.isPortalOpen()) wifiMgr.stopPortal();
       else                        wifiMgr.startPortal(true);
+    } else if (arg == "provfail") {
+      uint8_t beforeCnt = wifiMgr.savedCount();
+      const char* before0 = (beforeCnt > 0 && wifiMgr.savedSlot(0)) ? wifiMgr.savedSlot(0)->ssid : "";
+      bool started = wifiMgr.startProvisioningConnect("__ProvFailTest__", "wrongpass12345");
+      Serial.printf("[WIFI-PROV-TEST] started=%d savedBefore=%u slot0='%s'\n",
+                    started ? 1 : 0, (unsigned)beforeCnt, before0);
     } else if (arg == "ble") {
       Serial.printf("[NET-BLE] %s ('%s')\n", music.isConnected() ? "CONNECTED" : "ADVERTISING", BLE_DEVICE_NAME);
     } else {
@@ -3594,6 +3916,10 @@ void processSerialLine(const String& cmd) {
     }
     return;
   }
+  if (cmd == "resetprog" || cmd.startsWith("resetprog ")) {
+    handleResetProgSerialCmd(cmd);
+    return;
+  }
   if (cmd == "backup" || cmd.startsWith("backup ")) {
     String arg = (cmd.length() > 7) ? cmd.substring(7) : "status";
     arg.trim(); arg.toLowerCase();
@@ -3697,6 +4023,19 @@ void updatePetMode(const TouchEvents& ev, const ButtonEvents& btn, float dt, uin
     uint32_t tok = recovery.stageOperation(RecoveryMod::ROP_RESTART_NORMAL, nowMs);
     recovery.confirmOperation(tok, nowMs, applySafeDefaultConfigOnly);
     return;
+  }
+
+  // Phase 25: Calendar physical reminder alert (dismisses on tap/btn or after 10s, non-blocking)
+  if (activeCalRem.active) {
+    if (ev.tap || btn.shortPress || (nowMs - activeCalRem.startMs) >= 10000UL) {
+      activeCalRem.active = false;
+      if (ev.tap || btn.shortPress) { sound.play(SFX_MENU_TICK); return; }
+    }
+  } else if (!recovery.isSafeMode() && !physicalHeldNow && !isGameplayActiveNow() && !pixelShop.isDisplaying()) {
+    StudioMod::CalendarEvent remEv{};
+    if (mailCal.pollNextPhysicalReminder(remEv)) {
+      triggerCalReminderAlert(remEv, nowMs);
+    }
   }
 
   // GPIO5 short press on Home Screen -> opens existing Media Control screen!
@@ -3853,6 +4192,9 @@ void updatePetMode(const TouchEvents& ev, const ButtonEvents& btn, float dt, uin
   drawTopRightStatusIcons(oled, wifiMgr.state(), music.isConnected(), nowMs);
   BatteryMod::BatteryUi::drawLowOverlayIfNeeded(oled, battery.telemetry(), nowMs);
   drawConnectivityToastIfActive(oled, nowMs);
+  if (activeCalRem.active) {
+    drawCalReminderCard(oled, nowMs);
+  }
   if (!progression.hasActiveToast(nowMs)) {
     personality.drawCaptionIfActive(oled, nowMs);
   }
@@ -3939,8 +4281,8 @@ void setup() {
     StudioMod::DeskSequenceModule::Hooks sHooks;
     sHooks.checkRemoteAllowed = checkWebRemoteAllowed;
     sHooks.onDeskProfile      = onWebDeskProfile;
-    sHooks.onScene            = onWebScene;
-    sHooks.onEmotion          = onWebEmo;
+    sHooks.onScene            = onSeqScene;
+    sHooks.onEmotion          = onSeqEmotion;
     sHooks.onOledDim          = onSeqOledDim;
     sHooks.onAutoMood         = onSeqAutoMood;
     sHooks.onMelodyPreset     = onSeqMelodyPreset;
@@ -4632,7 +4974,7 @@ void loop() {
       break;
 
     case STATE_SETTINGS_MENU: {
-      const uint8_t cnt = 8;
+      const uint8_t cnt = 9;
       if (ev.exitHold || btn.shortPress) { sound.play(SFX_MENU_BACK); enterState(STATE_MAIN_MENU, 17); break; }
       if (ev.tap)      { menuSel = (menuSel + 1) % cnt; sound.play(SFX_MENU_TICK); }
       if (ev.selectHold) {
@@ -4665,6 +5007,12 @@ void loop() {
         } else if (menuSel == 6) {
           games.resetHighScores();
           sound.play(SFX_WIN);
+        } else if (menuSel == 7) {
+          progResetHoldStartMs = 0;
+          progResetWaitRelease = true; // Require release after menu select before deliberate 1.2s hold!
+          sound.play(SFX_SURPRISED);
+          enterState(STATE_PROGRESSION_RESET_CONFIRM);
+          break;
         } else {
           sound.play(SFX_MENU_BACK);
           enterState(STATE_MAIN_MENU, 17);
@@ -4672,6 +5020,43 @@ void loop() {
         }
       }
       drawListMenu("SETTINGS", cnt, ev, settingsMenuLabel);
+      break;
+    }
+
+    case STATE_PROGRESSION_RESET_CONFIRM: {
+      if (btn.shortPress) {
+        progResetHoldStartMs = 0;
+        sound.play(SFX_MENU_BACK);
+        enterState(STATE_SETTINGS_MENU, 7);
+        break;
+      }
+      uint32_t heldMs = 0;
+      if (progResetWaitRelease) {
+        if (!ev.down) progResetWaitRelease = false;
+      } else if (ev.down) {
+        if (progResetHoldStartMs == 0) progResetHoldStartMs = nowMs;
+        heldMs = nowMs - progResetHoldStartMs;
+        if (heldMs >= ProgressionResetMod::PHYSICAL_HOLD_MS) {
+          progResetHoldStartMs = 0;
+          executeFreshProgressionReset(nowMs);
+          enterState(STATE_PET);
+          break;
+        }
+      } else {
+        progResetHoldStartMs = 0;
+      }
+      oled.clearDisplay();
+      oled.setTextSize(1);
+      oled.setTextColor(SSD1306_WHITE);
+      oled.setCursor(16, 4);  oled.print(F("RESET PROGRESS?"));
+      oled.drawFastHLine(0, 14, 128, SSD1306_WHITE);
+      oled.setCursor(4, 19);  oled.print(F("Clears XP/Badges/Recs"));
+      oled.setCursor(4, 29);  oled.print(F("Keeps WiFi/Cfg/Studio"));
+      oled.setCursor(4, 41);  oled.print(F("HOLD G4=YES  G5=NO"));
+      oled.drawRect(8, 52, 112, 8, SSD1306_WHITE);
+      uint8_t fillW = (uint8_t)min<uint32_t>(108UL, (heldMs * 108UL) / ProgressionResetMod::PHYSICAL_HOLD_MS);
+      if (fillW > 0) oled.fillRect(10, 54, fillW, 4, SSD1306_WHITE);
+      oled.display();
       break;
     }
 

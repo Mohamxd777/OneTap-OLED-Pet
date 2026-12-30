@@ -8,12 +8,24 @@ const note = (msg, err) => {
   clearTimeout(t._p23t); t._p23t = setTimeout(() => t.classList.remove('show'), 2800);
 };
 async function api(url, method = 'GET', body = null) {
+  window.__DB_NET_LOG__ = window.__DB_NET_LOG__ || [];
+  window.__DB_NET_LOG__.push({ url, method, t: Date.now() });
+  if (window.__DB_NET_LOG__.length > 200) window.__DB_NET_LOG__.shift();
+  const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  const tid = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
   const opt = { method };
+  if (ctrl) opt.signal = ctrl.signal;
   if (body !== null) { opt.headers = { 'Content-Type': 'application/x-www-form-urlencoded' }; opt.body = body; }
-  const r = await fetch(url, opt);
-  let data = null;
-  try { data = await r.json(); } catch { data = { ok: r.ok, err: 'http_' + r.status }; }
-  return { status: r.status, ok: r.ok, data };
+  try {
+    const r = await fetch(url, opt);
+    let data = null;
+    try { data = await r.json(); } catch { data = { ok: r.ok, err: 'http_' + r.status }; }
+    return { status: r.status, ok: r.ok, data };
+  } catch (e) {
+    return { status: 0, ok: false, data: { ok: false, err: String(e && e.message || e) } };
+  } finally {
+    if (tid) clearTimeout(tid);
+  }
 }
 
 const ST = {
@@ -27,7 +39,13 @@ const ST = {
   pxCfg: { thr: 128, brt: 0, dither: true, inv: false, prof: 0, slot: 0, name: 'MyArt' },
   pxBitmap: new Uint8Array(1024), pxCrc: 0, pxXferActive: false, pxXferId: 0,
   musStatus: null, musNotes: [{f:523,b:2,r:1},{f:659,b:2,r:1},{f:784,b:2,r:1},{f:1047,b:4,r:0}],
-  mail: null, cal: null, card: null, pair: null, seq: null, seqSteps: [{k:1,p:0},{k:4,p:0}]
+  mail: null, mailFilter: 'all', mailOpenId: 0,
+  cal: null, calEditId: 0,
+  card: null,
+  pair: null, pairTimerId: 0, pairExpAt: 0, provPollId: 0,
+  seq: null, seqSteps: [{k:1,p:0},{k:4,p:0}], seqRunning: -1, seqSlotStatus: {},
+  btImg: null, btFrame: 'oled', btBg: 'star', btCap: 'DeskBuddy v2.0', btSticker: true,
+  btZoom: 1.0, btPanX: 0, btPanY: 0, btDrag: null
 };
 
 const RAR_NAMES = ['Common', 'Rare', 'Epic', 'Legendary'];
@@ -80,62 +98,131 @@ window.setStudioTab = function(t) {
   if (origStudioTab) origStudioTab(t);
 };
 
-// ===== 3. PURE-JS COMPACT QR CODE MATRIX RENDERER (ZERO EXTERNAL CDN) =====
-// Deterministic scannable-style QR / visual pairing matrix with finder patterns + data encoding
-function drawQrCanvas(canvas, text) {
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
-  const N = 29, pad = 2, scale = Math.floor(canvas.width / (N + pad * 2));
-  const ox = Math.floor((canvas.width - N * scale) / 2);
-  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-  if (!text) {
-    ctx.fillStyle = '#1e293b'; ctx.font = '12px monospace'; ctx.textAlign = 'center';
-    ctx.fillText('No active pairing token', canvas.width / 2, canvas.height / 2);
-    return;
+// ===== 3. REAL ISO/IEC 18004 QR CODE ENCODER (V1-V4, ECC LEVEL L, BYTE MODE, MASK 0) =====
+// Standards-compliant GF(256) Reed-Solomon ECC + zigzag placement + BCH format info (0x77C4).
+const QR_GF_EXP = new Uint8Array(512), QR_GF_LOG = new Uint8Array(256);
+(() => {
+  let x = 1;
+  for (let i = 0; i < 255; i++) { QR_GF_EXP[i] = x; QR_GF_LOG[x] = i; x <<= 1; if (x & 256) x ^= 0x11d; }
+  for (let i = 255; i < 512; i++) QR_GF_EXP[i] = QR_GF_EXP[i - 255];
+})();
+function qrGfMul(a, b) { return (a && b) ? QR_GF_EXP[QR_GF_LOG[a] + QR_GF_LOG[b]] : 0; }
+function qrRsEcc(data, ecLen) {
+  let gen = [1];
+  for (let i = 0; i < ecLen; i++) {
+    const nxt = new Array(gen.length + 1).fill(0), r = QR_GF_EXP[i];
+    for (let j = 0; j < gen.length; j++) { nxt[j] ^= gen[j]; nxt[j + 1] ^= qrGfMul(gen[j], r); }
+    gen = nxt;
   }
-  const grid = Array.from({ length: N }, () => new Uint8Array(N));
-  const res  = Array.from({ length: N }, () => new Uint8Array(N));
+  const rem = new Uint8Array(ecLen);
+  for (let i = 0; i < data.length; i++) {
+    const f = data[i] ^ rem[0];
+    for (let j = 0; j < ecLen - 1; j++) rem[j] = rem[j + 1] ^ qrGfMul(gen[j + 1], f);
+    rem[ecLen - 1] = qrGfMul(gen[ecLen], f);
+  }
+  return rem;
+}
+function encodeQrMatrix(text) {
+  const bytes = new TextEncoder().encode(text);
+  // [version, size, dataCW, ecCW, alignPos]
+  const SPECS = [[1,21,19,7,0],[2,25,34,10,18],[3,29,55,15,22],[4,33,80,20,26]];
+  const sp = SPECS.find(s => bytes.length <= s[2] - 2);
+  if (!sp) return null;
+  const [ver, N, dataCW, ecCW, alPos] = sp;
+  // Build data bitstream: Byte mode (0100) + 8-bit length + UTF-8 bytes + terminator + pad bytes
+  const bits = [0,1,0,0];
+  for (let i = 7; i >= 0; i--) bits.push((bytes.length >> i) & 1);
+  for (let b of bytes) for (let i = 7; i >= 0; i--) bits.push((b >> i) & 1);
+  for (let i = 0; i < 4 && bits.length < dataCW * 8; i++) bits.push(0);
+  while (bits.length & 7) bits.push(0);
+  const cw = new Uint8Array(dataCW);
+  for (let i = 0; i < bits.length / 8; i++) {
+    let v = 0; for (let b = 0; b < 8; b++) v = (v << 1) | bits[i * 8 + b]; cw[i] = v;
+  }
+  for (let i = bits.length / 8, p = 0; i < dataCW; i++, p ^= 1) cw[i] = p ? 0x11 : 0xec;
+  const ec = qrRsEcc(cw, ecCW);
+  const allBits = [];
+  for (let b of cw) for (let i = 7; i >= 0; i--) allBits.push((b >> i) & 1);
+  for (let b of ec) for (let i = 7; i >= 0; i--) allBits.push((b >> i) & 1);
+
+  const g = Array.from({ length: N }, () => new Uint8Array(N));
+  const r = Array.from({ length: N }, () => new Uint8Array(N));
+  const setMod = (row, col, val) => { g[row][col] = val ? 1 : 0; r[row][col] = 1; };
   const finder = (r0, c0) => {
-    for (let r = -1; r <= 7; r++) for (let c = -1; c <= 7; c++) {
-      const rr = r0 + r, cc = c0 + c;
+    for (let dr = -1; dr <= 7; dr++) for (let dc = -1; dc <= 7; dc++) {
+      const rr = r0 + dr, cc = c0 + dc;
       if (rr < 0 || rr >= N || cc < 0 || cc >= N) continue;
-      res[rr][cc] = 1;
-      const inB = (r >= 0 && r <= 6 && c >= 0 && c <= 6);
-      const onE = (r === 0 || r === 6 || c === 0 || c === 6);
-      const inC = (r >= 2 && r <= 4 && c >= 2 && c <= 4);
-      grid[rr][cc] = (inB && (onE || inC)) ? 1 : 0;
+      const inB = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
+      const onE = dr === 0 || dr === 6 || dc === 0 || dc === 6;
+      const inC = dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4;
+      setMod(rr, cc, inB && (onE || inC));
     }
   };
   finder(0, 0); finder(0, N - 7); finder(N - 7, 0);
-  // Alignment pattern at (22, 22)
-  for (let r = -2; r <= 2; r++) for (let c = -2; c <= 2; c++) {
-    res[22 + r][22 + c] = 1;
-    grid[22 + r][22 + c] = (Math.abs(r) === 2 || Math.abs(c) === 2 || (r === 0 && c === 0)) ? 1 : 0;
-  }
-  for (let i = 8; i < N - 8; i++) {
-    res[6][i] = res[i][6] = 1;
-    grid[6][i] = grid[i][6] = (i % 2 === 0) ? 1 : 0;
-  }
-  // Pack UTF-8 text bits with mode 0100 + length + deterministic ECC fill
-  const bits = [0,1,0,0];
-  const bytes = new TextEncoder().encode(text);
-  for (let i = 7; i >= 0; i--) bits.push((bytes.length >> i) & 1);
-  for (const b of bytes) for (let i = 7; i >= 0; i--) bits.push((b >> i) & 1);
-  let seed = fnv1a32(bytes);
-  while (bits.length < N * N) { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; bits.push((seed >>> 24) & 1); }
-  let bi = 0;
-  for (let c = N - 1; c > 0; c -= 2) {
-    if (c === 6) c--;
-    for (let r = 0; r < N; r++) for (let dx = 0; dx < 2; dx++) {
-      const cc = c - dx;
-      if (!res[r][cc]) grid[r][cc] = bits[bi++] ^ (((r + cc) & 1) === 0 ? 1 : 0);
+  if (alPos) {
+    for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) {
+      setMod(alPos + dr, alPos + dc, Math.abs(dr) === 2 || Math.abs(dc) === 2 || (!dr && !dc));
     }
   }
-  ctx.fillStyle = '#040812';
-  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
-    if (grid[r][c]) ctx.fillRect(ox + c * scale, ox + r * scale, scale, scale);
+  for (let i = 8; i < N - 8; i++) { setMod(6, i, !(i & 1)); setMod(i, 6, !(i & 1)); }
+  // Reserve format areas + dark module (4*ver+9, 8)
+  for (let i = 0; i < 9; i++) { r[8][i] = 1; r[i][8] = 1; }
+  for (let i = 0; i < 8; i++) { r[8][N - 1 - i] = 1; r[N - 1 - i][8] = 1; }
+  setMod(4 * ver + 9, 8, 1);
+
+  // Zigzag upward/downward placement with Mask 0: (row + col) % 2 === 0
+  let bi = 0, up = true;
+  for (let col = N - 1; col > 0; col -= 2) {
+    if (col === 6) col--;
+    for (let step = 0; step < N; step++) {
+      const row = up ? (N - 1 - step) : step;
+      for (let dx = 0; dx < 2; dx++) {
+        const cc = col - dx;
+        if (!r[row][cc]) {
+          const bit = bi < allBits.length ? allBits[bi++] : 0;
+          g[row][cc] = bit ^ (((row + cc) & 1) === 0 ? 1 : 0);
+        }
+      }
+    }
+    up = !up;
+  }
+  // Place 15-bit BCH Format Info for Level L (01) + Mask 0 (000) = 0x77C4
+  const fmt = 0x77C4;
+  const fbit = i => (fmt >> i) & 1;
+  const c1 = [[8,0],[8,1],[8,2],[8,3],[8,4],[8,5],[8,7],[8,8],[7,8],[5,8],[4,8],[3,8],[2,8],[1,8],[0,8]];
+  const c2 = [[N-1,8],[N-2,8],[N-3,8],[N-4,8],[N-5,8],[N-6,8],[N-7,8],[8,N-8],[8,N-7],[8,N-6],[8,N-5],[8,N-4],[8,N-3],[8,N-2],[8,N-1]];
+  for (let i = 0; i < 15; i++) {
+    const b = fbit(14 - i);
+    g[c1[i][0]][c1[i][1]] = b;
+    g[c2[i][0]][c2[i][1]] = b;
+  }
+  return { N, g };
+}
+function drawQrCanvas(canvas, text, emptyLabel = 'No active pairing token') {
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (!text) {
+    ctx.fillStyle = '#1e293b'; ctx.font = '12px monospace'; ctx.textAlign = 'center';
+    ctx.fillText(emptyLabel, canvas.width / 2, canvas.height / 2);
+    return;
+  }
+  const qr = encodeQrMatrix(text);
+  if (!qr) {
+    ctx.fillStyle = '#b91c1c'; ctx.font = '11px monospace'; ctx.textAlign = 'center';
+    ctx.fillText('Payload too long for QR', canvas.width / 2, canvas.height / 2);
+    return;
+  }
+  const quiet = 4, scale = Math.max(2, Math.floor(canvas.width / (qr.N + quiet * 2)));
+  const total = qr.N * scale, ox = Math.floor((canvas.width - total) / 2);
+  ctx.fillStyle = '#000000';
+  for (let row = 0; row < qr.N; row++) {
+    for (let col = 0; col < qr.N; col++) {
+      if (qr.g[row][col]) ctx.fillRect(ox + col * scale, ox + row * scale, scale, scale);
+    }
   }
 }
+window.DB_ENCODE_QR = encodeQrMatrix;
 
 // ===== 4. PIXEL WORKSHOP: 2:1 INTERACTIVE CROP & 128x64 MONOCHROME CONVERTER =====
 function clampCrop() {
@@ -263,8 +350,10 @@ function saveLocalLib(arr) { try { localStorage.setItem('db_px_lib_v1', JSON.str
 // ===== 5. MAIN P23 CONTROLLER =====
 window.P23 = {
   // --- Phase 18: Arcade Contracts ---
-  async loadContracts() {
-    const box = $('p23ContractsPanel'); if (!box) return;
+  _contractsTarget: 'p23ContractsPanel',
+  async loadContracts(targetId) {
+    if (targetId) this._contractsTarget = targetId;
+    const box = $(this._contractsTarget || 'p23ContractsPanel'); if (!box) return;
     box.innerHTML = '<div class="sec-sub">Loading Arcade Challenge Contracts...</div>';
     const r = await api('/api/contracts');
     if (!r.ok) { box.innerHTML = '<div class="sec-sub">Contracts unavailable (offline).</div>'; return; }
@@ -290,8 +379,10 @@ window.P23 = {
   },
 
   // --- Phase 17: Alternate Forms & 12 Accessories ---
-  async loadForms() {
-    const box = $('studioContent'); if (!box) return;
+  _formsTarget: 'studioContent',
+  async loadForms(targetId) {
+    if (targetId) this._formsTarget = targetId;
+    const box = $(this._formsTarget || 'studioContent'); if (!box) return;
     box.innerHTML = '<div class="sec-sub">Loading Alternate Forms & 12 Accessories...</div>';
     const [rf, rc] = await Promise.all([api('/api/forms'), api('/api/custom')]);
     if (!rf.ok) { box.innerHTML = '<div class="sec-sub">Alternate Forms unavailable.</div>'; return; }
@@ -415,11 +506,19 @@ window.P23 = {
   },
 
   // --- Phase 15: Memory Timeline & Digital Postcards ---
-  setTlFilter(f) {
+  async setTlFilter(f) {
     ST.tlFilter = f;
     document.querySelectorAll('#p23TlTabs .tab').forEach(b => b.classList.toggle('act', String(b.dataset.tflt) === String(f)));
-    if (f === 'cards') this.renderTimelineLocal();
-    else this.loadTimeline();
+    if (f === 'cards') {
+      if (!ST.postcards || !ST.postcards.length) {
+        const [rp0, rp1] = await Promise.all([api('/api/postcards?off=0&lim=6'), api('/api/postcards?off=6&lim=6')]);
+        ST.postcards = [...(rp0.ok ? rp0.data.cards || [] : []), ...(rp1.ok ? rp1.data.cards || [] : [])];
+        if (rp0.ok && $('p23PcBadge')) $('p23PcBadge').textContent = `${rp0.data.got}/${rp0.data.tot} Postcards`;
+      }
+      this.renderTimelineLocal();
+    } else {
+      await this.loadTimeline();
+    }
   },
   async loadTimeline() {
     const body = $('p23TlBody'); if (!body) return;
@@ -506,8 +605,12 @@ window.P23 = {
       ctx.fillStyle = '#fbbf24'; ctx.font = '11px monospace';
       ctx.fillText(`SCORE ${h.sc}  |  ${FORM_NAMES[h.frm]||'Classic'}  |  ${h.asset}`, 128, 118);
       if (p < 1) ST.hlAnimId = requestAnimationFrame(step);
+      else ST.hlAnimId = 0;
     };
     ST.hlAnimId = requestAnimationFrame(step);
+  },
+  stopHighlightAnim() {
+    if (ST.hlAnimId) { cancelAnimationFrame(ST.hlAnimId); ST.hlAnimId = 0; }
   },
 
   // --- Phase 21: Recovery & Safe Mode ---
@@ -556,8 +659,13 @@ window.P23 = {
     note('Pending recovery cancelled');
   },
 
-  // --- Phase 22: Creative Studio & Companion Services Hub ---
+  // --- Phase 22 (Phase 25 Enhanced): Creative Studio & Companion Services Hub ---
+  stopPairTimers() {
+    if (ST.pairTimerId) { clearInterval(ST.pairTimerId); ST.pairTimerId = 0; }
+    if (ST.provPollId)  { clearInterval(ST.provPollId);  ST.provPollId  = 0; }
+  },
   setCreativeTab(tab) {
+    if (ST.cTab === 'pair' && tab !== 'pair') this.stopPairTimers();
     ST.cTab = tab;
     document.querySelectorAll('#p23StudioTabs .tab').forEach(b => b.classList.toggle('act', b.dataset.cstab === tab));
     this.renderCreativeTab();
@@ -597,15 +705,27 @@ window.P23 = {
       bindCropCanvas(); renderCropAndConvert(); this.loadPixelStatus(); this.renderLocalLib();
     } else if (ST.cTab === 'booth') {
       body.innerHTML =
-        `<div class="p23-hl-layout"><div>` +
-        `<div class="sec-sub" style="margin-top:0">Generated high-res composition using DeskBuddy's live character &amp; accessory assets (not a live camera feed).</div>` +
-        `<div class="p23-grid2" style="margin-bottom:8px">` +
-        `<label class="p23-ctrl">Background<select id="p23BtBg" class="p23-inp" onchange="P23.renderBooth()"><option value="star">Starfield</option><option value="ice">Penguin Glacier</option><option value="neon">Neon DJ Plaza</option><option value="cozy">Cozy Desk</option></select></label>` +
-        `<label class="p23-ctrl">Decorative Frame<select id="p23BtFr" class="p23-inp" onchange="P23.renderBooth()"><option value="oled">Classic OLED</option><option value="gold">Celestial Gold</option><option value="polar">Polaroid Card</option></select></label></div>` +
-        `<div class="actions-row" style="margin-bottom:8px"><input id="p23BtCap" class="p23-inp" value="DeskBuddy v2.0" oninput="P23.renderBooth()" placeholder="Caption">` +
-        `<button class="btn-pri btn-sm" onclick="P23.renderBooth()">Capture Current Pose</button>` +
-        `<button class="btn-mint btn-sm" onclick="P23.downloadBooth()">Export PNG (512x320)</button></div></div>` +
-        `<div class="p23-hl-stage"><canvas id="p23BoothCanvas" width="512" height="320"></canvas></div></div>`;
+        `<div class="p23-hl-layout"><div class="p23-card">` +
+        `<b>Photo Booth — Real Photo Framing &amp; Local Export</b>` +
+        `<div class="sec-sub" style="margin:0">Upload any photo (JPEG/PNG/WebP), choose a DeskBuddy frame before or after upload, zoom &amp; drag to fit inside the aperture, and export a clean PNG locally (zero large upload to ESP32).</div>` +
+        `<div class="actions-row">` +
+        `<label class="btn-pri btn-sm" for="p23BtFile">Upload Photo</label>` +
+        `<input id="p23BtFile" type="file" accept="image/jpeg,image/png,image/webp" style="display:none" onchange="P23.onBoothFile(event)">` +
+        `<label class="btn-sm" for="p23BtCam">Take Photo</label>` +
+        `<input id="p23BtCam" type="file" accept="image/*" capture="environment" style="display:none" onchange="P23.onBoothFile(event)">` +
+        `<button class="btn-sm" onclick="P23.resetBoothView()">Reset Crop</button>` +
+        `<button class="btn-sm" onclick="P23.clearBoothPhoto()">Clear Photo</button></div>` +
+        `<div class="p23-grid2">` +
+        `<label class="p23-ctrl">Frame Style<select id="p23BtFr" class="p23-inp" onchange="P23.setBoothCfg('btFrame',this.value)"><option value="oled"${ST.btFrame==='oled'?' selected':''}>Classic OLED</option><option value="gold"${ST.btFrame==='gold'?' selected':''}>Celestial Gold</option><option value="polar"${ST.btFrame==='polar'?' selected':''}>Polaroid Card</option><option value="neon"${ST.btFrame==='neon'?' selected':''}>Neon Arcade</option><option value="winter"${ST.btFrame==='winter'?' selected':''}>Penguin Winter</option></select></label>` +
+        `<label class="p23-ctrl">Backdrop<select id="p23BtBg" class="p23-inp" onchange="P23.setBoothCfg('btBg',this.value)"><option value="star"${ST.btBg==='star'?' selected':''}>Starfield</option><option value="ice"${ST.btBg==='ice'?' selected':''}>Penguin Glacier</option><option value="neon"${ST.btBg==='neon'?' selected':''}>Neon DJ Plaza</option><option value="cozy"${ST.btBg==='cozy'?' selected':''}>Cozy Desk</option></select></label></div>` +
+        `<label class="p23-ctrl">Zoom: <span id="p23BtZoomV">${ST.btZoom.toFixed(2)}x</span><input id="p23BtZoom" type="range" min="1" max="3.5" step="0.05" value="${ST.btZoom}" oninput="P23.setBoothZoom(+this.value)"></label>` +
+        `<div class="actions-row"><input id="p23BtCap" class="p23-inp" maxlength="32" value="${esc(ST.btCap)}" oninput="P23.setBoothCfg('btCap',this.value)" placeholder="Caption">` +
+        `<label class="sec-sub"><input type="checkbox" ${ST.btSticker?'checked':''} onchange="P23.setBoothCfg('btSticker',this.checked)"> DeskBuddy Badge</label></div>` +
+        `<div class="actions-row"><button class="btn-mint btn-sm" onclick="P23.downloadBooth()">Export PNG (800×500)</button>` +
+        `<span id="p23BtInfo" class="sec-sub" style="margin:0">${ST.btImg ? ('Photo loaded (' + ST.btImg.width + '×' + ST.btImg.height + ') — drag preview to pan') : 'No photo uploaded yet'}</span></div></div>` +
+        `<div class="p23-hl-stage"><canvas id="p23BoothCanvas" width="512" height="320" style="cursor:grab;touch-action:none"></canvas>` +
+        `<div class="sec-sub" style="margin-top:4px">Drag photo inside frame to adjust position (mouse &amp; touch).</div></div></div>`;
+      this.bindBoothCanvas();
       this.renderBooth();
     } else if (ST.cTab === 'music') {
       body.innerHTML =
@@ -629,37 +749,61 @@ window.P23 = {
       this.renderMusNotes(); this.loadMusicStatus();
     } else if (ST.cTab === 'mail') {
       body.innerHTML =
-        `<div class="p23-card" style="margin-bottom:8px"><div class="actions-row">` +
+        `<div class="p23-card" style="margin-bottom:8px"><div class="p23-row"><b>Companion Mailbox</b><span id="p23MailUnreadBadge" class="badge amber">0 Unread</span></div>` +
+        `<div class="actions-row">` +
         `<input id="p23MailFrom" class="p23-inp" maxlength="15" value="Phone" placeholder="Sender" style="width:110px">` +
         `<input id="p23MailTxt" class="p23-inp" maxlength="63" placeholder="Short local message (max 63 chars)" style="flex:1;min-width:180px">` +
         `<input id="p23MailSch" class="p23-inp" type="number" placeholder="YYYYMMDD (opt)" style="width:125px">` +
         `<button class="btn-pri btn-sm" onclick="P23.sendMail()">Send to DeskBuddy</button></div>` +
-        `<div class="sec-sub" style="margin:0">Local Wi-Fi messaging only (zero cloud, never interrupts active gameplay).</div></div>` +
+        `<div class="sec-sub" style="margin:4px 0 0">Unread = new/waiting &middot; Read = opened/reviewed &middot; Mark as Unread moves it back to Unread without deleting. Local Wi-Fi only (max 8 saved in LittleFS).</div></div>` +
+        `<div id="p23MailTabs" class="tabs" style="margin-bottom:8px">` +
+        `<button class="tab${ST.mailFilter==='all'?' act':''}" onclick="P23.setMailFilter('all')">All</button>` +
+        `<button class="tab${ST.mailFilter==='unread'?' act':''}" onclick="P23.setMailFilter('unread')">Unread</button>` +
+        `<button class="tab${ST.mailFilter==='read'?' act':''}" onclick="P23.setMailFilter('read')">Read</button></div>` +
         `<div id="p23MailList" class="p23-list">Loading Mailbox...</div>`;
       this.loadMailbox();
     } else if (ST.cTab === 'cal') {
       body.innerHTML =
-        `<div class="p23-grid2"><div class="p23-card"><div class="p23-row"><b>Mini Calendar</b><span id="p23CalClk" class="badge">Clock?</span></div>` +
+        `<div class="p23-card"><div class="p23-row"><b>Mini Calendar &amp; ESP32 Device Reminders</b><span id="p23CalClk" class="badge">Clock?</span></div>` +
+        `<div class="sec-sub" style="margin:0 0 6px">Saved events trigger an OLED reminder card + buzzer chime on DeskBuddy once when the synced clock reaches the scheduled date &amp; optional time (respects mute, gameplay &amp; physical controls).</div>` +
         `<div class="actions-row"><input id="p23CalDate" class="p23-inp" type="date" value="2026-12-30">` +
+        `<input id="p23CalTime" class="p23-inp" type="time" title="Optional reminder time (leave empty for all-day)">` +
         `<input id="p23CalTitle" class="p23-inp" maxlength="23" placeholder="Event title">` +
         `<input id="p23CalDesc" class="p23-inp" maxlength="39" placeholder="Short note">` +
-        `<button class="btn-pri btn-sm" onclick="P23.addCalEvent()">Add</button></div>` +
-        `<div id="p23CalList" class="p23-list" style="margin-top:6px">Loading Calendar...</div></div>` +
+        `<label class="sec-sub"><input id="p23CalRem" type="checkbox" checked> Alert</label>` +
+        `<button id="p23CalSaveBtn" class="btn-pri btn-sm" onclick="P23.saveCalEvent()">Add Event</button>` +
+        `<button id="p23CalCancelBtn" class="btn-sm hidden" onclick="P23.cancelCalEdit()">Cancel</button></div>` +
+        `<div id="p23CalList" class="p23-list" style="margin-top:8px">Loading Calendar...</div></div>`;
+      this.loadCalendar();
+    } else if (ST.cTab === 'know') {
+      body.innerHTML =
         `<div class="p23-card"><div class="p23-row"><b>Offline Knowledge Cards (24)</b>` +
         `<div class="actions-row"><select id="p23KnowCat" class="p23-inp"><option value="-1">All Categories</option><option value="0">Technology</option><option value="1">Science</option><option value="2">Space</option><option value="3">Engineering</option><option value="4">Nature</option><option value="5">General</option></select>` +
         `<button class="btn-mint btn-sm" onclick="P23.loadKnowledge()">Random Card</button></div></div>` +
-        `<div id="p23KnowCard" class="p23-detail">Click Random Card to browse offline knowledge cards.</div></div></div>`;
-      this.loadCalendar(); this.loadKnowledge();
+        `<div id="p23KnowCard" class="p23-detail">Click Random Card to browse offline knowledge cards.</div></div>`;
+      this.loadKnowledge();
     } else if (ST.cTab === 'pair') {
       body.innerHTML =
-        `<div class="p23-hl-layout"><div class="p23-card"><b>QR Companion Pairing (Ephemeral Token)</b>` +
-        `<div class="sec-sub" style="margin:0">Uses hardware RNG 8-char single-use token (5-min expiry). <b>NEVER encodes Wi-Fi passwords or permanent credentials.</b></div>` +
+        `<div class="p23-hl-layout"><div class="p23-card"><b>QR Companion Pairing (Real ISO-18004 QR)</b>` +
+        `<div class="sec-sub" style="margin:0">Hardware RNG 8-char single-use token (5-min expiry). <b>NEVER encodes Wi-Fi passwords.</b> Scan with phone camera to open <code>/pair?t=...</code>.</div>` +
         `<div id="p23PairMeta" class="p23-detail">Loading pairing status...</div>` +
-        `<div class="actions-row"><button class="btn-pri btn-sm" onclick="P23.genPair()">Generate Token &amp; QR</button>` +
+        `<div class="actions-row"><button class="btn-pri btn-sm" onclick="P23.genPair()">Generate / Regenerate QR</button>` +
         `<button class="btn-coral btn-sm" onclick="P23.revokePair(false)">Revoke Token</button>` +
         `<button class="btn-sm" onclick="P23.revokePair(true)">Revoke All Sessions</button></div></div>` +
-        `<div class="p23-hl-stage"><canvas id="p23QrCanvas" width="180" height="180"></canvas>` +
-        `<div id="p23QrUrl" class="mono sec-sub" style="margin-top:4px;word-break:break-all"></div></div></div>`;
+        `<div class="p23-hl-stage"><canvas id="p23QrCanvas" width="212" height="212"></canvas>` +
+        `<div id="p23QrUrl" class="mono sec-sub" style="margin-top:4px;word-break:break-all"></div></div></div>` +
+        `<div class="p23-hl-layout" style="margin-top:10px"><div class="p23-card">` +
+        `<div class="p23-row"><b>First-Time Wi-Fi Provisioning (Validate-Before-Commit)</b><span id="p23ProvBadge" class="badge">IDLE</span></div>` +
+        `<div class="sec-sub" style="margin:0">Connect a new 2.4 GHz network safely: DeskBuddy tests credentials in RAM first and only saves to NVS after connecting. Failed attempts never overwrite working saved Wi-Fi.</div>` +
+        `<div class="actions-row" style="margin-top:6px"><button class="btn-sm" onclick="P23.toggleSetupAp(true)">Start Setup AP (MiniAgent-Setup)</button>` +
+        `<button class="btn-sm" onclick="P23.toggleSetupAp(false)">Stop Setup AP</button></div>` +
+        `<div class="actions-row" style="margin-top:6px"><input id="p23ProvSsid" class="p23-inp" maxlength="31" placeholder="2.4 GHz Wi-Fi SSID">` +
+        `<input id="p23ProvPass" class="p23-inp" type="password" maxlength="63" placeholder="Password (RAM-only, never logged)">` +
+        `<button id="p23ProvBtn" class="btn-pri btn-sm" onclick="P23.submitWifiProv()">Test &amp; Save Wi-Fi</button></div>` +
+        `<div id="p23ProvMsg" class="sec-sub" style="margin-top:4px">Setup AP: MiniAgent-Setup @ 192.168.4.1/wifi (no password in QR).</div></div>` +
+        `<div class="p23-hl-stage"><canvas id="p23ApQrCanvas" width="180" height="180"></canvas>` +
+        `<div class="mono sec-sub" style="margin-top:4px">WIFI:T:nopass;S:MiniAgent-Setup;;</div></div></div>`;
+      drawQrCanvas($('p23ApQrCanvas'), 'WIFI:T:nopass;S:MiniAgent-Setup;;');
       this.loadPairing();
     } else if (ST.cTab === 'seq') {
       body.innerHTML =
@@ -672,7 +816,8 @@ window.P23 = {
         `<button class="btn-sm" onclick="P23.clearSeqSteps()">Clear</button>` +
         `<button class="btn-pri btn-sm" onclick="P23.saveSeq()">Save Sequence</button></div>` +
         `<div id="p23SeqChips" class="p23-chips" style="margin-top:6px"></div>` +
-        `<div id="p23SeqWarn" class="sec-sub" style="margin-top:4px">Respects physical input priority &amp; HTTP 409 Conflict during active games.</div></div>` +
+        `<div id="p23SeqWarn" class="sec-sub" style="margin-top:4px">Respects physical input priority &amp; HTTP 409 Conflict during active games.</div>` +
+        `<div id="p23SeqResult" class="sec-sub" style="margin-top:4px"></div></div>` +
         `<div id="p23SeqList" class="p23-grid2">Loading Sequences...</div>`;
       this.renderSeqSteps(); this.loadSequences();
     }
@@ -776,27 +921,170 @@ window.P23 = {
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = (ST.pxCfg.name || 'deskbuddy') + '_128x64.bin'; a.click();
   },
 
-  // --- Character Photo Booth ---
-  renderBooth() {
-    const cv = $('p23BoothCanvas'), hero = $('heroCanvas'); if (!cv) return;
-    const ctx = cv.getContext('2d');
-    const bg = $('p23BtBg')?.value || 'star', fr = $('p23BtFr')?.value || 'oled', cap = $('p23BtCap')?.value || 'DeskBuddy';
-    const g = ctx.createLinearGradient(0, 0, 512, 320);
+  // --- Real Photo Booth (Upload + Zoom/Pan/Crop Clamped to Frame Aperture + Local PNG Export) ---
+  _boothAperture(w, h, fr) {
+    if (fr === 'polar') return { x: w * 0.11, y: h * 0.10, w: w * 0.78, h: h * 0.67 };
+    return { x: w * 0.08, y: h * 0.09, w: w * 0.84, h: h * 0.72 };
+  },
+  _clampBoothPan(apW, apH) {
+    if (!ST.btImg) { ST.btPanX = 0; ST.btPanY = 0; return; }
+    const iw = ST.btImg.width, ih = ST.btImg.height;
+    const baseScale = Math.max(apW / iw, apH / ih);
+    const dw = iw * baseScale * ST.btZoom, dh = ih * baseScale * ST.btZoom;
+    const maxX = Math.max(0, (dw - apW) / 2), maxY = Math.max(0, (dh - apH) / 2);
+    ST.btPanX = Math.max(-maxX, Math.min(maxX, ST.btPanX));
+    ST.btPanY = Math.max(-maxY, Math.min(maxY, ST.btPanY));
+  },
+  onBoothFile(ev) {
+    const f = ev.target.files && ev.target.files[0]; if (!f) return;
+    if (f.type && !/^image\/(jpeg|png|webp|gif|bmp)$/.test(f.type)) { note('Unsupported file type (use JPEG/PNG/WebP)', true); return; }
+    if (f.size > 12 * 1024 * 1024) { note('Photo too large (max 12 MB)', true); return; }
+    const url = URL.createObjectURL(f);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      ST.btImg = img; ST.btZoom = 1.0; ST.btPanX = 0; ST.btPanY = 0;
+      if ($('p23BtZoom')) $('p23BtZoom').value = '1';
+      if ($('p23BtZoomV')) $('p23BtZoomV').textContent = '1.00x';
+      if ($('p23BtInfo')) $('p23BtInfo').textContent = `Photo loaded (${img.width}×${img.height}) — drag preview to pan`;
+      this.renderBooth();
+      note('Photo loaded into Photo Booth!');
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); note('Failed to decode photo file', true); };
+    img.src = url;
+  },
+  setBoothCfg(k, v) { ST[k] = v; this.renderBooth(); },
+  setBoothZoom(z) {
+    ST.btZoom = Math.max(1.0, Math.min(3.5, z || 1.0));
+    if ($('p23BtZoomV')) $('p23BtZoomV').textContent = ST.btZoom.toFixed(2) + 'x';
+    this.renderBooth();
+  },
+  resetBoothView() {
+    ST.btZoom = 1.0; ST.btPanX = 0; ST.btPanY = 0;
+    if ($('p23BtZoom')) $('p23BtZoom').value = '1';
+    if ($('p23BtZoomV')) $('p23BtZoomV').textContent = '1.00x';
+    this.renderBooth();
+  },
+  clearBoothPhoto() {
+    ST.btImg = null; this.resetBoothView();
+    if ($('p23BtInfo')) $('p23BtInfo').textContent = 'No photo uploaded yet';
+    if ($('p23BtFile')) $('p23BtFile').value = '';
+  },
+  bindBoothCanvas() {
+    const cv = $('p23BoothCanvas'); if (!cv || cv._btBound) return;
+    cv._btBound = true;
+    const pt = ev => {
+      const r = cv.getBoundingClientRect(), t = ev.touches ? ev.touches[0] : ev;
+      return { x: (t.clientX - r.left) * (cv.width / r.width), y: (t.clientY - r.top) * (cv.height / r.height) };
+    };
+    const down = ev => {
+      if (!ST.btImg) return;
+      ev.preventDefault();
+      const p = pt(ev);
+      ST.btDrag = { sx: p.x, sy: p.y, ox: ST.btPanX, oy: ST.btPanY };
+      cv.style.cursor = 'grabbing';
+    };
+    const move = ev => {
+      if (!ST.btDrag || !ST.btImg) return;
+      ev.preventDefault();
+      const p = pt(ev);
+      ST.btPanX = ST.btDrag.ox + (p.x - ST.btDrag.sx);
+      ST.btPanY = ST.btDrag.oy + (p.y - ST.btDrag.sy);
+      this.renderBooth();
+    };
+    const up = () => { ST.btDrag = null; cv.style.cursor = 'grab'; };
+    cv.addEventListener('mousedown', down); window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+    cv.addEventListener('touchstart', down, { passive: false });
+    cv.addEventListener('touchmove', move, { passive: false });
+    cv.addEventListener('touchend', up);
+  },
+  _composeBooth(cv) {
+    const ctx = cv.getContext('2d'), W = cv.width, H = cv.height, sc = W / 512;
+    const bg = ST.btBg || 'star', fr = ST.btFrame || 'oled', cap = ST.btCap || '';
+    const g = ctx.createLinearGradient(0, 0, W, H);
     if (bg === 'ice')       { g.addColorStop(0, '#0f2942'); g.addColorStop(1, '#1e3a5f'); }
     else if (bg === 'neon') { g.addColorStop(0, '#2e1065'); g.addColorStop(1, '#0c4a6e'); }
     else if (bg === 'cozy') { g.addColorStop(0, '#292524'); g.addColorStop(1, '#451a03'); }
     else                    { g.addColorStop(0, '#050b16'); g.addColorStop(1, '#0f172a'); }
-    ctx.fillStyle = g; ctx.fillRect(0, 0, 512, 320);
-    if (fr === 'polar') { ctx.fillStyle = '#f8fafc'; ctx.fillRect(36, 20, 440, 280); ctx.fillStyle = '#050b16'; ctx.fillRect(52, 34, 408, 210); }
-    else { ctx.strokeStyle = fr === 'gold' ? '#fbbf24' : '#38bdf8'; ctx.lineWidth = 4; ctx.strokeRect(16, 16, 480, 288); }
-    if (hero) { ctx.imageSmoothingEnabled = false; ctx.drawImage(hero, 96, 52, 320, 160); }
-    ctx.fillStyle = fr === 'polar' ? '#0f172a' : '#e2e8f0'; ctx.font = 'bold 18px sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText(cap, 256, fr === 'polar' ? 278 : 276);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+    // Layer 1: Frame outer body
+    if (fr === 'polar') {
+      ctx.fillStyle = '#f8fafc'; ctx.fillRect(W * 0.07, H * 0.05, W * 0.86, H * 0.90);
+    }
+    const ap = this._boothAperture(W, H, fr);
+    const baseAp = this._boothAperture(512, 320, fr);
+    this._clampBoothPan(baseAp.w, baseAp.h);
+
+    // Layer 2: Clipped User Photo strictly inside Frame Aperture
+    ctx.save();
+    ctx.beginPath(); ctx.rect(ap.x, ap.y, ap.w, ap.h); ctx.clip();
+    ctx.fillStyle = '#07101f'; ctx.fillRect(ap.x, ap.y, ap.w, ap.h);
+    if (ST.btImg) {
+      const iw = ST.btImg.width, ih = ST.btImg.height;
+      const fit = Math.max(ap.w / iw, ap.h / ih) * ST.btZoom;
+      const dw = iw * fit, dh = ih * fit;
+      const dx = ap.x + (ap.w - dw) / 2 + ST.btPanX * sc;
+      const dy = ap.y + (ap.h - dh) / 2 + ST.btPanY * sc;
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(ST.btImg, dx, dy, dw, dh);
+    } else {
+      ctx.fillStyle = '#64748b'; ctx.font = `600 ${Math.round(14 * sc)}px sans-serif`; ctx.textAlign = 'center';
+      ctx.fillText('Upload a photo to place inside this frame', ap.x + ap.w / 2, ap.y + ap.h / 2 - 4 * sc);
+      ctx.font = `${Math.round(11 * sc)}px sans-serif`;
+      ctx.fillText('Zoom & drag to crop cleanly before exporting PNG', ap.x + ap.w / 2, ap.y + ap.h / 2 + 16 * sc);
+    }
+    ctx.restore();
+
+    // Layer 3: Frame Border + Decorations OVER the photo!
+    const fCol = fr === 'gold' ? '#fbbf24' : (fr === 'neon' ? '#f472b6' : (fr === 'winter' ? '#7dd3fc' : (fr === 'polar' ? '#cbd5e1' : '#38bdf8')));
+    ctx.strokeStyle = fCol; ctx.lineWidth = Math.max(2, 4 * sc);
+    ctx.strokeRect(ap.x, ap.y, ap.w, ap.h);
+    if (fr === 'neon' || fr === 'gold') {
+      ctx.strokeStyle = fr === 'gold' ? 'rgba(251,191,36,0.45)' : 'rgba(56,189,248,0.65)';
+      ctx.lineWidth = Math.max(1, 2 * sc);
+      ctx.strokeRect(ap.x - 6 * sc, ap.y - 6 * sc, ap.w + 12 * sc, ap.h + 12 * sc);
+    }
+    if (fr === 'winter') {
+      ctx.fillStyle = '#e0f2fe';
+      [[0.12,0.14],[0.88,0.14],[0.12,0.74],[0.88,0.74],[0.50,0.06]].forEach(([rx, ry]) => {
+        ctx.beginPath(); ctx.arc(W * rx, H * ry, 4 * sc, 0, Math.PI * 2); ctx.fill();
+      });
+    }
+    // Optional DeskBuddy character corner badge (renders independently via window.DB_DRAW_FACE!)
+    if (ST.btSticker && window.DB_DRAW_FACE) {
+      const mini = document.createElement('canvas'); mini.width = 128; mini.height = 64;
+      window.DB_DRAW_FACE(mini.getContext('2d'), 1, 0, 0, 0, 0, 0.5, false, 0, 0);
+      const bw = 96 * sc, bh = 48 * sc, bx = ap.x + ap.w - bw - 8 * sc, by = ap.y + ap.h - bh - 8 * sc;
+      ctx.fillStyle = 'rgba(4,10,16,0.92)'; ctx.fillRect(bx - 2 * sc, by - 2 * sc, bw + 4 * sc, bh + 4 * sc);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(mini, bx, by, bw, bh);
+      ctx.strokeStyle = fCol; ctx.lineWidth = Math.max(1, 1.5 * sc); ctx.strokeRect(bx - 2 * sc, by - 2 * sc, bw + 4 * sc, bh + 4 * sc);
+    }
+    // Caption
+    ctx.fillStyle = fr === 'polar' ? '#0f172a' : '#e2e8f0';
+    ctx.font = `bold ${Math.round(17 * sc)}px sans-serif`; ctx.textAlign = 'center';
+    ctx.fillText(cap, W / 2, H * (fr === 'polar' ? 0.89 : 0.92));
+  },
+  renderBooth() {
+    const cv = $('p23BoothCanvas'); if (!cv) return;
+    this._composeBooth(cv);
   },
   downloadBooth() {
-    this.renderBooth();
-    const cv = $('p23BoothCanvas'); if (!cv) return;
-    const a = document.createElement('a'); a.href = cv.toDataURL('image/png'); a.download = 'deskbuddy_photobooth.png'; a.click();
+    const exp = document.createElement('canvas'); exp.width = 800; exp.height = 500;
+    this._composeBooth(exp);
+    if (exp.toBlob) {
+      exp.toBlob(blob => {
+        if (!blob) return;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href = url; a.download = 'deskbuddy_photobooth.png';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        note('Exported 800×500 Photo Booth PNG!');
+      }, 'image/png');
+    } else {
+      const a = document.createElement('a'); a.href = exp.toDataURL('image/png'); a.download = 'deskbuddy_photobooth.png'; a.click();
+    }
   },
 
   // --- Music Studio ---
@@ -835,51 +1123,136 @@ window.P23 = {
     this.loadMusicStatus();
   },
 
-  // --- Mailbox & Calendar & Knowledge ---
+  // --- Mailbox (All / Unread / Read Filters + Open + Mark Read / Mark Unread + Delete) ---
+  setMailFilter(f) {
+    ST.mailFilter = f;
+    document.querySelectorAll('#p23MailTabs .tab').forEach(b => b.classList.toggle('act', b.textContent.toLowerCase() === f));
+    this.renderMailbox();
+  },
   async loadMailbox() {
     const box = $('p23MailList'); if (!box) return;
-    const r = await api('/api/mailbox?off=0&lim=4');
+    const r = await api('/api/mailbox?off=0&lim=8');
     if (!r.ok) { box.innerHTML = '<div class="sec-sub">Mailbox unavailable.</div>'; return; }
-    const items = r.data.items || [];
-    box.innerHTML = items.length ? items.map(m =>
-      `<div class="p23-card ${m.rd?'':'lit'}"><div class="p23-row"><b>${esc(m.from)}</b><span class="badge ${m.ack?'mint':'amber'}">${m.ack?'ACKED':(m.rd?'READ':'UNREAD')}</span></div>` +
-      `<div>${esc(m.txt)}</div><div class="actions-row"><button class="btn-sm" onclick="P23.mailAct('ack',${m.id})">Acknowledge</button><button class="btn-coral btn-sm" onclick="P23.mailAct('delete',${m.id})">Delete</button></div></div>`
-    ).join('') : '<div class="sec-sub">Mailbox is empty.</div>';
+    ST.mail = r.data;
+    this.renderMailbox();
+  },
+  renderMailbox() {
+    const box = $('p23MailList'); if (!box || !ST.mail) return;
+    const all = ST.mail.items || [];
+    const unreadCnt = all.filter(m => !m.rd).length;
+    if ($('p23MailUnreadBadge')) {
+      $('p23MailUnreadBadge').textContent = `${unreadCnt} Unread / ${all.length} Total`;
+      $('p23MailUnreadBadge').className = 'badge ' + (unreadCnt > 0 ? 'amber' : 'mint');
+    }
+    const items = ST.mailFilter === 'unread' ? all.filter(m => !m.rd)
+                : (ST.mailFilter === 'read' ? all.filter(m => !!m.rd) : all);
+    if (!items.length) {
+      const emptyMsg = ST.mailFilter === 'unread' ? 'No unread messages.'
+                     : (ST.mailFilter === 'read' ? 'No read messages yet.' : 'Mailbox is empty.');
+      box.innerHTML = `<div class="sec-sub">${emptyMsg}</div>`;
+      return;
+    }
+    box.innerHTML = items.map(m => {
+      const isOpen = ST.mailOpenId === m.id;
+      return `<div class="p23-card ${m.rd?'':'lit'}">` +
+        `<div class="p23-row"><b>${esc(m.from)}</b><span class="badge ${m.rd?'mint':'amber'}">${m.rd?'READ':'UNREAD'}</span></div>` +
+        `<div style="font-weight:${m.rd?400:600}">${esc(m.txt)}</div>` +
+        (isOpen ? `<div class="sec-sub" style="margin:4px 0 0">Message #${m.id} &middot; Received: ${m.day||'Offline'}${m.sch?(' &middot; Sched: '+m.sch):''} &middot; Status: ${m.rd?'Read':'Unread'}</div>` : '') +
+        `<div class="actions-row" style="margin-top:6px">` +
+        `<button class="btn-sm" onclick="P23.openMail(${m.id},${m.rd?1:0})">${isOpen?'Collapse':'Open'}</button>` +
+        (m.rd ? `<button class="btn-sm" onclick="P23.mailAct('unread',${m.id})">Mark as Unread</button>`
+              : `<button class="btn-mint btn-sm" onclick="P23.mailAct('read',${m.id})">Mark as Read</button>`) +
+        `<button class="btn-coral btn-sm" onclick="P23.mailAct('delete',${m.id})">Delete</button></div></div>`;
+    }).join('');
+  },
+  async openMail(id, alreadyRead) {
+    ST.mailOpenId = (ST.mailOpenId === id) ? 0 : id;
+    if (!alreadyRead && ST.mailOpenId === id) {
+      await this.mailAct('read', id);
+    } else {
+      this.renderMailbox();
+    }
   },
   async sendMail() {
     const from = $('p23MailFrom')?.value || 'Phone', txt = ($('p23MailTxt')?.value || '').trim(), sch = $('p23MailSch')?.value || '0';
     if (!txt || txt.length > 63) { note('Message must be 1..63 characters', true); return; }
     const r = await api('/api/mailbox/act', 'POST', `op=send&from=${encodeURIComponent(from)}&txt=${encodeURIComponent(txt)}&sch=${encodeURIComponent(sch)}`);
-    note(r.ok && r.data.ok ? 'Delivered to DeskBuddy!' : 'Rejected (duplicate or invalid chars)', !(r.ok && r.data.ok));
+    note(r.ok && r.data.ok ? 'Delivered to DeskBuddy Mailbox!' : 'Rejected (duplicate or invalid chars)', !(r.ok && r.data.ok));
     if (r.ok && r.data.ok && $('p23MailTxt')) $('p23MailTxt').value = '';
     this.loadMailbox();
   },
-  async mailAct(op, id) { await api('/api/mailbox/act', 'POST', `op=${op}&id=${id}`); this.loadMailbox(); },
+  async mailAct(op, id) {
+    const r = await api('/api/mailbox/act', 'POST', `op=${op}&id=${id}`);
+    if (!r.ok || !r.data.ok) note('Mailbox action failed', true);
+    await this.loadMailbox();
+  },
 
+  // --- Mini Calendar (Time Support + Create/Edit/Delete + ESP32 Physical Reminder Status) ---
   async loadCalendar() {
     const box = $('p23CalList'); if (!box) return;
-    const r = await api('/api/calendar?off=0&lim=4');
+    const r = await api('/api/calendar?off=0&lim=10');
     if (!r.ok) { box.innerHTML = '<div class="sec-sub">Calendar unavailable.</div>'; return; }
+    ST.cal = r.data;
     if ($('p23CalClk')) {
-      $('p23CalClk').textContent = r.data.timeOk ? ('Clock Synced: ' + r.data.today) : 'Clock Unsynced (Reminders Paused)';
+      const hm = (r.data.timeOk && r.data.nowHr !== undefined)
+        ? (' ' + String(r.data.nowHr).padStart(2,'0') + ':' + String(r.data.nowMn||0).padStart(2,'0')) : '';
+      $('p23CalClk').textContent = r.data.timeOk ? ('Clock Synced: ' + r.data.today + hm) : 'Clock Unsynced (Reminders Paused)';
       $('p23CalClk').className = 'badge ' + (r.data.timeOk ? 'mint' : 'amber');
     }
     const evs = r.data.events || [];
-    box.innerHTML = evs.length ? evs.map(e =>
-      `<div class="p23-card ${e.done?'lit':(e.due?'warn':'')}"><div class="p23-row"><b>${e.y}-${String(e.m).padStart(2,'0')}-${String(e.d).padStart(2,'0')} · ${esc(e.t)}</b>` +
-      `<span class="badge ${e.done?'mint':(e.due?'amber':'')}">${e.done?'DONE':(e.due?'REMINDER DUE':'UPCOMING')}</span></div>` +
-      `<div class="sec-sub" style="margin:0">${esc(e.ds)}</div><div class="actions-row"><button class="btn-sm" onclick="P23.calAct('complete',${e.id},${e.done?0:1})">${e.done?'Reopen':'Complete'}</button><button class="btn-coral btn-sm" onclick="P23.calAct('delete',${e.id},0)">Delete</button></div></div>`
-    ).join('') : '<div class="sec-sub">No calendar events yet.</div>';
+    box.innerHTML = evs.length ? evs.map(e => {
+      const tm = (e.hr !== undefined && e.hr <= 23) ? (' ' + String(e.hr).padStart(2,'0') + ':' + String(e.mn||0).padStart(2,'0')) : ' (All-day)';
+      const stLbl = e.done ? 'DONE' : (e.notified ? 'NOTIFIED ON DEVICE' : (e.due ? 'REMINDER DUE' : 'UPCOMING'));
+      const stCls = e.done ? 'mint' : (e.notified ? 'cy' : (e.due ? 'amber' : ''));
+      return `<div class="p23-card ${e.done?'lit':(e.due?'warn':'')}"><div class="p23-row">` +
+        `<b>${e.y}-${String(e.m).padStart(2,'0')}-${String(e.d).padStart(2,'0')}${tm} &middot; ${esc(e.t)}</b>` +
+        `<span class="badge ${stCls}">${stLbl}</span></div>` +
+        `<div class="sec-sub" style="margin:0">${esc(e.ds)}</div>` +
+        `<div class="actions-row" style="margin-top:6px">` +
+        `<button class="btn-sm" onclick="P23.editCalStart(${e.id})">Edit</button>` +
+        `<button class="btn-sm" onclick="P23.calAct('complete',${e.id},${e.done?0:1})">${e.done?'Reopen':'Complete'}</button>` +
+        `<button class="btn-coral btn-sm" onclick="P23.calAct('delete',${e.id},0)">Delete</button></div></div>`;
+    }).join('') : '<div class="sec-sub">No calendar events yet.</div>';
   },
-  async addCalEvent() {
+  editCalStart(id) {
+    const ev = (ST.cal && ST.cal.events || []).find(x => x.id === id); if (!ev) return;
+    ST.calEditId = id;
+    if ($('p23CalDate')) $('p23CalDate').value = `${ev.y}-${String(ev.m).padStart(2,'0')}-${String(ev.d).padStart(2,'0')}`;
+    if ($('p23CalTime')) $('p23CalTime').value = (ev.hr !== undefined && ev.hr <= 23) ? `${String(ev.hr).padStart(2,'0')}:${String(ev.mn||0).padStart(2,'0')}` : '';
+    if ($('p23CalTitle')) $('p23CalTitle').value = ev.t || '';
+    if ($('p23CalDesc'))  $('p23CalDesc').value  = ev.ds || '';
+    if ($('p23CalRem'))   $('p23CalRem').checked = !!ev.rem;
+    if ($('p23CalSaveBtn'))   $('p23CalSaveBtn').textContent = 'Update Event';
+    if ($('p23CalCancelBtn')) $('p23CalCancelBtn').classList.remove('hidden');
+  },
+  cancelCalEdit() {
+    ST.calEditId = 0;
+    if ($('p23CalTitle')) $('p23CalTitle').value = '';
+    if ($('p23CalDesc'))  $('p23CalDesc').value  = '';
+    if ($('p23CalTime'))  $('p23CalTime').value  = '';
+    if ($('p23CalSaveBtn'))   $('p23CalSaveBtn').textContent = 'Add Event';
+    if ($('p23CalCancelBtn')) $('p23CalCancelBtn').classList.add('hidden');
+  },
+  async saveCalEvent() {
     const dv = ($('p23CalDate')?.value || '').split('-');
+    const tv = ($('p23CalTime')?.value || '').split(':');
     const t = ($('p23CalTitle')?.value || '').trim(), ds = ($('p23CalDesc')?.value || '').trim();
+    const rem = $('p23CalRem') ? ($('p23CalRem').checked ? 1 : 0) : 1;
     if (dv.length !== 3 || !t) { note('Enter valid date & title', true); return; }
-    const r = await api('/api/calendar/act', 'POST', `op=add&y=${dv[0]}&m=${+dv[1]}&d=${+dv[2]}&t=${encodeURIComponent(t)}&ds=${encodeURIComponent(ds)}&rem=1`);
-    note(r.ok && r.data.ok ? 'Calendar event saved!' : 'Invalid date or full calendar', !(r.ok && r.data.ok));
+    const hr = (tv.length === 2 && tv[0] !== '') ? (+tv[0]) : 255;
+    const mn = (tv.length === 2 && tv[1] !== '') ? (+tv[1]) : 0;
+    const isEdit = ST.calEditId > 0;
+    const body = `op=${isEdit?'edit':'add'}${isEdit?('&id='+ST.calEditId):''}&y=${dv[0]}&m=${+dv[1]}&d=${+dv[2]}&hr=${hr}&mn=${mn}&t=${encodeURIComponent(t)}&ds=${encodeURIComponent(ds)}&rem=${rem}`;
+    const r = await api('/api/calendar/act', 'POST', body);
+    note(r.ok && r.data.ok ? (isEdit ? 'Calendar event updated!' : 'Calendar event saved!') : 'Invalid date/time or full calendar', !(r.ok && r.data.ok));
+    if (r.ok && r.data.ok) this.cancelCalEdit();
     this.loadCalendar();
   },
-  async calAct(op, id, done) { await api('/api/calendar/act', 'POST', `op=${op}&id=${id}&done=${done}`); this.loadCalendar(); },
+  async calAct(op, id, done) {
+    await api('/api/calendar/act', 'POST', `op=${op}&id=${id}&done=${done}`);
+    if (op === 'delete' && ST.calEditId === id) this.cancelCalEdit();
+    this.loadCalendar();
+  },
 
   async loadKnowledge() {
     const box = $('p23KnowCard'); if (!box) return;
@@ -890,26 +1263,87 @@ window.P23 = {
     box.innerHTML = `<div class="p23-row"><b>#${c.id+1} ${esc(c.t)}</b><span class="badge cy">${esc(c.catName)}</span></div><div style="margin-top:6px">${esc(c.f)}</div>`;
   },
 
-  // --- QR Pairing ---
+  // --- QR Pairing (Real ISO-18004 QR + Live 1s Countdown + First-Time Wi-Fi Provisioning) ---
+  _renderPairUi() {
+    const d = ST.pair; if (!d) return;
+    const left = d.active ? Math.max(0, Math.ceil((ST.pairExpAt - Date.now()) / 1000)) : 0;
+    const expired = d.active && left === 0;
+    const stateTag = expired ? '<span class="badge coral">EXPIRED</span>'
+                   : (d.active ? `<span class="badge mint">ACTIVE (${Math.floor(left/60)}m ${String(left%60).padStart(2,'0')}s left)</span>`
+                               : (d.revoked > 0 ? '<span class="badge amber">REVOKED / INACTIVE</span>' : '<span class="badge">INACTIVE</span>'));
+    if ($('p23PairMeta')) {
+      $('p23PairMeta').innerHTML =
+        `Token: ${stateTag} &middot; Active Sessions: <b>${d.sess}/${d.maxSess}</b> &middot; Revoked: ${d.revoked} &middot; <span class="badge mint">Zero Wi-Fi Creds</span>`;
+    }
+    const qrPayload = (d.active && !expired && d.qr) ? d.qr : '';
+    if ($('p23QrUrl')) {
+      $('p23QrUrl').innerHTML = qrPayload
+        ? `<a href="${esc(qrPayload)}" target="_blank" rel="noopener">${esc(qrPayload)}</a>`
+        : (expired ? 'Token expired — click Generate / Regenerate QR.' : 'Click Generate / Regenerate QR to issue a 5-minute single-use local pairing link.');
+    }
+    drawQrCanvas($('p23QrCanvas'), qrPayload, expired ? 'Token expired — regenerate' : 'No active pairing token');
+    if (expired && ST.pairTimerId) { clearInterval(ST.pairTimerId); ST.pairTimerId = 0; }
+    // Provisioning status sync
+    if ($('p23ProvBadge') && d.provState) {
+      $('p23ProvBadge').textContent = d.provState;
+      $('p23ProvBadge').className = 'badge ' + (d.provState === 'SUCCESS' ? 'mint' : (d.provState === 'FAILED' ? 'coral' : (d.provState === 'TESTING' ? 'amber' : '')));
+    }
+    if ($('p23ProvMsg') && d.provState) {
+      if (d.provState === 'TESTING') $('p23ProvMsg').textContent = `Testing "${d.provSsid}" in RAM before saving...`;
+      else if (d.provState === 'SUCCESS') $('p23ProvMsg').textContent = `Validated & saved "${d.provSsid}" to NVS!`;
+      else if (d.provState === 'FAILED') $('p23ProvMsg').textContent = `Failed to connect to "${d.provSsid}" (reason ${d.provReason}). Previous saved Wi-Fi preserved!`;
+      else $('p23ProvMsg').textContent = d.apActive ? 'Setup AP ACTIVE: connect phone to "MiniAgent-Setup" (192.168.4.1/wifi).' : 'Setup AP idle — start it anytime for first-time phone setup.';
+    }
+  },
   async loadPairing() {
     const r = await api('/api/pair/status'); if (!r.ok) return;
     ST.pair = r.data;
-    const d = r.data;
-    if ($('p23PairMeta')) $('p23PairMeta').innerHTML = `Token: <b>${d.active ? 'ACTIVE (' + d.ttlSec + 's left)' : 'Inactive'}</b> &middot; Active Sessions: <b>${d.sess}/${d.maxSess}</b> &middot; Revoked: ${d.revoked} &middot; <span class="badge mint">Zero Wi-Fi Creds</span>`;
-    if ($('p23QrUrl')) $('p23QrUrl').textContent = d.active ? d.qr : 'Click Generate Token & QR to issue an ephemeral local link.';
-    drawQrCanvas($('p23QrCanvas'), d.active ? d.qr : '');
+    ST.pairExpAt = Date.now() + (r.data.ttlSec || 0) * 1000;
+    this._renderPairUi();
+    if (ST.pairTimerId) { clearInterval(ST.pairTimerId); ST.pairTimerId = 0; }
+    if (r.data.active && (r.data.ttlSec || 0) > 0) {
+      ST.pairTimerId = setInterval(() => this._renderPairUi(), 1000);
+    }
   },
-  async genPair() { const r = await api('/api/pair/act', 'POST', 'op=gen'); note(r.ok ? 'Ephemeral 5-min QR token generated!' : 'Failed', !r.ok); this.loadPairing(); },
+  async genPair() { const r = await api('/api/pair/act', 'POST', 'op=gen'); note(r.ok ? 'Real scannable 5-min QR token generated!' : 'Failed', !r.ok); this.loadPairing(); },
   async revokePair(all) { await api('/api/pair/act', 'POST', 'op=revoke&all=' + (all ? '1' : '0')); note('Pairing token revoked'); this.loadPairing(); },
+  async toggleSetupAp(start) {
+    const r = await api('/api/wifi/portal', 'POST', 'op=' + (start ? 'start' : 'stop'));
+    note(r.ok ? (start ? 'Setup AP "MiniAgent-Setup" started (192.168.4.1)' : 'Setup AP stopped') : 'Failed to toggle Setup AP', !r.ok);
+    this.loadPairing();
+  },
+  async submitWifiProv() {
+    const s = ($('p23ProvSsid')?.value || '').trim(), p = $('p23ProvPass')?.value || '';
+    if (!s) { note('Enter a 2.4 GHz Wi-Fi SSID first', true); return; }
+    const btn = $('p23ProvBtn'); if (btn) { btn.disabled = true; btn.textContent = 'Testing...'; }
+    const r = await api('/api/wifi/provision', 'POST', `ssid=${encodeURIComponent(s)}&pass=${encodeURIComponent(p)}`);
+    if ($('p23ProvPass')) $('p23ProvPass').value = ''; // Clear password input immediately!
+    if (!r.ok || !r.data.ok) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Test & Save Wi-Fi'; }
+      note('Provisioning rejected: ' + (r.data.err || 'invalid'), true);
+      return;
+    }
+    note(`Testing "${s}" in RAM before saving...`);
+    if (ST.provPollId) clearInterval(ST.provPollId);
+    let tries = 0;
+    ST.provPollId = setInterval(async () => {
+      tries++;
+      await this.loadPairing();
+      const ps = ST.pair && ST.pair.provState;
+      if (ps === 'SUCCESS' || ps === 'FAILED' || tries >= 10) {
+        clearInterval(ST.provPollId); ST.provPollId = 0;
+        if (btn) { btn.disabled = false; btn.textContent = 'Test & Save Wi-Fi'; }
+      }
+    }, 1800);
+  },
 
-  // --- Desk Command Sequences ---
+  // --- Desk Command Sequences (Real Execution + Honest Status + Duplicate-Click Lock) ---
   renderSeqSteps() {
     const box = $('p23SeqChips'), w = $('p23SeqWarn'); if (!box) return;
     box.innerHTML = ST.seqSteps.map((s, i) => {
       const lbl = (SEQ_ACTS.find(a => a[0] === s.k) || [0, 'Action'])[1].split(' ')[0];
       return `<span class="p23-note-chip">${esc(lbl)}=${s.p} <a href="#" onclick="P23.delSeqStep(${i});return false" style="color:#fb7185">×</a></span>`;
     }).join('');
-    // Client-side conflict preview matching DeskSequenceTypes.h
     let conflict = '';
     const dims = new Set(ST.seqSteps.filter(s => s.k === 4).map(s => s.p));
     const vis = new Set(ST.seqSteps.filter(s => s.k === 2 || s.k === 3 || s.k === 7).map(s => s.k));
@@ -928,36 +1362,74 @@ window.P23 = {
     const box = $('p23SeqList'); if (!box) return;
     const r = await api('/api/sequences/status');
     if (!r.ok) { box.innerHTML = '<div class="sec-sub">Command Sequences unavailable.</div>'; return; }
-    box.innerHTML = (r.data.slots || []).map(s =>
-      `<div class="p23-card ${s.u?'lit':''}"><div class="p23-row"><b>Slot ${s.s}: ${s.u?esc(s.n):'(empty)'}</b><span class="badge">${s.cnt} steps</span></div>` +
-      `<div class="actions-row">${s.u?`<button class="btn-pri btn-sm" onclick="P23.runSeq(${s.s})">▶ Execute</button><button class="btn-coral btn-sm" onclick="P23.delSeq(${s.s})">Delete</button>`:''}</div></div>`
-    ).join('');
+    ST.seq = r.data;
+    box.innerHTML = (r.data.slots || []).map(s => {
+      const running = ST.seqRunning === s.s;
+      const stInfo = ST.seqSlotStatus[s.s] || (s.u ? { label: 'Ready', cls: 'mint' } : { label: 'Empty', cls: '' });
+      const bLabel = running ? 'Running...' : stInfo.label;
+      const bCls   = running ? 'amber' : stInfo.cls;
+      return `<div class="p23-card ${s.u?'lit':''}"><div class="p23-row"><b>Slot ${s.s}: ${s.u?esc(s.n):'(empty)'}</b>` +
+        `<div class="p23-chips"><span class="badge">${s.cnt} steps</span><span class="badge ${bCls}">${esc(bLabel)}</span></div></div>` +
+        `<div class="actions-row" style="margin-top:6px">${s.u?`<button class="btn-pri btn-sm" ${running?'disabled':''} onclick="P23.runSeq(${s.s})">${running?'Running...':'▶ Execute'}</button><button class="btn-coral btn-sm" ${running?'disabled':''} onclick="P23.delSeq(${s.s})">Delete</button>`:''}</div></div>`;
+    }).join('');
   },
   async saveSeq() {
     const slot = +($('p23SeqSlot')?.value || 0), name = ($('p23SeqName')?.value || 'Routine');
     const steps = ST.seqSteps.map(s => `${s.k}:${s.p}`).join(',');
     const r = await api('/api/sequences/act', 'POST', `op=save&slot=${slot}&name=${encodeURIComponent(name)}&steps=${encodeURIComponent(steps)}`);
+    if (r.ok && r.data.ok) ST.seqSlotStatus[slot] = { label: 'Saved', cls: 'cy' };
     note(r.ok && r.data.ok ? 'Sequence saved!' : ('Rejected: ' + (r.data.err || 'invalid')), !(r.ok && r.data.ok));
     this.loadSequences();
   },
   async runSeq(s) {
-    const r = await api('/api/sequences/act', 'POST', `op=run&slot=${s}`);
-    note(r.status === 409 ? 'HTTP 409 Conflict: Physical input or active game has priority!' : (r.ok ? 'Sequence executed!' : 'Failed: ' + (r.data.err || r.status)), !r.ok);
+    if (ST.seqRunning >= 0) return; // Duplicate-click protection!
+    ST.seqRunning = s;
+    this.loadSequences();
+    const resEl = $('p23SeqResult');
+    if (resEl) resEl.textContent = `Running Slot ${s}...`;
+    try {
+      const r = await api('/api/sequences/act', 'POST', `op=run&slot=${s}`);
+      const d = r.data || {};
+      if (r.ok && d.ok) {
+        const doneTxt = `Completed (${d.stepsDone ?? '?'}/${d.stepsTot ?? '?'})`;
+        ST.seqSlotStatus[s] = { label: doneTxt, cls: 'mint' };
+        if (resEl) resEl.textContent = `Slot ${s}: ${doneTxt} on DeskBuddy.`;
+        note(`Sequence Slot ${s}: ${doneTxt}!`);
+      } else if (r.status === 409) {
+        const blkTxt = d.conflictKind === 'blocked_gameplay' ? 'Blocked by gameplay'
+                     : (d.status === 'duplicate_blocked' ? 'Duplicate click blocked' : 'Blocked by physical input');
+        ST.seqSlotStatus[s] = { label: blkTxt, cls: 'amber' };
+        if (resEl) resEl.textContent = `Slot ${s}: ${blkTxt} (${d.err || 'HTTP 409'}).`;
+        note(`HTTP 409: ${blkTxt}`, true);
+      } else {
+        const failTxt = d.status === 'step_failed' ? `Failed at step ${(d.failStep ?? 0) + 1}` : `Failed (${d.err || r.status})`;
+        ST.seqSlotStatus[s] = { label: failTxt, cls: 'coral' };
+        if (resEl) resEl.textContent = `Slot ${s}: ${failTxt}.`;
+        note(`Sequence Slot ${s} ${failTxt}`, true);
+      }
+    } finally {
+      ST.seqRunning = -1;
+      await this.loadSequences();
+    }
+  },
+  async delSeq(s) {
+    delete ST.seqSlotStatus[s];
+    await api('/api/sequences/act', 'POST', `op=delete&slot=${s}`);
     this.loadSequences();
   },
-  async delSeq(s) { await api('/api/sequences/act', 'POST', `op=delete&slot=${s}`); this.loadSequences(); },
 
-  async initAll() {
-    this.renderCreativeTab();
-    await this.loadDimensions();
-    await this.loadConstellation();
-    await this.loadTimeline();
-    await this.loadHighlights();
-    await this.loadRecovery(false);
-    await this.refreshLegacySummary();
+  renderLegacySummaryFrom(d) {
+    const el = $('p23LegacySummary');
+    if (!el || !d) return;
+    el.innerHTML =
+      `<span class="badge mint">Bond Lv.${(d.bondLvl??0)+1}</span>` +
+      `<span class="badge vio">Resonance R${d.resRank??0}</span>` +
+      `<span class="badge amber">Museum ${d.exhCnt??0}/18</span>` +
+      `<span class="badge cy">Story ${d.stCnt??0}/5</span>`;
   }
 };
-
-window.addEventListener('DOMContentLoaded', () => { setTimeout(() => P23.initAll(), 450); });
-if (document.readyState !== 'loading') setTimeout(() => P23.initAll(), 450);
+// If the user directly loaded/refreshed a Phase 15-22 URL hash, hydrate that single active view now!
+if (window.DB_ROUTER && window.DB_ROUTER.page === 'features') {
+  window.DB_ROUTER._loadActiveData(false);
+}
 })();

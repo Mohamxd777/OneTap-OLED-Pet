@@ -42,6 +42,7 @@
 #include "../studio/MailboxCalendarTypes.h"
 #include "../studio/KnowledgePairingTypes.h"
 #include "../studio/DeskSequenceTypes.h"
+#include "../progression_reset.h"
 
 namespace {
 
@@ -1495,6 +1496,150 @@ void testPhase22CreativeStudioAndServices() {
          "Desk Command Sequences whitelist valid actions and reject invalid/conflicting steps");
 }
 
+// ----------------------------------------------------------------------------
+// 19. Phase 24: Fresh Progression Reset (Confirmation Guard, Selective NVS
+//     Preservation Policy & Schema-Valid Virgin Progression Blobs)
+// ----------------------------------------------------------------------------
+void testPhase24FreshProgressionReset() {
+  std::printf("\n[Suite 19] Phase 24 Fresh Progression Reset Safety & Virgin Blobs\n");
+
+  // 1. Deliberate two-step confirmation rejects unconfirmed, wrong, and expired tokens
+  ProgressionResetMod::ResetConfirmation c{};
+  expect(!c.isActive(1000UL) && !c.validateAndConsume(1234UL, 1000UL),
+         "Unstaged progression reset rejects confirmation");
+  uint32_t tok = c.stage(10000UL, 0xA55A1234UL);
+  expect(tok >= 1000UL && tok <= 9999UL && c.isActive(10000UL) &&
+         !c.validateAndConsume(0UL, 11000UL) &&
+         !c.validateAndConsume((tok == 1000UL) ? 1001UL : (tok - 1UL), 11000UL),
+         "Staged reset rejects zero and mismatched tokens without consuming");
+  expect(c.validateAndConsume(tok, 25000UL) && !c.validateAndConsume(tok, 25001UL),
+         "Valid token succeeds exact-once and cannot be replayed");
+
+  uint32_t tok2 = c.stage(50000UL, 0xBEEF0001UL);
+  expect(!c.validateAndConsume(tok2, 50000UL + ProgressionResetMod::CONFIRM_TTL_MS + 1UL),
+         "Expired confirmation token (>30s TTL) is rejected");
+
+  // 2. Preserved system namespaces & mini_agent config keys are strictly protected
+  expect(ProgressionResetMod::isPreservedSystemNamespace("wifi_cfg") &&
+         ProgressionResetMod::isPreservedSystemNamespace("diag_v1") &&
+         ProgressionResetMod::isPreservedSystemNamespace("rec_v1") &&
+         ProgressionResetMod::isPreservedSystemNamespace("life_cfg") &&
+         ProgressionResetMod::isPreservedSystemNamespace("bak_safe") &&
+         ProgressionResetMod::isPreservedSystemNamespace("bak_stg") &&
+         !ProgressionResetMod::isPreservedSystemNamespace("evo_core") &&
+         !ProgressionResetMod::isPreservedSystemNamespace("prog_v1"),
+         "System/connectivity namespaces are strictly protected from progression reset");
+
+  expect(ProgressionResetMod::isPreservedMiniAgentKey("automood") &&
+         ProgressionResetMod::isPreservedMiniAgentKey("dim") &&
+         ProgressionResetMod::isPreservedMiniAgentKey("muted") &&
+         ProgressionResetMod::isPreservedMiniAgentKey("fav_track") &&
+         ProgressionResetMod::isPreservedMiniAgentKey("w_place") &&
+         ProgressionResetMod::isPreservedMiniAgentKey("w_tzsec") &&
+         ProgressionResetMod::isPreservedMiniAgentKey("desk_v1") &&
+         !ProgressionResetMod::isProgressionMiniAgentKey("w_place") &&
+         ProgressionResetMod::isProgressionMiniAgentKey("cuddles") &&
+         ProgressionResetMod::isProgressionMiniAgentKey("hs0") &&
+         ProgressionResetMod::isProgressionMiniAgentKey("hs10"),
+         "Mixed mini_agent namespace strictly separates preserved config vs progression keys");
+
+  // 3. Every host-testable virgin progression blob carries valid schema metadata, checksum, and zero progress
+  auto lb  = ProgressionResetMod::makeFreshLegacyBlob();
+  auto wb  = ProgressionResetMod::makeFreshWorldBlob();
+  auto db  = ProgressionResetMod::makeFreshDimensionBlob();
+  auto tb  = ProgressionResetMod::makeFreshTimelineBlob();
+  auto cb  = ProgressionResetMod::makeFreshContractBlob();
+  auto kb  = ProgressionResetMod::makeFreshConstellationBlob();
+  auto cub = ProgressionResetMod::makeFreshCustomizationBlob();
+  auto fb  = ProgressionResetMod::makeFreshFormBlob();
+  auto hb  = ProgressionResetMod::makeFreshHighlightBlob();
+
+  expect(lb.version == 2 && lb.bondLevel == 0 && lb.storyMask == 0 && lb.exhibitMask == 0 &&
+         lb.checksum == LegacyMod::computeLegacyChecksum(lb) &&
+         wb.version == 2 && wb.currentArea == 0 && wb.visitedMask == 0 && wb.discoveryMask == 0 &&
+         wb.checksum == WorldMod::computeWorldChecksum(wb),
+         "Virgin Legacy & World blobs have valid schema & checksums");
+
+  expect(db.version == 1 && db.discoveredMask == 0 && db.checksum == DimensionMod::computeDimensionChecksum(db) &&
+         tb.version == 1 && tb.count == 0 && tb.postcardMask == 0 && tb.checksum == TimelineMod::computeTimelineChecksum(tb),
+         "Virgin Dimension & Timeline blobs have valid schema & checksums");
+
+  expect(cb.version == 1 && cb.totalCompleted == 0 && cb.checksum == ContractMod::computeContractChecksum(cb) &&
+         kb.version == 1 && kb.unlockedMask == 0 && kb.choiceAction == 0 && kb.choiceSpirit == 0 &&
+         kb.checksum == ConstellationMod::computeConstellationChecksum(kb) &&
+         cub.version == 2 && cub.theme == 0 && cub.accessory == 0 && cub.checksum == CustomMod::computeCustomChecksum(cub) &&
+         fb.version == 1 && fb.activeForm == 0 && fb.unlockedMask == 0x01U && fb.checksum == CustomMod::computeFormChecksum(fb) &&
+         hb.version == 1 && hb.count == 0 && hb.checksum == HighlightMod::computeHighlightChecksum(hb),
+         "Virgin Contract, Constellation, Customization, Form & Highlight blobs have valid schema & checksums");
+}
+
+// ----------------------------------------------------------------------------
+// 20. Phase 25: Mailbox Read/Unread, Calendar v1->v2 Time Reminders & Sequences
+// ----------------------------------------------------------------------------
+void testPhase25CompanionCompletion() {
+  std::printf("\n[Suite 20] Phase 25 Mailbox, Calendar Time Reminders & Sequences\n");
+
+  // 1. Mailbox Read/Unread toggling preserves content and updates unread count
+  StudioMod::MailboxBlob mb{};
+  mb.checksum = StudioMod::computeMailboxChecksum(mb);
+  uint32_t mid = 0;
+  auto countUnr = [](const StudioMod::MailboxBlob& b) {
+    uint8_t n = 0; for (uint8_t i = 0; i < b.count; i++) if (!b.items[i].read) n++;
+    return n;
+  };
+  expect(StudioMod::addMailInBlob(mb, "Phone", "Hello World", 20261230UL, 1000UL, 0, &mid) &&
+         countUnr(mb) == 1,
+         "Adding mail increments unread count to 1");
+  expect(StudioMod::setMailReadInBlob(mb, mid, true, true) &&
+         countUnr(mb) == 0 && mb.items[0].read == 1 && mb.items[0].acked == 1,
+         "setMailReadInBlob(true) marks Read and sets unread=0");
+  expect(StudioMod::setMailReadInBlob(mb, mid, false, false) &&
+         countUnr(mb) == 1 && mb.items[0].read == 0 && mb.items[0].acked == 0,
+         "setMailReadInBlob(false) marks Unread cleanly without deleting message");
+
+  // 2. Calendar v1 -> v2 lossless migration + time validation + edit + exact-once physical claim
+  StudioMod::CalendarBlobV1 v1{};
+  v1.magic = StudioMod::CAL_MAGIC; v1.version = StudioMod::CAL_VERSION_V1; v1.nextId = 4; v1.count = 1;
+  v1.items[0].id = 3; v1.items[0].year = 2026; v1.items[0].month = 12; v1.items[0].day = 30;
+  v1.items[0].remOn = 1; v1.items[0].completed = 0; v1.items[0].remDue = 0; v1.items[0].used = 1;
+  std::strncpy(v1.items[0].title, "Legacy Event", StudioMod::CAL_TITLE_MAX - 1);
+  v1.checksum = StudioMod::computeCalendarV1Checksum(v1);
+
+  StudioMod::CalendarBlob v2{};
+  expect(StudioMod::migrateCalendarV1ToV2(v1, v2) && StudioMod::validateAndRecoverCalendarBlob(v2) &&
+         v2.count == 1 && v2.items[0].id == 3 && v2.items[0].hour == StudioMod::CAL_HOUR_ALLDAY &&
+         v2.items[0].notified == 0,
+         "Lossless Calendar v1->v2 migration preserves saved event as all-day unnotified");
+
+  expect(StudioMod::isValidCalendarTime(StudioMod::CAL_HOUR_ALLDAY, 0) && StudioMod::isValidCalendarTime(14, 30) &&
+         !StudioMod::isValidCalendarTime(24, 0) && !StudioMod::isValidCalendarTime(12, 60),
+         "Calendar time validator accepts all-day (255) and 00:00..23:59, rejects invalid times");
+
+  expect(StudioMod::editCalendarEventInBlob(v2, 3, 2026, 12, 30, "Updated Event", "Note", true, 15, 30) &&
+         v2.items[0].hour == 15 && v2.items[0].minute == 30 && v2.items[0].notified == 0,
+         "Editing calendar event updates date/time and resets notified flag");
+
+  // Not due before 15:30; due at 15:30; physical claim fires exact-once!
+  expect(StudioMod::evaluateCalendarRemindersWithTimeInBlob(v2, true, 20261230UL, 15, 29) == 0 &&
+         v2.items[0].remDue == 0,
+         "Timed calendar event is NOT due before its HH:MM");
+  expect(StudioMod::evaluateCalendarRemindersWithTimeInBlob(v2, true, 20261230UL, 15, 30) == 1 &&
+         v2.items[0].remDue == 1,
+         "Timed calendar event becomes due at exact HH:MM");
+
+  StudioMod::CalendarEvent claimed{};
+  expect(StudioMod::claimNextPhysicalReminderInBlob(v2, claimed) && claimed.id == 3 &&
+         v2.items[0].notified == 1 &&
+         !StudioMod::claimNextPhysicalReminderInBlob(v2, claimed),
+         "Physical reminder claim fires exact-once and persists notified=1");
+
+  // 3. Sequence error status names cover step failure & duplicate click protection
+  expect(std::strcmp(StudioMod::seqExecStatusName(StudioMod::SEQ_ERR_STEP_FAILED), "step_failed") == 0 &&
+         std::strcmp(StudioMod::seqExecStatusName(StudioMod::SEQ_ERR_DUPLICATE), "duplicate_blocked") == 0 &&
+         std::strcmp(StudioMod::seqExecStatusName(StudioMod::SEQ_OK), "completed") == 0,
+         "Sequence execution status names honestly distinguish completed, step_failed, duplicate_blocked");
+}
+
 } // namespace
 
 int main() {
@@ -1520,6 +1665,8 @@ int main() {
   testPhase20HighlightReplay();
   testPhase21RecoveryAndSafeMode();
   testPhase22CreativeStudioAndServices();
+  testPhase24FreshProgressionReset();
+  testPhase25CompanionCompletion();
 
   std::printf("\n============================================================\n");
   std::printf("  Unit Test Result: %d passed, %d failed\n", g_pass, g_fail);

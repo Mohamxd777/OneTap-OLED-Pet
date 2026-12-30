@@ -9,38 +9,98 @@
 <body>
 <div class="wrap">
 
-  <!-- ==================== 1. DEVICE INFORMATION (TOP) ==================== -->
-  <header class="topbar" id="sec-device">
-    <div class="top-row">
-      <div class="brand">
-        <span id="connDot" class="brand-dot"></span>
+  <!-- ==================== PERSISTENT TOP APPLICATION NAVIGATION ==================== -->
+  <nav class="app-nav" id="appNav" aria-label="Primary Navigation">
+    <div class="app-nav-bar">
+      <a class="app-brand" href="#device" onclick="return DB_ROUTER.go('device')">
+        <span id="navConnDot" class="brand-dot"></span>
         <span>DeskBuddy</span>
-        <span id="evoBadge" class="brand-sub">Baby Bot &middot; Lvl 1</span>
+        <span id="navEvoMini" class="brand-sub">Baby Bot</span>
+      </a>
+      <div class="app-nav-links" id="appNavLinks" role="tablist">
+        <a href="#device"     class="app-nav-item" data-page="device"     role="tab">Device Info</a>
+        <a href="#character"  class="app-nav-item" data-page="character"  role="tab">Character</a>
+        <a href="#animations" class="app-nav-item" data-page="animations" role="tab">Animations</a>
+        <a href="#arcade"     class="app-nav-item" data-page="arcade"     role="tab">Arcade</a>
+        <a href="#studio"     class="app-nav-item" data-page="studio"     role="tab">Studio</a>
+        <a href="#features"   class="app-nav-item" data-page="features"   role="tab">More Features</a>
       </div>
-      <div class="chips">
-        <span id="chipConn" class="chip ok">Synced</span>
-        <span id="chipMode" class="chip cy">Pet</span>
-        <span id="chipPers" class="chip">Playful</span>
-        <span id="chipWifi" class="chip"><span id="sigBars" class="sig"><i></i><i></i><i></i><i></i></span><span id="wifiTxt">Wi-Fi</span></span>
-        <span id="chipBle" class="chip">BLE</span>
-        <span id="chipIp" class="chip mono hidden">--</span>
-        <span id="chipBatt" class="chip hidden">Batt</span>
-        <a class="btn btn-sm" href="/wifi">Wi-Fi Portal</a>
+      <div class="app-nav-mobile-ctl">
+        <span id="navMobileCur" class="badge cy">Device Info</span>
+        <button id="navToggleBtn" class="btn-sm" type="button" aria-expanded="false" aria-controls="appNavLinks" onclick="DB_ROUTER.toggleMobileNav()">Menu &#9776;</button>
       </div>
     </div>
-    <nav class="nav-pills" aria-label="Companion Sections">
-      <a href="#sec-character" class="act">Character</a>
-      <a href="#sec-animations">Animations</a>
-      <a href="#sec-arcade">Arcade</a>
-      <a href="#sec-studio">Studio</a>
-      <a href="#sec-world">World &amp; AI</a>
-      <a href="#sec-progress">Progress</a>
-      <a href="#sec-dj">Lyrics DJ &amp; Tools</a>
-    </nav>
-  </header>
+  </nav>
 
-  <!-- ==================== 2. LIVE CHARACTER SHOWCASE ==================== -->
-  <section class="sec" id="sec-character">
+  <!-- ==================== PAGE 1: DEVICE INFORMATION ==================== -->
+  <section class="sec page-view page-active" id="sec-device" data-page="device">
+    <div class="sec-head">
+      <div>
+        <h1 class="sec-title">Device Information <span id="evoBadge" class="badge vio">Baby Bot &middot; Lvl 1</span></h1>
+        <p class="sec-sub">Live ESP32-C3 SuperMini status, Wi-Fi &amp; BLE connectivity, power telemetry, and quick workspace shortcuts.</p>
+      </div>
+      <div class="actions-row">
+        <button class="btn-sm" onclick="DB_ROUTER.refreshActive(true)">Refresh Now</button>
+        <a class="btn btn-sm btn-pri" href="/wifi">Wi-Fi Portal</a>
+      </div>
+    </div>
+
+    <div class="panel dev-status-strip">
+      <div class="top-row">
+        <div class="brand">
+          <span id="connDot" class="brand-dot"></span>
+          <span>Live Connection</span>
+        </div>
+        <div class="chips">
+          <span id="chipConn" class="chip ok">Synced</span>
+          <span id="chipMode" class="chip cy">Pet</span>
+          <span id="chipPers" class="chip">Playful</span>
+          <span id="chipWifi" class="chip"><span id="sigBars" class="sig"><i></i><i></i><i></i><i></i></span><span id="wifiTxt">Wi-Fi</span></span>
+          <span id="chipBle" class="chip">BLE</span>
+          <span id="chipIp" class="chip mono hidden">--</span>
+          <span id="chipBatt" class="chip hidden">Batt</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="devInfoGrid" class="dev-grid">
+      <div class="panel"><div class="meta-k">Network &amp; mDNS</div><div id="devNetVal" class="dev-val">Connecting...</div><div id="devNetSub" class="sec-sub">Local Wi-Fi STA + miniagent.local</div></div>
+      <div class="panel"><div class="meta-k">BLE &amp; Input Priority</div><div id="devBleVal" class="dev-val">BLE Advertising</div><div id="devBleSub" class="sec-sub">GPIO4 Touch &amp; GPIO5 Button always win (HTTP 409)</div></div>
+      <div class="panel"><div class="meta-k">Companion State</div><div id="devCompVal" class="dev-val">Baby Bot &middot; Lvl 1</div><div id="devCompSub" class="sec-sub">Active animation &amp; personality</div></div>
+      <div class="panel"><div class="meta-k">ESP32-C3 Runtime</div><div id="devMemVal" class="dev-val mono">-- KB Free</div><div id="devMemSub" class="sec-sub">Max contiguous block &amp; power</div></div>
+    </div>
+
+    <div class="cols2" style="margin-top:12px">
+      <div class="panel">
+        <h3>Quick Device Controls</h3>
+        <div class="actions-row">
+          <button class="btn-pri btn-sm" onclick="cmd('/api/mode?m=pet')">Home Face</button>
+          <button class="btn-sm" onclick="cmd('/api/mode?m=menu')">OLED Menu</button>
+          <button class="btn-sm" onclick="cmd('/api/wifi/retry')">Retry Wi-Fi</button>
+          <button class="btn-amber btn-sm" onclick="cmd('/api/power?sleep=toggle')">Quick Sleep</button>
+        </div>
+      </div>
+      <div class="panel">
+        <h3>Jump to Workspace</h3>
+        <div class="actions-row">
+          <button class="btn-pri btn-sm" onclick="DB_ROUTER.go('character')">Character Showcase</button>
+          <button class="btn-sm" onclick="DB_ROUTER.go('animations')">Animation Gallery</button>
+          <button class="btn-sm" onclick="DB_ROUTER.go('arcade')">Arcade Gallery</button>
+          <button class="btn-sm" onclick="DB_ROUTER.go('studio')">Customization Studio</button>
+          <button class="btn-mint btn-sm" onclick="DB_ROUTER.go('features')">Remaining Features</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== PAGE 2: LIVE CHARACTER SHOWCASE ==================== -->
+  <section class="sec page-view" id="sec-character" data-page="character">
+    <div class="sec-head">
+      <div>
+        <h2 class="sec-title">Character Showcase</h2>
+        <p class="sec-sub">Live 128&times;64 SSD1306 OLED mirror, active appearance, evolution bar, and quick device actions.</p>
+      </div>
+    </div>
     <div class="hero">
       <div class="oled-shell">
         <div class="oled-bar">
@@ -106,20 +166,24 @@
     </div>
   </section>
 
-  <!-- ==================== 3. ANIMATIONS & EXPRESSIONS GALLERY ==================== -->
-  <section class="sec" id="sec-animations">
+  <!-- ==================== PAGE 3: ANIMATIONS & EXPRESSIONS GALLERY ==================== -->
+  <section class="sec page-view" id="sec-animations" data-page="animations">
     <div class="sec-head">
       <div>
         <h2 class="sec-title">Animations &amp; Expressions Gallery <span id="animCount" class="badge">50 Visuals</span></h2>
         <p class="sec-sub">Real OLED pixel previews from DeskBuddy's eye engine, cute scenes, and PROGMEM animal sprites.</p>
+      </div>
+      <div class="actions-row" id="animExtBar">
+        <span id="animSelLabel" class="badge">Select a card or click Apply</span>
+        <button id="btnAnimApplyExt" class="btn-pri btn-sm" onclick="applySelectedAnimation()" disabled>Apply Selected</button>
       </div>
     </div>
     <div id="animTabs" class="tabs"></div>
     <div id="animGrid" class="grid-cards"></div>
   </section>
 
-  <!-- ==================== 4. VISUAL ARCADE & GAMES GALLERY ==================== -->
-  <section class="sec" id="sec-arcade">
+  <!-- ==================== PAGE 4: VISUAL ARCADE & GAMES GALLERY ==================== -->
+  <section class="sec page-view" id="sec-arcade" data-page="arcade">
     <div class="sec-head">
       <div>
         <h2 class="sec-title">Visual Arcade Center <span id="arcRankBadge" class="badge mint">Unranked</span></h2>
@@ -144,8 +208,8 @@
     <div id="p23ContractsPanel" class="p23-panel hidden"></div>
   </section>
 
-  <!-- ==================== 5. THEMES & CUSTOMIZATION STUDIO ==================== -->
-  <section class="sec" id="sec-studio">
+  <!-- ==================== PAGE 5: THEMES & CUSTOMIZATION STUDIO ==================== -->
+  <section class="sec page-view" id="sec-studio" data-page="studio">
     <div class="sec-head">
       <div>
         <h2 class="sec-title">Identity &amp; Customization Studio <span id="studioIdentityBadge" class="badge vio">Custom</span> <span id="studioSyncBadge" class="badge">Synced</span></h2>
@@ -169,10 +233,93 @@
     </div>
   </section>
 
-  <!-- ==================== 6. REMAINING COMPANION FEATURES ==================== -->
+  <!-- ==================== PAGE 6: REMAINING COMPANION FEATURES ==================== -->
+  <div class="sec page-view" id="sec-features" data-page="features">
+    <div class="sec-head">
+      <div>
+        <h2 class="sec-title">Remaining Features <span id="rfActiveBadge" class="badge cy">Living World &amp; AI</span></h2>
+        <p id="rfActiveDesc" class="sec-sub">Focused views for World, Progression, Creative Studio, Companion Services, Smart Desk &amp; System Recovery.</p>
+      </div>
+      <div class="rf-mobile-bar">
+        <select id="rfMobileSelect" class="p23-inp" aria-label="Choose Feature View" onchange="DB_ROUTER.goFeature(this.value)">
+          <optgroup label="World &amp; Companion">
+            <option value="world">Living World &amp; AI</option>
+            <option value="world-events">World Events</option>
+            <option value="dimensions">Secret Dimensions</option>
+            <option value="life">Autonomous Life</option>
+            <option value="legacy">Living Legacy</option>
+          </optgroup>
+          <optgroup label="Progression &amp; Archives">
+            <option value="progress">Achievements &amp; Ascension</option>
+            <option value="constellation">Constellation Map</option>
+            <option value="timeline">Memory Timeline</option>
+            <option value="postcards">Digital Postcards</option>
+            <option value="highlights">Highlight Replay</option>
+            <option value="contracts">Arcade Contracts</option>
+            <option value="forms">Forms &amp; Accessories</option>
+          </optgroup>
+          <optgroup label="Creative Studio &amp; Services">
+            <option value="pixel">Pixel Workshop</option>
+            <option value="booth">Photo Booth</option>
+            <option value="music">Music Studio</option>
+            <option value="mail">Mailbox</option>
+            <option value="calendar">Mini Calendar</option>
+            <option value="knowledge">Knowledge Cards</option>
+            <option value="qr">QR Pairing</option>
+            <option value="sequences">Desk Command Sequences</option>
+          </optgroup>
+          <optgroup label="Audio, Desk &amp; System">
+            <option value="dj">Lyrics DJ &amp; Fun Tools</option>
+            <option value="smartdesk">Smart Desk Mode</option>
+            <option value="diagnostics">Hardware Diagnostics</option>
+            <option value="recovery">Recovery &amp; Safe Mode</option>
+            <option value="backup">Save &amp; Restore Center</option>
+          </optgroup>
+        </select>
+      </div>
+    </div>
+
+    <div class="rf-layout">
+      <aside class="rf-sidebar" id="rfSidebar" aria-label="Remaining Features Navigation">
+        <div class="rf-group">World &amp; Companion</div>
+        <button class="rf-btn" data-rf="world"        onclick="DB_ROUTER.goFeature('world')">Living World &amp; AI</button>
+        <button class="rf-btn" data-rf="world-events" onclick="DB_ROUTER.goFeature('world-events')">World Events</button>
+        <button class="rf-btn" data-rf="dimensions"   onclick="DB_ROUTER.goFeature('dimensions')">Secret Dimensions</button>
+        <button class="rf-btn" data-rf="life"         onclick="DB_ROUTER.goFeature('life')">Autonomous Life</button>
+        <button class="rf-btn" data-rf="legacy"       onclick="DB_ROUTER.goFeature('legacy')">Living Legacy</button>
+
+        <div class="rf-group">Progression &amp; Archives</div>
+        <button class="rf-btn" data-rf="progress"      onclick="DB_ROUTER.goFeature('progress')">Achievements &amp; Ascension</button>
+        <button class="rf-btn" data-rf="constellation" onclick="DB_ROUTER.goFeature('constellation')">Constellation Map</button>
+        <button class="rf-btn" data-rf="timeline"      onclick="DB_ROUTER.goFeature('timeline')">Memory Timeline</button>
+        <button class="rf-btn" data-rf="postcards"     onclick="DB_ROUTER.goFeature('postcards')">Digital Postcards</button>
+        <button class="rf-btn" data-rf="highlights"    onclick="DB_ROUTER.goFeature('highlights')">Highlight Replay</button>
+        <button class="rf-btn" data-rf="contracts"     onclick="DB_ROUTER.goFeature('contracts')">Arcade Contracts</button>
+        <button class="rf-btn" data-rf="forms"         onclick="DB_ROUTER.goFeature('forms')">Forms &amp; Accessories</button>
+
+        <div class="rf-group">Creative Studio &amp; Services</div>
+        <button class="rf-btn" data-rf="pixel"     onclick="DB_ROUTER.goFeature('pixel')">Pixel Workshop</button>
+        <button class="rf-btn" data-rf="booth"     onclick="DB_ROUTER.goFeature('booth')">Photo Booth</button>
+        <button class="rf-btn" data-rf="music"     onclick="DB_ROUTER.goFeature('music')">Music Studio</button>
+        <button class="rf-btn" data-rf="mail"      onclick="DB_ROUTER.goFeature('mail')">Mailbox</button>
+        <button class="rf-btn" data-rf="calendar"  onclick="DB_ROUTER.goFeature('calendar')">Mini Calendar</button>
+        <button class="rf-btn" data-rf="knowledge" onclick="DB_ROUTER.goFeature('knowledge')">Knowledge Cards</button>
+        <button class="rf-btn" data-rf="qr"        onclick="DB_ROUTER.goFeature('qr')">QR Pairing</button>
+        <button class="rf-btn" data-rf="sequences" onclick="DB_ROUTER.goFeature('sequences')">Desk Command Sequences</button>
+
+        <div class="rf-group">Audio, Desk &amp; System</div>
+        <button class="rf-btn" data-rf="dj"          onclick="DB_ROUTER.goFeature('dj')">Lyrics DJ &amp; Fun Tools</button>
+        <button class="rf-btn" data-rf="smartdesk"   onclick="DB_ROUTER.goFeature('smartdesk')">Smart Desk Mode</button>
+        <button class="rf-btn" data-rf="diagnostics" onclick="DB_ROUTER.goFeature('diagnostics')">Hardware Diagnostics</button>
+        <button class="rf-btn" data-rf="recovery"    onclick="DB_ROUTER.goFeature('recovery')">Recovery &amp; Safe Mode</button>
+        <button class="rf-btn" data-rf="backup"      onclick="DB_ROUTER.goFeature('backup')">Save &amp; Restore Center</button>
+      </aside>
+
+      <div class="rf-stage" id="rfStage">
 
   <!-- 6A. Personality & Living World -->
-  <section class="sec" id="sec-world">
+  <section class="sec rf-sec" id="sec-world">
+    <div class="rf-pane" id="rfWorldCore">
     <div class="sec-head">
       <div>
         <h2 class="sec-title">Personality &amp; Living World <span id="worldSecBadge" class="badge vio">0/5 Secrets</span></h2>
@@ -194,6 +341,7 @@
     </div>
 
     <div id="worldGrid" class="grid-games"></div>
+    </div>
 
     <!-- Dynamic Living World Events (Phase 10 — Scoped inside Living World #sec-world) -->
     <div class="panel wevt-box" id="worldEventsPanel">
@@ -272,7 +420,8 @@
   </section>
 
   <!-- 6B. Progression & Statistics -->
-  <section class="sec" id="sec-progress">
+  <section class="sec rf-sec" id="sec-progress">
+    <div class="rf-pane" id="rfProgressCore">
     <div class="sec-head">
       <div>
         <h2 class="sec-title">Progression &amp; Statistics <span id="achCountBadge" class="badge mint">0/14 Achievements</span></h2>
@@ -334,6 +483,15 @@
         <button class="tab" data-afil="prog" onclick="setAchFilter('prog')">In Progress</button>
       </div>
       <div id="achGrid" class="achm-grid"></div>
+    </div>
+    </div>
+
+    <!-- Focused Remaining Features views for Arcade Contracts & Alternate Forms -->
+    <div class="panel p23-box rf-pane hidden" id="rfContractsPanel">
+      <div id="rfContractsBody">Loading Arcade Contracts...</div>
+    </div>
+    <div class="panel p23-box rf-pane hidden" id="rfFormsPanel">
+      <div id="rfFormsBody">Loading Alternate Forms &amp; 12 Accessories...</div>
     </div>
 
     <!-- Constellation Interactive Map (Phase 19 — Website-First inside #sec-progress) -->
@@ -406,7 +564,8 @@
   </section>
 
   <!-- 6C. Lyrics DJ, Fun Tools & System Health -->
-  <section class="sec" id="sec-dj">
+  <section class="sec rf-sec" id="sec-dj">
+    <div class="rf-pane" id="rfDjCore">
     <div class="sec-head">
       <div>
         <h2 class="sec-title">Lyrics DJ, Fun Tools &amp; System</h2>
@@ -467,6 +626,7 @@
         <div id="sysDiag" class="mono muted" style="font-size:11px">Waiting for telemetry...</div>
       </div>
     </div>
+    </div>
 
     <!-- Creative Studio & Companion Services Hub (Phase 22 — Website-First inside #sec-dj) -->
     <div class="panel p23-box" id="p23CreativeHub" style="margin-bottom:12px">
@@ -525,6 +685,7 @@
 
     <!-- Hardware Health & Diagnostics (Phase 12 — Scoped inside Remaining Features #sec-dj) -->
     <div class="panel diag-box" id="diagPanel">
+      <div id="rfDiagInner">
       <div class="diag-head">
         <div>
           <h3 style="margin:0">Hardware Health &amp; Diagnostics <span id="diagOverallBadge" class="badge">Unknown</span></h3>
@@ -540,6 +701,7 @@
       <div id="diagTests" class="diag-tests"></div>
       <div class="meta-k">Bounded Diagnostic Error History (Max 8, Zero Credentials)</div>
       <div id="diagErrs" class="life-hist"></div>
+      </div>
 
       <!-- Recovery & Safe Mode (Phase 21 — Scoped inside #diagPanel) -->
       <div class="p23-rec-wrap" id="p23RecoveryBox">
@@ -608,6 +770,9 @@
       <div id="bakStatusNote" class="bak-note">Ready. All restores require physical GPIO4 confirmation on DeskBuddy and create an automatic pre-restore Safety Snapshot.</div>
     </div>
   </section>
+      </div>
+    </div>
+  </div>
 </div>
 
 <!-- ==================== GAME / BOSS DETAIL MODAL ==================== -->

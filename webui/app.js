@@ -1188,48 +1188,62 @@ function drawGameThumb(ctx, kind, id, t){
   }
 }
 
-// ===== HERO LIVE CHARACTER CANVAS =====
-let heroLastFrame = 0;
+// ===== HERO & GALLERY ON-DEMAND ANIMATION LOOP (0% CPU ON INACTIVE PAGES!) =====
+let heroLastFrame = 0, animRafId = 0;
+function needsAnimLoop(){
+  if (document.hidden) return false;
+  const pg = window.DB_ROUTER ? window.DB_ROUTER.page : 'device';
+  return pg === 'character' || pg === 'animations' || !!S.modal;
+}
+function ensureAnimLoop(){
+  if (!animRafId && needsAnimLoop()) animRafId = requestAnimationFrame(renderHeroCanvas);
+}
+function stopAnimLoop(){
+  if (animRafId) { cancelAnimationFrame(animRafId); animRafId = 0; }
+}
 function renderHeroCanvas(ts){
-  requestAnimationFrame(renderHeroCanvas);
-  if (document.hidden) return; // Zero CPU/GPU waste while tab is backgrounded
+  animRafId = 0;
+  if (!needsAnimLoop()) return;
+  animRafId = requestAnimationFrame(renderHeroCanvas);
   if (ts - heroLastFrame < 50) return; // Lean ~20 FPS client render
   heroLastFrame = ts;
-  const cv = $('heroCanvas');
-  if (!cv) return;
-  const ctx = cv.getContext('2d');
+  const pg = window.DB_ROUTER ? window.DB_ROUTER.page : 'device';
   const t = ts * 0.001;
-
   const st = S.status || {};
   const cu = S.custom || {};
   const p = S.preview;
-
   let thm = (p && p.thm !== undefined) ? p.thm : (cu.thm ?? st.thm ?? 0);
-  let acc = (p && p.acc !== undefined) ? p.acc : (cu.acc ?? st.acc ?? 0);
-  let eye = (p && p.eye !== undefined) ? p.eye : (cu.eye ?? st.eye ?? 0);
-  let fx  = (p && p.fx  !== undefined) ? p.fx  : (cu.fx  ?? 0);
-  let curExprDef = ID_EXPRS[cu.expr ?? 1] || ID_EXPRS[1];
-  let aura = (p && p.aura !== undefined) ? p.aura : (curExprDef.aura || 0);
-  let evoStg = st.evoStg ?? 0;
 
-  if (p && p.kind === 'scene') {
-    drawCuteScene(ctx, p.scene, t, thm);
-  } else if (p && p.kind === 'ani') {
-    drawAnimalScene(ctx, p.ani, t);
-  } else if (p && p.kind === 'emo') {
-    drawDeskBuddyFace(ctx, p.emo, eye, acc, thm, evoStg, t, true, fx, aura);
-  } else if (p && p.kind === 'cust') {
-    drawDeskBuddyFace(ctx, (p.emo !== undefined ? p.emo : (st.emo ?? 0)), eye, acc, thm, evoStg, t, true, fx, aura);
-  } else {
-    // Live device mirror
-    const mk = st.mainKind ?? 0;
-    if (mk === 1 && st.scene > 0) drawCuteScene(ctx, st.scene, t, thm);
-    else if (mk === 2) drawAnimalScene(ctx, st.ani ?? 0, t);
-    else drawDeskBuddyFace(ctx, st.emo ?? 0, eye, acc, thm, evoStg, t, true, fx, aura);
+  if (pg === 'character') {
+    const cv = $('heroCanvas');
+    if (cv) {
+      const ctx = cv.getContext('2d');
+      let acc = (p && p.acc !== undefined) ? p.acc : (cu.acc ?? st.acc ?? 0);
+      let eye = (p && p.eye !== undefined) ? p.eye : (cu.eye ?? st.eye ?? 0);
+      let fx  = (p && p.fx  !== undefined) ? p.fx  : (cu.fx  ?? 0);
+      let curExprDef = ID_EXPRS[cu.expr ?? 1] || ID_EXPRS[1];
+      let aura = (p && p.aura !== undefined) ? p.aura : (curExprDef.aura || 0);
+      let evoStg = st.evoStg ?? 0;
+
+      if (p && p.kind === 'scene') {
+        drawCuteScene(ctx, p.scene, t, thm);
+      } else if (p && p.kind === 'ani') {
+        drawAnimalScene(ctx, p.ani, t);
+      } else if (p && p.kind === 'emo') {
+        drawDeskBuddyFace(ctx, p.emo, eye, acc, thm, evoStg, t, true, fx, aura);
+      } else if (p && p.kind === 'cust') {
+        drawDeskBuddyFace(ctx, (p.emo !== undefined ? p.emo : (st.emo ?? 0)), eye, acc, thm, evoStg, t, true, fx, aura);
+      } else {
+        const mk = st.mainKind ?? 0;
+        if (mk === 1 && st.scene > 0) drawCuteScene(ctx, st.scene, t, thm);
+        else if (mk === 2) drawAnimalScene(ctx, st.ani ?? 0, t);
+        else drawDeskBuddyFace(ctx, st.emo ?? 0, eye, acc, thm, evoStg, t, true, fx, aura);
+      }
+    }
   }
 
-  // Smoothly animate visible Cute Scene & Animal thumbnails in the Animation Gallery!
-  if (S.animCards && S.animCards.length) {
+  // Animate visible Cute Scene & Animal thumbnails ONLY while Animation Gallery page is active!
+  if (pg === 'animations' && S.animCards && S.animCards.length) {
     for (let i = 0; i < S.animCards.length; i++) {
       const ac = S.animCards[i];
       if (!ac.vis) continue;
@@ -1245,12 +1259,20 @@ function renderHeroCanvas(ts){
   }
 }
 
-// ===== PREVIEW vs APPLY ENGINE =====
+// Expose authentic face renderer for Photo Booth sticker composition even when #character page is inactive
+window.DB_DRAW_FACE = drawDeskBuddyFace;
+
+// ===== PREVIEW vs APPLY ENGINE (SHARED CENTRALIZED ANIMATION APPLICATION) =====
 window.setPreview = function(obj){
   S.preview = obj;
+  if (obj && (obj.kind === 'emo' || obj.kind === 'scene' || obj.kind === 'ani')) {
+    const id = obj[obj.kind];
+    S.animSelected = ALL_ANIMS.find(x => x.kind === obj.kind && x.id === id) || null;
+    updateAnimSelectionUi();
+  }
   updatePreviewBanner();
   renderStudio();
-  $('sec-character').scrollIntoView({behavior:'smooth', block:'nearest'});
+  if (window.DB_ROUTER) window.DB_ROUTER.go('character');
 };
 
 window.clearPreview = function(){
@@ -1273,24 +1295,76 @@ function updatePreviewBanner(){
   ban.classList.remove('hidden');
   $('previewMsg').textContent = 'Previewing: ' + S.preview.label + ' (not applied to DeskBuddy yet)';
   const btn = $('btnApplyPreview');
-  btn.disabled = !!S.preview.locked;
-  btn.textContent = S.preview.locked ? ('Locked (' + S.preview.req + ')') : 'Apply to DeskBuddy';
+  btn.disabled = !!S.preview.locked || !!S.animApplying;
+  btn.textContent = S.animApplying ? 'Applying...' : (S.preview.locked ? ('Locked (' + S.preview.req + ')') : 'Apply to DeskBuddy');
   tag.textContent = 'LOCAL PREVIEW';
   tag.className = 'badge amber';
   if (sync) { sync.textContent = 'Preview Active'; sync.className = 'badge amber'; }
 }
 
+function updateAnimSelectionUi(){
+  const lbl = $('animSelLabel'), btn = $('btnAnimApplyExt');
+  if (lbl) lbl.textContent = S.animSelected ? ('Selected: ' + S.animSelected.n) : 'Select a card or click Apply';
+  if (btn) {
+    btn.disabled = !S.animSelected || !!S.animApplying;
+    btn.textContent = S.animApplying ? 'Applying...' : (S.animSelected ? ('Apply "' + S.animSelected.n + '"') : 'Apply Selected');
+  }
+  if (S.animDom) {
+    for (let i = 0; i < S.animDom.length; i++) {
+      const it = S.animDom[i];
+      const sel = !!(S.animSelected && S.animSelected.kind === it.kind && S.animSelected.id === it.id);
+      it.card.classList.toggle('preview-card', sel);
+    }
+  }
+}
+
+// Single centralized animation application function used by BOTH external Apply buttons AND Preview Apply!
+window.applyAnimation = async function(item, triggerBtn){
+  if (!item || !item.url) { toast('Select an animation first', 'err'); return false; }
+  if (S.animApplying) return false;
+  S.animApplying = true;
+  S.animSelected = item;
+  const origTxt = triggerBtn ? triggerBtn.textContent : '';
+  if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = 'Applying...'; }
+  updateAnimSelectionUi();
+  updatePreviewBanner();
+  try {
+    const ok = await cmd(item.url);
+    if (ok) {
+      if (S.preview && S.preview.kind === item.kind && S.preview[item.kind] === item.id) {
+        S.preview = null;
+      }
+      updateAnimActiveCards();
+      updatePreviewBanner();
+    }
+    return ok;
+  } finally {
+    S.animApplying = false;
+    if (triggerBtn) { triggerBtn.disabled = false; triggerBtn.textContent = origTxt || 'Apply'; }
+    updateAnimSelectionUi();
+    updatePreviewBanner();
+  }
+};
+
+window.applySelectedAnimation = function(){
+  if (!S.animSelected) { toast('Select an animation card first', 'err'); return; }
+  return window.applyAnimation(S.animSelected, $('btnAnimApplyExt'));
+};
+
 window.applyPreview = async function(){
   if (!S.preview || S.preview.locked) return;
   const p = S.preview;
-  let url = '';
-  if (p.kind === 'emo') url = '/api/emo?e=' + p.emo;
-  else if (p.kind === 'scene') url = '/api/scene?s=' + p.scene;
-  else if (p.kind === 'ani') url = '/api/animal?i=' + p.ani;
-  else if (p.kind === 'cust') url = p.url;
-  if (!url) return;
-  const ok = await cmd(url);
-  if (ok) { S.preview = null; updatePreviewBanner(); }
+  if (p.kind === 'emo' || p.kind === 'scene' || p.kind === 'ani') {
+    const id = p[p.kind];
+    const item = ALL_ANIMS.find(x => x.kind === p.kind && x.id === id) ||
+                 { kind: p.kind, id, n: p.label, url: p.kind === 'emo' ? ('/api/emo?e=' + id) : (p.kind === 'scene' ? ('/api/scene?s=' + id) : ('/api/animal?i=' + id)) };
+    await window.applyAnimation(item, $('btnApplyPreview'));
+    return;
+  }
+  if (p.kind === 'cust' && p.url) {
+    const ok = await cmd(p.url);
+    if (ok) { S.preview = null; updatePreviewBanner(); }
+  }
 };
 
 // ===== COMMAND SENDER (DEVICE-FIRST HTTP 409 SAFE!) =====
@@ -1357,15 +1431,16 @@ function renderAnimGallery(){
     const isAct = (item.kind==='emo' && st.mainKind===0 && st.emo===item.id) ||
                   (item.kind==='scene' && st.mainKind===1 && st.scene===item.id) ||
                   (item.kind==='ani' && st.mainKind===2 && st.ani===item.id);
+    const isSel = !!(S.animSelected && S.animSelected.kind === item.kind && S.animSelected.id === item.id);
     const card = document.createElement('div');
-    card.className = 'card' + (isAct ? ' active-card' : '');
+    card.className = 'card' + (isAct ? ' active-card' : '') + (isSel ? ' preview-card' : '');
     card.innerHTML =
       `<div class="thumb"><canvas width="128" height="64"></canvas><span class="thumb-tag">${item.cat}</span><span class="thumb-tag r mint${isAct?'':' hidden'}" data-live="1">LIVE</span></div>`+
       `<h4 class="c-title">${item.n}</h4>`+
       `<p class="c-desc">${item.d}</p>`+
       `<div class="c-foot">`+
         `<button class="btn-sm" data-p="1">Preview</button>`+
-        `<button class="btn-pri btn-sm" data-go="1">Play</button>`+
+        `<button class="btn-pri btn-sm" data-go="1">Apply</button>`+
       `</div>`;
     const cv = card.querySelector('canvas');
     const ctx = cv.getContext('2d');
@@ -1381,12 +1456,23 @@ function renderAnimGallery(){
     }
     S.animDom.push({ card, badge: card.querySelector('[data-live]'), kind: item.kind, id: item.id });
 
-    card.querySelector('[data-p]').onclick = () => setPreview({
-      kind: item.kind, [item.kind]: item.id, label: item.n
-    });
-    card.querySelector('[data-go]').onclick = () => cmd(item.url);
+    card.onclick = ev => {
+      if (ev.target && ev.target.closest && ev.target.closest('button')) return;
+      S.animSelected = item;
+      updateAnimSelectionUi();
+    };
+    card.querySelector('[data-p]').onclick = ev => {
+      ev.stopPropagation();
+      setPreview({ kind: item.kind, [item.kind]: item.id, label: item.n });
+    };
+    const applyBtn = card.querySelector('[data-go]');
+    applyBtn.onclick = ev => {
+      ev.stopPropagation();
+      window.applyAnimation(item, applyBtn);
+    };
     grid.appendChild(card);
   });
+  updateAnimSelectionUi();
 }
 
 // In-place active highlight update (zero DOM teardown -> eliminates Cute Scenes gallery flicker!)
@@ -1406,6 +1492,7 @@ function updateAnimActiveCards(){
 window.setArcadeTab = function(t){
   S.arcadeTab = t;
   document.querySelectorAll('#arcadeTabs .tab').forEach(b => b.classList.toggle('act', b.dataset.atab === t));
+  if (t === 'ghost' && window.DB_ROUTER) window.DB_ROUTER.fetchEndpoint('gh', '/api/ghost', d => { S.ghost = d; renderArcade(); });
   renderArcade();
 };
 
@@ -1427,6 +1514,7 @@ function openGameModal(obj){
   btn.textContent = obj.locked ? ('Locked: ' + obj.req) : (obj.cta || 'Launch on DeskBuddy');
   btn.onclick = async () => { const ok = await cmd(obj.url); if (ok) closeModal(); };
   $('gameModal').classList.remove('hidden');
+  ensureAnimLoop();
 }
 window.closeModal = function(){ S.modal = null; $('gameModal').classList.add('hidden'); };
 
@@ -2478,6 +2566,8 @@ function applyStatus(j){
   S.status = j;
   S.online = true;
   $('connDot').className = 'brand-dot';
+  if ($('navConnDot')) $('navConnDot').className = 'brand-dot';
+  if ($('navEvoMini')) $('navEvoMini').textContent = (j.evoStage||'Baby Bot') + ' · L' + (j.evoLvl||1);
   $('chipConn').textContent = 'Connected';
   $('chipConn').className = 'chip ok';
   $('evoBadge').textContent = (j.evoStage||'Baby Bot') + ' · Lvl ' + (j.evoLvl||1);
@@ -2495,6 +2585,24 @@ function applyStatus(j){
 
   if (j.wifiIp) { $('chipIp').textContent = j.wifiIp; $('chipIp').classList.remove('hidden'); }
   else { $('chipIp').classList.add('hidden'); }
+
+  // Page 1: Device Information Dashboard cards (real ESP32-C3 telemetry!)
+  if ($('devNetVal')) {
+    $('devNetVal').textContent = j.wifiSsid ? (j.wifiSsid + ' (' + rssi + ' dBm)') : (j.wifiState || 'Offline');
+    $('devNetSub').textContent = (j.wifiIp ? ('IP ' + j.wifiIp + ' · ') : '') + 'http://miniagent.local/';
+  }
+  if ($('devBleVal')) {
+    $('devBleVal').textContent = j.bleConnected ? 'BLE HID Connected' : 'BLE Advertising';
+    $('devBleSub').textContent = 'Consumer Control HID · GPIO4/GPIO5 priority active';
+  }
+  if ($('devCompVal')) {
+    $('devCompVal').textContent = (j.evoStage||'Baby Bot') + ' · Level ' + (j.evoLvl||1) + ' (' + (j.evoPct||0) + '%)';
+    $('devCompSub').textContent = 'Active: ' + (j.activeAnim||'Pet') + ' · Personality: ' + (j.persName||'Playful') + ' · Ach: ' + (j.ach||0) + '/' + (j.achTot||14);
+  }
+  if ($('devMemVal')) {
+    $('devMemVal').textContent = ((j.freeHeap||0) / 1024).toFixed(1) + ' KB Free';
+    $('devMemSub').textContent = 'Max Block: ' + ((j.maxBlk||0) / 1024).toFixed(1) + ' KB · Power: ' + (j.batterySource||'USB') + (j.batterySource==='LIVE' ? (' ' + (j.batteryVolts||0).toFixed(2) + 'V') : '');
+  }
 
   // Show battery ONLY when a valid live or preview reading is available!
   if (j.batterySource === 'LIVE' || j.batterySource === 'PREVIEW') {
@@ -2541,11 +2649,16 @@ function applyArcade(a){
   renderProgression();
 }
 
-// ===== SAFE SEQUENTIAL POLLING (ZERO PARALLEL SOCKET STORMS + TIMEOUT + DIFF GUARD) =====
-let pollBusy = false, pollTick = 0;
+// ===== MULTI-PAGE ROUTER + PAGE-SCOPED POLLING (ZERO INACTIVE PAGE OVERHEAD!) =====
+window.__DB_NET_LOG__ = window.__DB_NET_LOG__ || [];
+const epTs = {}, epInflight = {};
+let pollBusy = false, animGalleryBuilt = false;
+
 async function fetchJson(u){
   const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
   const tid = ctrl ? setTimeout(() => ctrl.abort(), 4500) : null;
+  window.__DB_NET_LOG__.push({ url: u, t: Date.now() });
+  if (window.__DB_NET_LOG__.length > 200) window.__DB_NET_LOG__.shift();
   try {
     const r = await fetch(u, ctrl ? { signal: ctrl.signal } : undefined);
     if (!r.ok) throw new Error(r.status);
@@ -2562,43 +2675,347 @@ function changedSig(key, obj){
   return true;
 }
 
-async function seqRefresh(all){
-  if (pollBusy || (document.hidden && !all)) return;
-  pollBusy = true;
-  try {
-    const st = await fetchJson('/api/status');
-    applyStatus(st);
-    updateAnimActiveCards();
-    if (all || (pollTick % 13 === 0)) { const d = await fetchJson('/api/custom'); if (all || changedSig('cust', d)) applyCustom(d); }
-    if (all || (pollTick % 13 === 1)) { const d = await fetchJson('/api/arcade'); if (all || changedSig('arc', d)) applyArcade(d); }
-    if (all || (pollTick % 13 === 2)) { const d = await fetchJson('/api/boss'); S.boss = d; if (all || changedSig('boss', d)) { renderArcade(); renderProgression(); } }
-    if (all || (pollTick % 13 === 3)) { const d = await fetchJson('/api/world'); S.world = d; if (all || changedSig('world', d)) renderPersonalityAndWorld(); }
-    if (all || (pollTick % 13 === 4)) { const d = await fetchJson('/api/progression'); S.prog = d; if (all || changedSig('prog', d)) renderProgression(); }
-    if (all || (pollTick % 13 === 5)) { const d = await fetchJson('/api/legacy'); S.legacy = d; if (all || changedSig('leg', d)) renderLegacy(); }
-    if (all || (pollTick % 13 === 6)) { const d = await fetchJson('/api/ghost'); S.ghost = d; if ((all || changedSig('gh', d)) && S.arcadeTab === 'ghost') renderArcade(); }
-    if (all || (pollTick % 13 === 7)) { const d = await fetchJson('/api/backup/status'); S.backup = d; if (all || changedSig('bak', d)) renderBackup(); }
-    if (all || (pollTick % 13 === 8)) { const d = await fetchJson('/api/evolution'); S.evo = d; if (all || changedSig('evo', d)) { renderAscension(); renderLegacy(); } }
-    if (all || (pollTick % 13 === 9)) { const d = await fetchJson('/api/life'); S.life = d; if (all || changedSig('life', d)) renderLife(); }
-    if (all || (pollTick % 13 === 10)) { const d = await fetchJson('/api/world/events'); S.wevt = d; if (all || changedSig('wevt', d)) renderWorldEvents(); }
-    if (all || (pollTick % 13 === 11)) { const d = await fetchJson('/api/desk'); S.desk = d; if (all || changedSig('desk', d)) renderSmartDesk(); }
-    if (all || (pollTick % 13 === 12)) { const d = await fetchJson('/api/diag'); S.diag = d; if (all || changedSig('diag', d)) renderDiagnostics(); }
-    pollTick++;
-  } catch (e) {
-    S.online = false;
-    $('connDot').className = 'brand-dot off';
-    $('chipConn').textContent = 'Offline / Reconnecting';
-    $('chipConn').className = 'chip bad';
-    updatePreviewBanner();
-  } finally {
-    pollBusy = false;
-  }
+const PAGE_META = {
+  device:     { id: 'sec-device',     label: 'Device Info',        title: 'DeskBuddy — Device Information' },
+  character:  { id: 'sec-character',  label: 'Character',          title: 'DeskBuddy — Character Showcase' },
+  animations: { id: 'sec-animations', label: 'Animations',         title: 'DeskBuddy — Animation Gallery' },
+  arcade:     { id: 'sec-arcade',     label: 'Arcade',             title: 'DeskBuddy — Arcade Gallery' },
+  studio:     { id: 'sec-studio',     label: 'Studio',             title: 'DeskBuddy — Customization Studio' },
+  features:   { id: 'sec-features',   label: 'More Features',      title: 'DeskBuddy — Remaining Features' }
+};
+
+const RF_META = {
+  'world':         { sec: 'sec-world',    pane: 'rfWorldCore',           label: 'Living World & AI',        desc: '100% local on-device AI memory, behavioral traits, and 5 discoverable world areas.' },
+  'world-events':  { sec: 'sec-world',    pane: 'worldEventsPanel',      label: 'World Events',             desc: 'Dynamic temporary occurrences across all 5 realms with exact-once discoveries.' },
+  'dimensions':    { sec: 'sec-world',    pane: 'p23DimensionsPanel',    label: 'Secret Dimensions',        desc: 'Four hidden post-progression realms with spoiler-free clues and discovery points.' },
+  'life':          { sec: 'sec-world',    pane: 'lifePanel',             label: 'Autonomous Life',          desc: 'Context-aware independent companion idle behavior with physical input priority.' },
+  'legacy':        { sec: 'sec-world',    pane: 'legacyPanel',           label: 'Living Legacy',            desc: 'Bond & Resonance progression, 18-exhibit Living Museum, and 5 Story Chapters.' },
+  'progress':      { sec: 'sec-progress', pane: 'rfProgressCore',        label: 'Achievements & Ascension', desc: 'Daily missions, Evolution Ascension & Paths, and 56-tier Achievement Mastery.' },
+  'constellation': { sec: 'sec-progress', pane: 'p23ConstellationPanel', label: 'Constellation Map',        desc: 'Connected 12-star milestone DAG with reversible Action/Spirit build choices.' },
+  'timeline':      { sec: 'sec-progress', pane: 'p23TimelinePanel',      label: 'Memory Timeline',          desc: 'Chronological life milestones captured from authentic gameplay and discoveries.' },
+  'postcards':     { sec: 'sec-progress', pane: 'p23TimelinePanel',      label: 'Digital Postcards',        desc: '12 collectible souvenir postcards unlocked through real companion milestones.' },
+  'highlights':    { sec: 'sec-progress', pane: 'p23HighlightsPanel',    label: 'Highlight Replay',         desc: 'Compact event highlights replayed in-browser using authentic character sprites.' },
+  'contracts':     { sec: 'sec-progress', pane: 'rfContractsPanel',      label: 'Arcade Contracts',         desc: 'Dynamic 3-slot challenge board tied directly to real arcade game outcomes.' },
+  'forms':         { sec: 'sec-progress', pane: 'rfFormsPanel',          label: 'Forms & Accessories',      desc: '6 Alternate Character Forms and complete 12-accessory inventory.' },
+  'pixel':         { sec: 'sec-dj',       pane: 'p23CreativeHub',        label: 'Pixel Workshop',           desc: 'Upload, crop (2:1), dither, and transfer 128x64 monochrome art to LittleFS.' },
+  'booth':         { sec: 'sec-dj',       pane: 'p23CreativeHub',        label: 'Photo Booth',              desc: 'Browser-only 512x320 PNG snapshot composer using live character assets.' },
+  'music':         { sec: 'sec-dj',       pane: 'p23CreativeHub',        label: 'Music Studio',             desc: 'Built-in buzzer melodies and 24-note custom sequencer for GPIO3.' },
+  'mail':          { sec: 'sec-dj',       pane: 'p23CreativeHub',        label: 'Mailbox',                  desc: 'Local Wi-Fi companion inbox stored in LittleFS (8 slots, zero cloud).' },
+  'calendar':      { sec: 'sec-dj',       pane: 'p23CreativeHub',        label: 'Mini Calendar',            desc: 'Local event schedule with honest clock-sync status guarding.' },
+  'knowledge':     { sec: 'sec-dj',       pane: 'p23CreativeHub',        label: 'Knowledge Cards',          desc: '24 offline PROGMEM facts across 6 curated categories.' },
+  'qr':            { sec: 'sec-dj',       pane: 'p23CreativeHub',        label: 'QR Pairing',               desc: 'Hardware-RNG 5-minute single-use pairing QR (never includes Wi-Fi credentials).' },
+  'sequences':     { sec: 'sec-dj',       pane: 'p23CreativeHub',        label: 'Desk Command Sequences',   desc: 'Multi-step local routines enforcing strict HTTP 409 physical priority.' },
+  'dj':            { sec: 'sec-dj',       pane: 'rfDjCore',              label: 'Lyrics DJ & Fun Tools',    desc: '8 built-in PROGMEM tracks, BPM presets, visual tools, and battery animation preview.' },
+  'smartdesk':     { sec: 'sec-dj',       pane: 'deskPanel',             label: 'Smart Desk Mode',          desc: '4 configurable Desk Profiles and 6 valid BLE Consumer Control HID actions.' },
+  'diagnostics':   { sec: 'sec-dj',       pane: 'diagPanel',             label: 'Hardware Diagnostics',     desc: 'Live ESP32-C3 hardware telemetry, safe GPIO/I2C self-tests, and bounded error log.' },
+  'recovery':      { sec: 'sec-dj',       pane: 'diagPanel',             label: 'Recovery & Safe Mode',     desc: '4-state startup diagnostics and two-step confirmed safe config recovery.' },
+  'backup':        { sec: 'sec-dj',       pane: 'backupPanel',           label: 'Save & Restore Center',    desc: 'Local versioned progression export/import with physical GPIO4 confirmation.' }
+};
+
+const RF_CREATIVE_MAP = {
+  pixel: 'pixel', booth: 'booth', music: 'music', mail: 'mail',
+  calendar: 'cal', knowledge: 'know', qr: 'pair', sequences: 'seq'
+};
+
+const RF_ALL_PANES = [
+  'rfWorldCore','worldEventsPanel','p23DimensionsPanel','lifePanel','legacyPanel',
+  'rfProgressCore','rfContractsPanel','rfFormsPanel','p23ConstellationPanel','p23TimelinePanel','p23HighlightsPanel',
+  'rfDjCore','p23CreativeHub','deskPanel','diagPanel','backupPanel'
+];
+
+async function fetchEndpoint(key, url, onData, force = false){
+  if (window.__MOCK_DATA__) return;
+  const now = Date.now();
+  if (!force && epTs[key] && (now - epTs[key]) < 3500) return;
+  if (epInflight[key]) return epInflight[key];
+  epInflight[key] = (async () => {
+    try {
+      const d = await fetchJson(url);
+      epTs[key] = Date.now();
+      if (onData) onData(d);
+      return d;
+    } catch (e) {
+      if (key === 'status') {
+        S.online = false;
+        $('connDot').className = 'brand-dot off';
+        if ($('navConnDot')) $('navConnDot').className = 'brand-dot off';
+        $('chipConn').textContent = 'Offline / Reconnecting';
+        $('chipConn').className = 'chip bad';
+        updatePreviewBanner();
+      }
+      return null;
+    } finally {
+      delete epInflight[key];
+    }
+  })();
+  return epInflight[key];
 }
 
-// ===== INITIALIZE UI =====
-renderAnimTabs();
-renderAnimGallery();
-renderArcade();
-renderStudio();
+function parseHashRoute(){
+  const raw = (location.hash || '').replace(/^#/, '').trim().toLowerCase();
+  if (!raw || raw === 'device' || raw === 'sec-device') return { page: 'device', feat: null };
+  if (raw === 'character' || raw === 'sec-character') return { page: 'character', feat: null };
+  if (raw === 'animations' || raw === 'sec-animations') return { page: 'animations', feat: null };
+  if (raw === 'arcade' || raw === 'sec-arcade') return { page: 'arcade', feat: null };
+  if (raw === 'studio' || raw === 'sec-studio') return { page: 'studio', feat: null };
+  if (raw === 'sec-world') return { page: 'features', feat: 'world' };
+  if (raw === 'sec-progress') return { page: 'features', feat: 'progress' };
+  if (raw === 'sec-dj') return { page: 'features', feat: 'dj' };
+  if (raw === 'features') return { page: 'features', feat: null };
+  if (raw.startsWith('features/')) {
+    const sub = raw.slice(9);
+    return { page: 'features', feat: RF_META[sub] ? sub : 'world' };
+  }
+  return { page: 'device', feat: null };
+}
+
+window.DB_ROUTER = {
+  page: 'device',
+  feature: 'world',
+  _bound: false,
+  _pollId: 0,
+  fetchEndpoint,
+
+  toggleMobileNav(forceState){
+    const nav = $('appNav'), btn = $('navToggleBtn');
+    if (!nav) return;
+    const open = (typeof forceState === 'boolean') ? forceState : !nav.classList.contains('nav-open');
+    nav.classList.toggle('nav-open', open);
+    if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  },
+
+  go(page, feat){
+    if (!PAGE_META[page]) page = 'device';
+    const nextHash = (page === 'features') ? ('#features/' + (feat && RF_META[feat] ? feat : this.feature)) : ('#' + page);
+    this.toggleMobileNav(false);
+    if (location.hash !== nextHash) {
+      location.hash = nextHash; // Triggers single hashchange handler cleanly (browser Back/Forward!)
+    } else {
+      this._applyRoute(page, feat || this.feature, false);
+    }
+    return false;
+  },
+
+  goFeature(feat){
+    if (!RF_META[feat]) feat = 'world';
+    return this.go('features', feat);
+  },
+
+  _deactivateCurrent(){
+    // Stop inactive page animations, observers, and temporary timers cleanly!
+    stopAnimLoop();
+    if (S.animObs) { S.animObs.disconnect(); S.animObs = null; }
+    if (window.P23 && window.P23.stopHighlightAnim) window.P23.stopHighlightAnim();
+    if (window.P23 && window.P23.stopPairTimers) window.P23.stopPairTimers();
+    if (S.bakPollId && (!S.backup || S.backup.state !== 'AWAITING_CONFIRM')) {
+      clearInterval(S.bakPollId); S.bakPollId = null;
+    }
+  },
+
+  _showFeaturePane(feat){
+    const m = RF_META[feat] || RF_META.world;
+    this.feature = feat;
+    ['sec-world','sec-progress','sec-dj'].forEach(sid => {
+      const el = $(sid); if (el) el.classList.toggle('hidden', sid !== m.sec);
+    });
+    RF_ALL_PANES.forEach(pid => {
+      const el = $(pid); if (el) el.classList.toggle('hidden', pid !== m.pane);
+    });
+    // Hardware Diagnostics vs Recovery & Safe Mode focused split inside #diagPanel
+    if (m.pane === 'diagPanel') {
+      const di = $('rfDiagInner'), rb = $('p23RecoveryBox');
+      if (di) di.classList.toggle('hidden', feat === 'recovery');
+      if (rb) {
+        rb.classList.toggle('hidden', feat === 'diagnostics');
+        rb.classList.toggle('rf-rec-solo', feat === 'recovery');
+      }
+    }
+    // Hide redundant internal Creative Hub tab bar when navigated via Remaining Features sidebar
+    const cTabs = $('p23StudioTabs');
+    if (cTabs) cTabs.classList.toggle('hidden', !!RF_CREATIVE_MAP[feat]);
+
+    if ($('rfActiveBadge')) $('rfActiveBadge').textContent = m.label;
+    if ($('rfActiveDesc'))  $('rfActiveDesc').textContent = m.desc;
+    if ($('rfMobileSelect')) $('rfMobileSelect').value = feat;
+    document.querySelectorAll('#rfSidebar .rf-btn').forEach(b => b.classList.toggle('act', b.dataset.rf === feat));
+  },
+
+  async _loadActiveData(force = false){
+    const pg = this.page, ft = this.feature;
+    await fetchEndpoint('status', '/api/status', d => { applyStatus(d); if (pg === 'animations') updateAnimActiveCards(); }, force);
+
+    if (pg === 'character') {
+      if (!S.custom || force) await fetchEndpoint('cust', '/api/custom', d => { if (changedSig('cust', d) || force) applyCustom(d); }, force);
+    } else if (pg === 'animations') {
+      if (!S.custom) await fetchEndpoint('cust', '/api/custom', d => { applyCustom(d); }, false);
+    } else if (pg === 'arcade') {
+      if (S.arcadeTab === 'contracts') {
+        if (window.P23) await window.P23.loadContracts('p23ContractsPanel');
+      } else if (S.arcadeTab === 'ghost') {
+        await fetchEndpoint('gh', '/api/ghost', d => { S.ghost = d; if (changedSig('gh', d) || force) renderArcade(); }, force);
+      } else {
+        await fetchEndpoint('arc', '/api/arcade', d => { if (changedSig('arc', d) || force) applyArcade(d); }, force);
+        await fetchEndpoint('boss', '/api/boss', d => { S.boss = d; if (changedSig('boss', d) || force) renderArcade(); }, force);
+      }
+    } else if (pg === 'studio') {
+      await fetchEndpoint('cust', '/api/custom', d => { if (changedSig('cust', d) || force) applyCustom(d); }, force);
+      if (S.studioTab === 'forms' && window.P23) await window.P23.loadForms('studioContent');
+    } else if (pg === 'features') {
+      if (ft === 'world') {
+        await fetchEndpoint('world', '/api/world', d => { S.world = d; if (changedSig('world', d) || force) renderPersonalityAndWorld(); }, force);
+      } else if (ft === 'world-events') {
+        await fetchEndpoint('wevt', '/api/world/events', d => { S.wevt = d; if (changedSig('wevt', d) || force) renderWorldEvents(); }, force);
+      } else if (ft === 'dimensions') {
+        if (window.P23) await window.P23.loadDimensions();
+      } else if (ft === 'life') {
+        await fetchEndpoint('life', '/api/life', d => { S.life = d; if (changedSig('life', d) || force) renderLife(); }, force);
+      } else if (ft === 'legacy') {
+        await fetchEndpoint('leg', '/api/legacy', d => { S.legacy = d; if (changedSig('leg', d) || force) renderLegacy(); }, force);
+        await fetchEndpoint('evo', '/api/evolution', d => { S.evo = d; if (changedSig('evo', d) || force) renderLegacy(); }, force);
+        if (window.P23) window.P23.renderLegacySummaryFrom(S.legacy);
+      } else if (ft === 'progress') {
+        await fetchEndpoint('prog', '/api/progression', d => { S.prog = d; if (changedSig('prog', d) || force) renderProgression(); }, force);
+        await fetchEndpoint('evo', '/api/evolution', d => { S.evo = d; if (changedSig('evo', d) || force) renderAscension(); }, force);
+        if (!S.boss) await fetchEndpoint('boss', '/api/boss', d => { S.boss = d; renderProgression(); }, false);
+        if (!S.arcade) await fetchEndpoint('arc', '/api/arcade', d => { S.arcade = d; renderProgression(); }, false);
+      } else if (ft === 'constellation') {
+        if (window.P23) await window.P23.loadConstellation();
+      } else if (ft === 'timeline') {
+        if (window.P23) await window.P23.setTlFilter(0);
+      } else if (ft === 'postcards') {
+        if (window.P23) await window.P23.setTlFilter('cards');
+      } else if (ft === 'highlights') {
+        if (window.P23) await window.P23.loadHighlights();
+      } else if (ft === 'contracts') {
+        if (window.P23) await window.P23.loadContracts('rfContractsBody');
+      } else if (ft === 'forms') {
+        if (window.P23) await window.P23.loadForms('rfFormsBody');
+      } else if (RF_CREATIVE_MAP[ft]) {
+        if (window.P23) window.P23.setCreativeTab(RF_CREATIVE_MAP[ft]);
+      } else if (ft === 'dj') {
+        renderLyrics();
+      } else if (ft === 'smartdesk') {
+        await fetchEndpoint('desk', '/api/desk', d => { S.desk = d; if (changedSig('desk', d) || force) renderSmartDesk(); }, force);
+      } else if (ft === 'diagnostics') {
+        await fetchEndpoint('diag', '/api/diag', d => { S.diag = d; if (changedSig('diag', d) || force) renderDiagnostics(); }, force);
+      } else if (ft === 'recovery') {
+        if (window.P23) await window.P23.loadRecovery(false);
+      } else if (ft === 'backup') {
+        await fetchEndpoint('bak', '/api/backup/status', d => { S.backup = d; if (changedSig('bak', d) || force) renderBackup(); }, force);
+      }
+    }
+  },
+
+  _applyRoute(page, feat, fromHash){
+    const prevPage = this.page, prevFeat = this.feature;
+    if (prevPage !== page || prevFeat !== feat) this._deactivateCurrent();
+
+    this.page = PAGE_META[page] ? page : 'device';
+    if (this.page === 'features') this.feature = (feat && RF_META[feat]) ? feat : this.feature;
+
+    // Show ONLY the active page container!
+    Object.keys(PAGE_META).forEach(k => {
+      const el = $(PAGE_META[k].id);
+      if (el) el.classList.toggle('page-active', k === this.page);
+    });
+
+    // Update persistent top navigation highlights & document title
+    document.querySelectorAll('#appNavLinks .app-nav-item').forEach(a => {
+      const act = a.dataset.page === this.page;
+      a.classList.toggle('act', act);
+      if (act) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
+    const meta = PAGE_META[this.page];
+    if ($('navMobileCur')) $('navMobileCur').textContent = (this.page === 'features' && RF_META[this.feature]) ? RF_META[this.feature].label : meta.label;
+    document.title = (this.page === 'features' && RF_META[this.feature]) ? ('DeskBuddy — ' + RF_META[this.feature].label) : meta.title;
+    this.toggleMobileNav(false);
+
+    // Page-specific lazy initialization
+    if (this.page === 'animations') {
+      if (!animGalleryBuilt) {
+        renderAnimTabs();
+        renderAnimGallery();
+        animGalleryBuilt = true;
+      } else if (!S.animObs && typeof IntersectionObserver !== 'undefined') {
+        S.animObs = new IntersectionObserver(entries => {
+          entries.forEach(en => { const rec = en.target._ac; if (rec) rec.vis = en.isIntersecting; });
+        }, { rootMargin: '80px' });
+        document.querySelectorAll('#animGrid canvas').forEach(cv => { if (cv._ac) S.animObs.observe(cv); });
+      }
+      updateAnimActiveCards();
+    } else if (this.page === 'arcade') {
+      renderArcade();
+    } else if (this.page === 'studio') {
+      renderStudio();
+    } else if (this.page === 'features') {
+      this._showFeaturePane(this.feature);
+    }
+
+    ensureAnimLoop();
+    if (!fromHash || prevPage !== this.page || prevFeat !== this.feature) window.scrollTo(0, 0);
+    this._loadActiveData(false);
+  },
+
+  async refreshActive(force = true){
+    if (pollBusy && !force) return;
+    if (document.hidden && !force) return;
+    pollBusy = true;
+    try {
+      const pg = this.page, ft = this.feature;
+      await fetchEndpoint('status', '/api/status', d => { applyStatus(d); if (pg === 'animations') updateAnimActiveCards(); }, force);
+      // Poll ONLY the active dynamic view (zero polling of inactive pages!)
+      if (!force) {
+        if (pg === 'arcade' && S.arcadeTab !== 'contracts' && S.arcadeTab !== 'ghost') {
+          await fetchEndpoint('arc', '/api/arcade', d => { if (changedSig('arc', d)) applyArcade(d); }, true);
+        } else if (pg === 'features' && ft === 'life') {
+          await fetchEndpoint('life', '/api/life', d => { S.life = d; if (changedSig('life', d)) renderLife(); }, true);
+        } else if (pg === 'features' && ft === 'world-events') {
+          await fetchEndpoint('wevt', '/api/world/events', d => { S.wevt = d; if (changedSig('wevt', d)) renderWorldEvents(); }, true);
+        } else if (pg === 'features' && ft === 'smartdesk') {
+          await fetchEndpoint('desk', '/api/desk', d => { S.desk = d; if (changedSig('desk', d)) renderSmartDesk(); }, true);
+        } else if (pg === 'features' && ft === 'diagnostics') {
+          await fetchEndpoint('diag', '/api/diag', d => { S.diag = d; if (changedSig('diag', d)) renderDiagnostics(); }, true);
+        } else if (pg === 'features' && ft === 'backup') {
+          await fetchEndpoint('bak', '/api/backup/status', d => { S.backup = d; if (changedSig('bak', d)) renderBackup(); }, true);
+        }
+      } else {
+        await this._loadActiveData(true);
+      }
+    } finally {
+      pollBusy = false;
+    }
+  },
+
+  init(){
+    if (this._bound) return;
+    this._bound = true;
+    // Bind top navigation links ONCE (prevents duplicate listeners on repeated navigation!)
+    document.querySelectorAll('#appNavLinks .app-nav-item').forEach(a => {
+      a.addEventListener('click', ev => {
+        ev.preventDefault();
+        this.go(a.dataset.page);
+      });
+    });
+    window.addEventListener('hashchange', () => {
+      const r = parseHashRoute();
+      this._applyRoute(r.page, r.feat, true);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) stopAnimLoop();
+      else { ensureAnimLoop(); this.refreshActive(false); }
+    });
+    const initRoute = parseHashRoute();
+    this._applyRoute(initRoute.page, initRoute.feat, true);
+    if (!window.__MOCK_DATA__) {
+      this._pollId = setInterval(() => this.refreshActive(false), 6000);
+    }
+  }
+};
+
+// Keep seqRefresh alias for existing cmd() / button callbacks (scoped strictly to active page!)
+async function seqRefresh(all){ return window.DB_ROUTER.refreshActive(!!all); }
+
+// ===== INITIALIZE COMPACT MULTI-PAGE UI (LAZY, ZERO BOOT STORM!) =====
 renderPersonalityAndWorld();
 renderProgression();
 renderAscension();
@@ -2608,17 +3025,14 @@ renderLyrics();
 renderSmartDesk();
 renderDiagnostics();
 renderBackup();
-requestAnimationFrame(renderHeroCanvas);
 
-// Support offline/mock preview injection if window.__MOCK_DATA__ is provided (never active on ESP32!)
 if (window.__MOCK_DATA__) {
   const m = window.__MOCK_DATA__;
   applyStatus(m.status); applyCustom(m.custom); applyArcade(m.arcade);
   S.boss = m.boss; S.world = m.world; S.prog = m.prog; S.legacy = m.legacy; S.ghost = m.ghost; S.backup = m.backup; S.evo = m.evo; S.life = m.life; S.wevt = m.wevt; S.desk = m.desk; S.diag = m.diag;
-  updateAnimActiveCards(); renderArcade(); renderPersonalityAndWorld(); renderProgression(); renderAscension(); renderLegacy(); renderWorldEvents(); renderLife(); renderSmartDesk(); renderDiagnostics(); renderBackup();
-} else {
-  seqRefresh(true);
-  setInterval(() => seqRefresh(false), 5500);
+  renderArcade(); renderPersonalityAndWorld(); renderProgression(); renderAscension(); renderLegacy(); renderWorldEvents(); renderLife(); renderSmartDesk(); renderDiagnostics(); renderBackup();
 }
+
+window.DB_ROUTER.init();
 
 })();

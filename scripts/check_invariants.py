@@ -256,6 +256,17 @@ def main():
         check("Creative Studio & Services define 128x64 LittleFS Pixel, Music, Mail/Cal, Knowledge, QR Pair & Sequences",
               has_px and has_ms and has_mc and has_kp and has_sq and has_fs)
 
+    # 7k. Phase 24: Fresh Progression Reset Safety Guard
+    pr_h = read_text("progression_reset.h")
+    check("progression_reset.h exists", pr_h is not None)
+    if pr_h:
+        has_guard = ('isPreservedSystemNamespace' in pr_h and
+                     'isPreservedMiniAgentKey' in pr_h and
+                     'validateAndConsume' in pr_h and
+                     'miniPrefs.clear()' not in pr_h and
+                     'p.clear()' not in pr_h)
+        check("Fresh Progression Reset protects system namespaces, mini_agent config & requires confirmation", has_guard)
+
     # 8. WebUI Immutable Visual-First Homepage Order + Gzipped Asset Consistency
     idx_html = read_text(os.path.join("webui", "index.html"))
     check("webui/index.html exists", idx_html is not None)

@@ -296,7 +296,7 @@ private:
     // --- 2. LIVING WORLD STORY CHAPTERS (5 Non-Circular Chapters) ---
     uint8_t evoStage = evo_ ? (uint8_t)evo_->stage() : 0;
     bool chOk[STORY_CHAPTER_COUNT] = {
-      true,
+      ((ws.visitedMask & (1U << 0)) != 0) || (ws.totalVisits > 0) || (ws.totalInteractions > 0),
       ((ws.visitedMask & (1U << 1)) != 0) || (ws.discoveryCount >= 2) || (data_.bondLevel >= 1),
       (achDone >= 3) || (ws.discoveryCount >= 2) || (evoStage >= 1),
       (bs.clearedCount >= 1) || (as.cupsCompleted >= 1) || (ws.discoveryCount >= 3),

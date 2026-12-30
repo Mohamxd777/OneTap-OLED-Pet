@@ -65,7 +65,11 @@ async function refresh(){
   try{
     const r = await fetch('/api/wifi/status');
     const j = await r.json();
-    st('State: ' + j.state + (j.ssid ? ' | ' + j.ssid : '') + (j.ip ? ' (' + j.ip + ')' : '') + ' | RSSI: ' + j.rssi + 'dBm');
+    let msg = 'State: ' + j.state + (j.ssid ? ' | ' + j.ssid : '') + (j.ip ? ' (' + j.ip + ')' : '') + ' | RSSI: ' + j.rssi + 'dBm';
+    if (j.provState === 'TESTING') msg = 'Testing "' + j.provSsid + '" before saving...';
+    else if (j.provState === 'SUCCESS') msg = 'Connected & saved "' + j.provSsid + '" (' + j.ip + ')! Setup AP closing shortly.';
+    else if (j.provState === 'FAILED') msg = 'Failed to join "' + j.provSsid + '" (reason ' + j.provReason + '). Prior saved Wi-Fi preserved!';
+    st(msg);
     const sl = document.getElementById('savedList');
     sl.innerHTML = '';
     (j.saved || []).forEach((s, i) => {

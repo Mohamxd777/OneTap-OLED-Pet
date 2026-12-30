@@ -41,7 +41,9 @@ enum SeqExecStatus : uint8_t {
   SEQ_ERR_CONFLICTING = 2,
   SEQ_ERR_CIRCULAR    = 3,
   SEQ_ERR_CONFLICT_409= 4, // Physical input priority or active gameplay active!
-  SEQ_ERR_NOT_FOUND   = 5
+  SEQ_ERR_NOT_FOUND   = 5,
+  SEQ_ERR_STEP_FAILED = 6, // A real device action hook returned failure!
+  SEQ_ERR_DUPLICATE   = 7  // Repeated click within cooldown guard
 };
 
 struct SeqStep {
@@ -66,11 +68,13 @@ struct DeskSequenceBlob {
 
 inline const char* seqExecStatusName(SeqExecStatus s) {
   switch (s) {
-    case SEQ_OK:              return "ok";
+    case SEQ_OK:              return "completed";
     case SEQ_ERR_INVALID:     return "invalid";
     case SEQ_ERR_CONFLICTING: return "conflicting_actions";
     case SEQ_ERR_CIRCULAR:    return "circular_blocked";
     case SEQ_ERR_CONFLICT_409:return "conflict_409";
+    case SEQ_ERR_STEP_FAILED: return "step_failed";
+    case SEQ_ERR_DUPLICATE:   return "duplicate_blocked";
     default:                  return "not_found";
   }
 }

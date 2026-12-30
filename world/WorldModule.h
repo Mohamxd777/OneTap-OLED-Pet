@@ -60,8 +60,14 @@ public:
     prog_ = prog;
     boss_ = boss;
     storage_.load(data_);
-    mapCursor_ = data_.currentArea % AREA_COUNT;
-    nextEvtMs_ = millis() + 8000UL;
+    mapCursor_           = data_.currentArea % AREA_COUNT;
+    activeEvtId_         = WEVT_NONE;
+    activeEvtInteracted_ = false;
+    storyMask_           = 0;
+    bondLevel_           = 0;
+    resonanceRank_       = 0;
+    cupsCompleted_       = 0;
+    nextEvtMs_           = millis() + 8000UL;
     Serial.printf("[WORLD] Loaded: area='%s' visited=%u/5 secrets=%u/5 evts=%u/%u unlocked=%u/5\n",
                   areaName((WorldAreaId)data_.currentArea),
                   (unsigned)countAreaBits(data_.visitedMask),
