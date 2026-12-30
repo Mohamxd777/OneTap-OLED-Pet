@@ -14,6 +14,9 @@
 #include "boss/Boss.h"
 #include "world/World.h"
 #include "arcade/Arcade.h"
+#include "legacy/Legacy.h"
+#include "ghost/Ghost.h"
+#include "backup/Backup.h"
 #include "webui/WebUiAssets.h"
 #include "eyes.h"
 
@@ -47,11 +50,14 @@
 class WebCompanion {
 public:
   static constexpr size_t STATUS_JSON_BUF_SIZE      = 832;
-  static constexpr size_t PROGRESSION_JSON_BUF_SIZE = 1664;
+  static constexpr size_t PROGRESSION_JSON_BUF_SIZE = 2816;
   static constexpr size_t CUSTOM_JSON_BUF_SIZE      = 512;
   static constexpr size_t BOSS_JSON_BUF_SIZE        = 512;
   static constexpr size_t WORLD_JSON_BUF_SIZE       = 576;
   static constexpr size_t ARCADE_JSON_BUF_SIZE      = 640;
+  static constexpr size_t LEGACY_JSON_BUF_SIZE      = 768;
+  static constexpr size_t GHOST_JSON_BUF_SIZE       = 1152;
+  static constexpr size_t BACKUP_JSON_BUF_SIZE      = 640;
 
   using ModeCallback       = void (*)(const char* mode);
   using EmoCallback        = void (*)(uint8_t emo);
@@ -105,6 +111,25 @@ public:
     Uint8QueryCb       getMainKind   = nullptr;
     HighScoreQueryCb   getHighScore  = nullptr;
   };
+
+  void setLegacy(LegacyMod::LegacyModule* legacy) { legacy_ = legacy; }
+  void setGhost(GhostMod::GhostModule* ghost)     { ghost_  = ghost; }
+  void setBackup(BackupMod::BackupModule* backup) { backup_ = backup; }
+
+  int formatLegacyJson(char* buf, size_t cap) const {
+    if (!legacy_) return snprintf(buf, cap, "{}");
+    return legacy_->formatLegacyJson(buf, cap);
+  }
+
+  int formatGhostJson(char* buf, size_t cap) const {
+    if (!ghost_) return snprintf(buf, cap, "{}");
+    return ghost_->formatGhostJson(buf, cap);
+  }
+
+  int formatBackupStatusJson(char* buf, size_t cap) const {
+    if (!backup_) return snprintf(buf, cap, "{}");
+    return backup_->formatStatusJson(buf, cap, millis());
+  }
 
   void begin(Lyrics::LyricsModule* lyrics, WifiMod::WifiManager* wifi,
              BatteryMod::BatteryModule* battery, EvolutionMod::EvolutionModule* evolution,
@@ -206,6 +231,56 @@ public:
       server_.sendHeader("Connection", "close");
       char buf[ARCADE_JSON_BUF_SIZE];
       formatArcadeJson(buf, sizeof(buf));
+      server_.send(200, "application/json", buf);
+    });
+
+    // Dedicated Phase 5 Living Legacy (Bond, Museum & Story Chapters) read-only endpoint
+    server_.on("/api/legacy", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      char buf[LEGACY_JSON_BUF_SIZE];
+      formatLegacyJson(buf, sizeof(buf));
+      server_.send(200, "application/json", buf);
+    });
+
+    // Dedicated Phase 6 Personal Ghost Rival read-only endpoint
+    server_.on("/api/ghost", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      char buf[GHOST_JSON_BUF_SIZE];
+      formatGhostJson(buf, sizeof(buf));
+      server_.send(200, "application/json", buf);
+    });
+
+    // Dedicated Phase 7 Save & Restore Center endpoints
+    // SECURITY: NEVER exposes an HTTP endpoint to apply/confirm restore (requires physical GPIO4 hold on OLED!)
+    server_.on("/api/backup/status", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      char buf[BACKUP_JSON_BUF_SIZE];
+      formatBackupStatusJson(buf, sizeof(buf));
+      server_.send(200, "application/json", buf);
+    });
+
+    server_.on("/api/backup/export", HTTP_GET, [this]() {
+      if (!backup_) { server_.send(500, "text/plain", "ERR"); return; }
+      backup_->streamExportToHttp(server_, millis());
+    });
+
+    server_.on("/api/backup/stage", HTTP_POST, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (rejectIfBusy(false)) return;
+      if (!backup_) { server_.send(500, "text/plain", "ERR"); return; }
+      String body = server_.arg("plain");
+      bool ok = backup_->stageBackupJson(body.c_str(), body.length(), millis());
+      char buf[BACKUP_JSON_BUF_SIZE];
+      formatBackupStatusJson(buf, sizeof(buf));
+      server_.send(ok ? 200 : 400, "application/json", buf);
+    });
+
+    server_.on("/api/backup/cancel", HTTP_GET, [this]() {
+      server_.sendHeader("Connection", "close");
+      if (!backup_) { server_.send(500, "text/plain", "ERR"); return; }
+      backup_->cancelRestore("Cancelled from WebUI");
+      char buf[BACKUP_JSON_BUF_SIZE];
+      formatBackupStatusJson(buf, sizeof(buf));
       server_.send(200, "application/json", buf);
     });
 
@@ -646,6 +721,9 @@ private:
   BossMod::BossModule*               boss_        = nullptr;
   WorldMod::WorldModule*             world_       = nullptr;
   ArcadeMod::ArcadeModule*           arcade_      = nullptr;
+  LegacyMod::LegacyModule*           legacy_      = nullptr;
+  GhostMod::GhostModule*             ghost_       = nullptr;
+  BackupMod::BackupModule*           backup_      = nullptr;
   Hooks                              hooks_;
   bool                           started_           = false;
   bool                           mdnsStarted_       = false;

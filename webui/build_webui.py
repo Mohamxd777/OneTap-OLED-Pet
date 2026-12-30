@@ -8,6 +8,7 @@ import gzip
 import json
 import os
 import re
+import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEBUI = os.path.join(ROOT, "webui")
@@ -56,7 +57,7 @@ def extract_sprites():
     return sprites
 
 
-def build():
+def generate():
     sprites = extract_sprites()
     with open(os.path.join(WEBUI, "index.html"), "r", encoding="utf-8") as f:
         html = f.read()
@@ -78,11 +79,7 @@ def build():
     raw_bytes = bundle.encode("utf-8")
     gz_bytes = gzip.compress(raw_bytes, compresslevel=9, mtime=0)
 
-    # Save dist.html for clean local debugging/inspection (excluded from firmware)
-    with open(os.path.join(WEBUI, "dist.html"), "wb") as f:
-        f.write(raw_bytes)
-
-    # Generate PROGMEM C++ header (0 bytes SRAM, ~10-12 KB Flash!)
+    # Generate PROGMEM C++ header (0 bytes SRAM, ~15-17 KB Flash!)
     lines = [
         "#pragma once",
         "#include <Arduino.h>",
@@ -99,10 +96,32 @@ def build():
         lines.append("  " + chunk + ("," if i + 16 < len(gz_bytes) else ""))
     lines.append("};")
     lines.append("")
+    return sprites, raw_bytes, gz_bytes, "\n".join(lines)
 
+
+def build(check_only=False):
+    sprites, raw_bytes, gz_bytes, header_text = generate()
     out_h = os.path.join(WEBUI, "WebUiAssets.h")
+
+    if check_only:
+        if not os.path.exists(out_h):
+            print(f"FAIL: {out_h} is missing!")
+            sys.exit(1)
+        with open(out_h, "r", encoding="utf-8") as f:
+            existing = f.read()
+        if existing.replace("\r\n", "\n") != header_text:
+            print("FAIL: webui/WebUiAssets.h is out of sync with webui/{index.html,styles.css,app.js} and animals/AnimalSprites.h!")
+            print("Run `python webui/build_webui.py` to regenerate.")
+            sys.exit(1)
+        print(f"PASS: webui/WebUiAssets.h matches source exactly ({len(gz_bytes):,} B gzipped, {len(sprites)} sprites).")
+        return
+
+    # Save dist.html for clean local debugging/inspection (excluded from firmware & git)
+    with open(os.path.join(WEBUI, "dist.html"), "wb") as f:
+        f.write(raw_bytes)
+
     with open(out_h, "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(lines))
+        f.write(header_text)
 
     print(f"Extracted {len(sprites)} exact PROGMEM sprites from AnimalSprites.h")
     print(f"Raw bundle: {len(raw_bytes):,} bytes -> Gzipped PROGMEM: {len(gz_bytes):,} bytes ({100.0*len(gz_bytes)/len(raw_bytes):.1f}%)")
@@ -110,4 +129,4 @@ def build():
 
 
 if __name__ == "__main__":
-    build()
+    build(check_only=("--check" in sys.argv))

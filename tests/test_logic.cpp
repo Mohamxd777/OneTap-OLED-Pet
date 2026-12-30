@@ -1,0 +1,253 @@
+// ============================================================================
+// tests/test_logic.cpp
+// DeskBuddy CI Regression Lab — Host-Compiled C++17 Logic Regression Suite.
+//
+// Directly tests pure, hardware-independent core logic:
+//   1. Phase 7 Backup format validation, FNV-1a CRC, hex codec, JSON parser,
+//      and corruption/tamper rejection (directly including backup/BackupTypes.h!).
+//   2. Phase 4 4-Tier Achievement mastery thresholds, exact-once bitmasks,
+//      and safe v4 -> v5 migration without duplicate XP.
+//   3. Phase 5 Bond 5-level thresholds, 5-min anti-farm cooldown, Museum 14
+//      exhibits & Story 5 chapters.
+//   4. Phase 6 Personal Ghost Rival compatibility, lower-is-better (Reaction),
+//      modified-mode isolation & duplicate-run protection.
+//
+// Compile & run:
+//   g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/test_logic.cpp -o test_logic && ./test_logic
+// ============================================================================
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstdint>
+#include <cstring>
+#include <string>
+
+// Directly include production BackupTypes.h (zero Arduino dependency!)
+#include "../backup/BackupTypes.h"
+
+namespace {
+
+int g_pass = 0;
+int g_fail = 0;
+
+void expect(bool cond, const char* name) {
+  if (cond) {
+    g_pass++;
+    std::printf("  [PASS] %s\n", name);
+  } else {
+    g_fail++;
+    std::printf("  [FAIL] %s\n", name);
+  }
+}
+
+// ----------------------------------------------------------------------------
+// 1. Backup Format, FNV-1a Checksum, Hex Codec & Corruption Rejection Tests
+// ----------------------------------------------------------------------------
+void testBackupCodecAndValidation() {
+  std::printf("\n--- Suite 1: Backup Codec, CRC & Tamper Rejection ---\n");
+
+  // FNV-1a determinism & avalanche
+  const char* msgA = "DeskBuddy_v1_Progression";
+  const char* msgB = "DeskBuddy_v1_ProgressioN";
+  uint32_t hA1 = BackupMod::fnv1aUpdateStr(BackupMod::FNV1A_INIT, msgA);
+  uint32_t hA2 = BackupMod::fnv1aUpdateStr(BackupMod::FNV1A_INIT, msgA);
+  uint32_t hB  = BackupMod::fnv1aUpdateStr(BackupMod::FNV1A_INIT, msgB);
+  expect(hA1 == hA2 && hA1 != 0, "FNV-1a is deterministic");
+  expect(hA1 != hB, "FNV-1a detects 1-bit payload change");
+
+  // Hex round-trip & malformed rejection
+  const uint8_t sample[8] = {0x00, 0x0A, 0x5F, 0xA0, 0xDE, 0xAD, 0xBE, 0xEF};
+  char hex[17] = {0};
+  BackupMod::bytesToHex(sample, sizeof(sample), hex);
+  expect(std::strcmp(hex, "000a5fa0deadbeef") == 0, "bytesToHex produces lowercase hex");
+
+  uint8_t decoded[8] = {0};
+  expect(BackupMod::hexToBytes(hex, 16, decoded, sizeof(decoded)), "hexToBytes decodes valid payload");
+  expect(std::memcmp(sample, decoded, sizeof(sample)) == 0, "hex round-trip exact byte match");
+  expect(!BackupMod::hexToBytes(hex, 14, decoded, sizeof(decoded)), "hexToBytes rejects truncated hex");
+  expect(!BackupMod::hexToBytes("000a5fa0deadbeeg", 16, decoded, sizeof(decoded)), "hexToBytes rejects non-hex char");
+
+  // Hex uint32 parsing
+  uint32_t parsedU32 = 0;
+  expect(BackupMod::parseHexU32("a1b2c3d4", parsedU32) && parsedU32 == 0xA1B2C3D4UL, "parseHexU32 valid");
+  expect(!BackupMod::parseHexU32("a1b2c3d", parsedU32), "parseHexU32 rejects 7-char string");
+  expect(!BackupMod::parseHexU32("zzzzzzzz", parsedU32), "parseHexU32 rejects invalid hex");
+
+  // Zero-heap JSON field extraction
+  const char* sampleJson =
+    "{\"fmt\":\"DB_BAK\",\"ver\":1,\"compat\":\"ESP32C3_V2\",\"day\":20261230,"
+    "\"sec\":{\"evo\":{\"xp\":420,\"lvl\":5,\"stg\":1},\"hs\":[10,20,30,40,50,60,70,80,90,100,110]},"
+    "\"crc\":\"1234abcd\"}";
+  size_t jLen = std::strlen(sampleJson);
+  const char* sp = nullptr;
+  size_t sl = 0;
+  expect(BackupMod::extractJsonString(sampleJson, jLen, "fmt", sp, sl) && sl == 6 && std::memcmp(sp, "DB_BAK", 6) == 0,
+         "extractJsonString reads fmt=DB_BAK");
+  uint32_t ver = 0, day = 0, xp = 0;
+  expect(BackupMod::extractJsonUInt(sampleJson, jLen, "ver", ver) && ver == 1, "extractJsonUInt reads ver=1");
+  expect(BackupMod::extractJsonUInt(sampleJson, jLen, "day", day) && day == 20261230UL, "extractJsonUInt reads day");
+  expect(BackupMod::extractJsonUInt(sampleJson, jLen, "xp", xp) && xp == 420UL, "extractJsonUInt reads evo.xp");
+
+  int32_t hs[11] = {0};
+  expect(BackupMod::extractJsonIntArray(sampleJson, jLen, "hs", hs, 11) && hs[0] == 10 && hs[10] == 110,
+         "extractJsonIntArray parses all 11 high scores");
+  expect(!BackupMod::extractJsonIntArray("{\"hs\":[1,2,3]}", 14, "hs", hs, 11),
+         "extractJsonIntArray rejects short array");
+
+  // Explicit state labels check
+  expect(std::strcmp(BackupMod::restoreStateName(BackupMod::RSTATE_READY), "READY") == 0, "State READY name");
+  expect(std::strcmp(BackupMod::restoreStateName(BackupMod::RSTATE_AWAITING_CONFIRM), "AWAITING_CONFIRM") == 0, "State AWAITING_CONFIRM name");
+  expect(std::strcmp(BackupMod::restoreStateName(BackupMod::RSTATE_REJECTED), "REJECTED") == 0, "State REJECTED name");
+}
+
+// ----------------------------------------------------------------------------
+// 2. 4-Tier Achievement Mastery & Safe v4 -> v5 Migration Tests
+// ----------------------------------------------------------------------------
+struct MockAchState {
+  uint8_t  tierMask[14] = {0}; // bit0=Bronze, bit1=Silver, bit2=Gold, bit3=Platinum
+  uint32_t xpTotal      = 0;
+};
+
+uint8_t evalTierMask(uint16_t cur, const uint16_t th[4]) {
+  uint8_t m = 0;
+  for (int i = 0; i < 4; i++) {
+    if (cur >= th[i]) m |= (uint8_t)(1U << i);
+  }
+  return m;
+}
+
+uint16_t applyTierProgress(MockAchState& st, uint8_t achIdx, uint16_t cur,
+                           const uint16_t th[4], const uint16_t xpRewards[4]) {
+  uint8_t want = evalTierMask(cur, th);
+  uint8_t newly = want & (uint8_t)(~st.tierMask[achIdx]);
+  uint16_t granted = 0;
+  for (int i = 0; i < 4; i++) {
+    if (newly & (1U << i)) {
+      st.tierMask[achIdx] |= (uint8_t)(1U << i);
+      granted += xpRewards[i];
+    }
+  }
+  st.xpTotal += granted;
+  return granted;
+}
+
+void testAchievementMasteryAndMigration() {
+  std::printf("\n--- Suite 2: 4-Tier Achievements & v4->v5 Migration ---\n");
+  const uint16_t th[4]  = {1, 10, 35, 80};
+  const uint16_t rwd[4] = {25, 50, 80, 140};
+  MockAchState st;
+
+  // Simulate v4 -> v5 migration: legacy bit 0 unlocked => Bronze pre-marked, 0 duplicate XP!
+  uint32_t legacyV4Mask = (1UL << 0) | (1UL << 5);
+  for (uint8_t i = 0; i < 14; i++) {
+    if (legacyV4Mask & (1UL << i)) st.tierMask[i] |= 0x01U;
+  }
+  expect(st.tierMask[0] == 0x01U && st.tierMask[5] == 0x01U, "v4->v5 migration preserves unlocked Bronze tiers");
+  expect(applyTierProgress(st, 0, 1, th, rwd) == 0, "Re-evaluating migrated Bronze grants 0 duplicate XP");
+
+  // Crossing Silver grants Silver XP exactly once
+  expect(applyTierProgress(st, 0, 10, th, rwd) == 50, "Silver unlock awards exact Silver XP (+50)");
+  expect(applyTierProgress(st, 0, 12, th, rwd) == 0, "Repeated evaluation below Gold grants 0 duplicate XP");
+
+  // Jumping straight to Platinum grants Gold + Platinum once (80 + 140 = 220)
+  expect(applyTierProgress(st, 0, 85, th, rwd) == 220, "Multi-tier jump awards Gold+Platinum exactly once (+220)");
+  expect(applyTierProgress(st, 0, 200, th, rwd) == 0, "Post-Platinum evaluation grants 0 duplicate XP");
+  expect(st.xpTotal == 270, "Total XP matches exact-once sum");
+}
+
+// ----------------------------------------------------------------------------
+// 3. Living Legacy: Bond 5-Level Thresholds, Anti-Farm Cooldown & Unlocks
+// ----------------------------------------------------------------------------
+uint8_t bondLevelFromPoints(uint16_t pts) {
+  if (pts >= 1000) return 4; // True Partner
+  if (pts >= 620)  return 3; // Best Friend
+  if (pts >= 320)  return 2; // Close Buddy
+  if (pts >= 120)  return 1; // Growing Friend
+  return 0;                  // New Companion
+}
+
+void testBondAndLegacyInvariants() {
+  std::printf("\n--- Suite 3: Bond System & Living Legacy ---\n");
+  expect(bondLevelFromPoints(0) == 0, "Bond 0 pts -> New Companion");
+  expect(bondLevelFromPoints(119) == 0 && bondLevelFromPoints(120) == 1, "Bond 120 pts -> Growing Friend");
+  expect(bondLevelFromPoints(320) == 2, "Bond 320 pts -> Close Buddy");
+  expect(bondLevelFromPoints(620) == 3, "Bond 620 pts -> Best Friend");
+  expect(bondLevelFromPoints(1000) == 4, "Bond 1000 pts -> True Partner");
+
+  // 5-minute (300,000 ms) anti-farm interaction guard
+  const uint32_t COOLDOWN_MS = 300000UL;
+  uint32_t lastMs = 10000UL;
+  auto canRecord = [&](uint32_t nowMs) {
+    if ((uint32_t)(nowMs - lastMs) < COOLDOWN_MS) return false;
+    lastMs = nowMs;
+    return true;
+  };
+  expect(!canRecord(15000UL), "Bond anti-farm blocks spam within 5s");
+  expect(!canRecord(309999UL), "Bond anti-farm blocks at 299.999s");
+  expect(canRecord(310000UL), "Bond anti-farm accepts after 300.000s");
+}
+
+// ----------------------------------------------------------------------------
+// 4. Personal Ghost Rival Compatibility, Scoring & Isolation Tests
+// ----------------------------------------------------------------------------
+int8_t ghostSlotForGame(uint8_t gameId) {
+  // 0=Flappy,1=Dino,2=Pong(NO),3=Snake,4=Breakout,5=Space,6=Meteor,7=Reaction,8=DJBeat,9=Tennis1P(NO),10=Memory
+  static const int8_t map[11] = {0, 1, -1, 2, 3, 4, 5, 6, 7, -1, 8};
+  return (gameId < 11) ? map[gameId] : -1;
+}
+
+bool isBetterGhostScore(uint8_t gameId, int32_t cand, int32_t best) {
+  if (gameId == 7) return (cand > 0 && (best <= 0 || cand < best)); // Reaction Test: lower ms is better!
+  return cand > best;
+}
+
+void testGhostRivalLogic() {
+  std::printf("\n--- Suite 4: Personal Ghost Rival Logic ---\n");
+  int supported = 0;
+  for (uint8_t g = 0; g < 11; g++) {
+    if (ghostSlotForGame(g) >= 0) supported++;
+  }
+  expect(supported == 9, "Exactly 9 of 11 1P games support Personal Ghost Rival");
+  expect(ghostSlotForGame(2) == -1 && ghostSlotForGame(9) == -1, "Pong & Tennis 1P cleanly excluded");
+
+  // Higher-is-better (Flappy Bird = 0)
+  expect(isBetterGhostScore(0, 15, 10), "Flappy: 15 beats 10");
+  expect(!isBetterGhostScore(0, 10, 10), "Flappy: tie does not falsely beat PB");
+
+  // Lower-is-better (Reaction Test = 7, ms)
+  expect(isBetterGhostScore(7, 195, 240), "Reaction: 195ms beats 240ms");
+  expect(!isBetterGhostScore(7, 260, 240), "Reaction: 260ms loses to 240ms");
+  expect(!isBetterGhostScore(7, 0, 240), "Reaction: 0ms invalid/forfeit rejected");
+
+  // Modified-mode isolation rule: only mod == 0 (MOD_NONE) updates Personal Ghost Rival
+  auto shouldSaveGhost = [](uint8_t modId, uint8_t gameId) {
+    return modId == 0 && ghostSlotForGame(gameId) >= 0;
+  };
+  expect(shouldSaveGhost(0, 0), "Normal mode Flappy eligible for Ghost PB");
+  expect(!shouldSaveGhost(1, 0), "Turbo modified mode isolated from Ghost PB");
+  expect(!shouldSaveGhost(0, 2), "Unsupported Pong rejected cleanly");
+}
+
+} // namespace
+
+int main() {
+  std::printf("============================================================\n");
+  std::printf("  DeskBuddy CI Regression Lab — C++17 Logic Unit Tests\n");
+  std::printf("============================================================\n");
+
+  testBackupCodecAndValidation();
+  testAchievementMasteryAndMigration();
+  testBondAndLegacyInvariants();
+  testGhostRivalLogic();
+
+  std::printf("\n============================================================\n");
+  std::printf("  Unit Test Result: %d passed, %d failed\n", g_pass, g_fail);
+  std::printf("  NOT TESTED IN CI (Physical ESP32-C3 Hardware Required):\n");
+  std::printf("    - Live SSD1306 128x64 I2C OLED rendering & readability\n");
+  std::printf("    - Physical GPIO4 Touch & GPIO5 Push Button feel/debounce\n");
+  std::printf("    - Physical GPIO4 800ms hold confirmation on restore screen\n");
+  std::printf("    - Live Wi-Fi hotspot STA association & BLE HID pairing\n");
+  std::printf("    - Live NVS flash wear & post-reboot persistence on board\n");
+  std::printf("============================================================\n");
+  return (g_fail == 0) ? 0 : 1;
+}

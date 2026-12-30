@@ -12,8 +12,15 @@
 // progression/ProgressionUI.h
 // 60 FPS Zero-Heap OLED Screens for Achievements & Daily Missions + Toast.
 //
+// Phase 5 OLED Readability Update:
+//   - Keeps the normal, clean, high-readability Achievements screen on OLED
+//     (name + unlocked/locked status + simple indicator bar).
+//   - Removes the crowded Achievement Mastery / B-S-G-P tier explanation view
+//     from the 128x64 OLED while keeping the complete 4-tier Mastery engine,
+//     56-tier NVS v5 records, rewards, and WebUI Mastery gallery 100% intact.
+//
 // Guarantees:
-//   - Crisp, uncluttered 128x64 layout.
+//   - Standard readable TextSize(1), zero crowded text.
 //   - ZERO heap allocations inside render().
 //   - ZERO Preferences/NVS writes inside render() or updateAndDraw().
 // ============================================================================
@@ -30,7 +37,7 @@ public:
   void enterAchievements() { achIdx_ = 0; }
   void enterMissions()     { msnIdx_ = 0; }
 
-  // --- Achievements Screen (returns true to exit to Main Menu) ---
+  // --- Normal Readable Achievements Screen (returns true to exit to Main Menu) ---
   bool updateAndDrawAchievements(Adafruit_SSD1306& oled, const TouchEvents& ev, uint32_t nowMs) {
     if (!mod_) return true;
     if (ev.exitHold) {
@@ -60,7 +67,7 @@ public:
     return false;
   }
 
-  // Non-blocking celebration toast overlay (call before oled.display() on Home)
+  // Non-blocking celebration toast overlay (drawn ONLY on Home — never interrupts games!)
   void drawToastIfActive(Adafruit_SSD1306& oled, uint32_t nowMs) const {
     if (!mod_ || !mod_->hasActiveToast(nowMs)) return;
     oled.fillRect(0, 44, 128, 20, SSD1306_BLACK);
@@ -76,7 +83,6 @@ public:
                                    uint8_t unlocked, uint32_t nowMs) {
     int16_t bob = (int16_t)roundf(sinf(nowMs * 0.005f) * 1.5f);
     int16_t y   = cy + bob;
-    // Ribbon medal / star badge
     oled.drawCircle(cx, y - 2, 8, SSD1306_WHITE);
     if (unlocked > 0) oled.fillCircle(cx, y - 2, 4, SSD1306_WHITE);
     else              oled.drawCircle(cx, y - 2, 3, SSD1306_WHITE);
@@ -89,7 +95,6 @@ public:
   static void drawMissionsIcon(Adafruit_SSD1306& oled, int16_t cx, int16_t cy,
                                uint8_t doneCount, uint32_t nowMs) {
     (void)nowMs;
-    // Clean clipboard with 3 mission check rows
     oled.drawRoundRect(cx - 9, cy - 10, 18, 22, 2, SSD1306_WHITE);
     oled.fillRect(cx - 4, cy - 12, 8, 3, SSD1306_WHITE);
     for (uint8_t r = 0; r < 3; r++) {
@@ -101,6 +106,7 @@ public:
   }
 
 private:
+  // Clean, uncluttered normal OLED Achievements card (no Mastery/tier explanations)
   void renderAchievements(Adafruit_SSD1306& oled, const TouchEvents& ev, uint32_t nowMs) const {
     const AchievementDef& def = ACHIEVEMENT_DEFS[achIdx_];
     bool unlocked = mod_->isUnlocked((AchievementId)achIdx_);
@@ -112,51 +118,48 @@ private:
 
     // Header
     oled.setCursor(2, 1);  oled.print(F("ACHIEVEMENTS"));
-    oled.setCursor(98, 1); oled.printf("%u/%u", (unsigned)mod_->unlockedCount(), (unsigned)ACH_COUNT);
+    oled.setCursor(96, 1); oled.printf("%u/%u", (unsigned)mod_->unlockedCount(), (unsigned)ACH_COUNT);
     oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
 
-    // Card with Name + Unlocked badge
-    oled.drawRoundRect(2, 13, 124, 34, 3, SSD1306_WHITE);
+    // Spacious readable card: Status badge + Name + Simple Unlocked/Locked line
+    oled.drawRoundRect(2, 14, 124, 30, 3, SSD1306_WHITE);
     if (unlocked) {
-      oled.fillRect(5, 16, 13, 9, SSD1306_WHITE);
+      oled.fillRect(6, 18, 15, 9, SSD1306_WHITE);
       oled.setTextColor(SSD1306_BLACK);
-      oled.setCursor(6, 17); oled.print(F("OK"));
+      oled.setCursor(8, 19); oled.print(F("OK"));
       oled.setTextColor(SSD1306_WHITE);
     } else {
-      oled.drawRect(5, 16, 13, 9, SSD1306_WHITE);
-      oled.setCursor(9, 17); oled.print(F("-"));
+      oled.drawRect(6, 18, 15, 9, SSD1306_WHITE);
+      oled.setCursor(11, 19); oled.print(F("-"));
     }
 
-    oled.setCursor(21, 17);
+    oled.setCursor(25, 19);
     oled.print(def.name);
 
-    oled.setCursor(6, 28);
-    oled.print(def.desc);
-
-    oled.setCursor(6, 37);
+    oled.setCursor(8, 32);
     if (unlocked) {
-      if (dt >= 20240101UL) oled.printf("+%uXP  %lu", (unsigned)def.xpReward, (unsigned long)dt);
-      else                  oled.printf("+%uXP  UNLOCKED", (unsigned)def.xpReward);
+      if (dt >= 20240101UL) oled.printf("UNLOCKED  %lu", (unsigned long)dt);
+      else                  oled.print(F("UNLOCKED"));
     } else {
-      oled.printf("+%uXP  LOCKED", (unsigned)def.xpReward);
+      oled.print(F("LOCKED"));
     }
 
-    // Achievement indicator bar (fits all ACH_COUNT slots cleanly inside 128px)
+    // Simple 14-slot indicator dots (fits cleanly inside 128px)
     for (uint8_t i = 0; i < ACH_COUNT; i++) {
-      int16_t x = 10 + i * 11;
+      int16_t x = 9 + i * 8;
       bool u = mod_->isUnlocked((AchievementId)i);
       if (i == achIdx_) {
-        oled.drawRect(x - 1, 49, 8, 6, SSD1306_WHITE);
-        if (u) oled.fillRect(x + 1, 51, 4, 2, SSD1306_WHITE);
+        oled.drawRect(x - 1, 47, 7, 6, SSD1306_WHITE);
+        if (u) oled.fillRect(x + 1, 49, 3, 2, SSD1306_WHITE);
       } else if (u) {
-        oled.fillRect(x + 1, 51, 4, 3, SSD1306_WHITE);
+        oled.fillRect(x + 1, 49, 3, 3, SSD1306_WHITE);
       } else {
-        oled.drawPixel(x + 2, 52, SSD1306_WHITE);
+        oled.drawPixel(x + 2, 50, SSD1306_WHITE);
       }
     }
 
     oled.setCursor(2, 56);
-    oled.printf("%u/%u TAP:Next G5:Bk", (unsigned)(achIdx_ + 1), (unsigned)ACH_COUNT);
+    oled.printf("%2u/%2u TAP:Next G5:Bk", (unsigned)(achIdx_ + 1), (unsigned)ACH_COUNT);
 
     drawExitBar(oled, ev);
     oled.display();
@@ -168,12 +171,10 @@ private:
     oled.setTextColor(SSD1306_WHITE);
     oled.setTextSize(1);
 
-    // Header
-    oled.setCursor(2, 1);  oled.print(F("DAILY MISSIONS"));
+    oled.setCursor(2, 1);   oled.print(F("DAILY MISSIONS"));
     oled.setCursor(104, 1); oled.printf("%u/%u", (unsigned)mod_->missionsCompletedCount(), (unsigned)DAILY_MISSION_SLOTS);
     oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
 
-    // 3 readable mission rows (y = 13, 27, 41)
     for (uint8_t i = 0; i < DAILY_MISSION_SLOTS; i++) {
       const ActiveMission& m = mod_->missionSlot(i);
       const MissionDef&    d = ProgressionModule::missionDefFor(m.templateId);
@@ -190,21 +191,18 @@ private:
       oled.setCursor(4, y);
       oled.print(m.completed ? "[X]" : "[ ]");
       oled.print(' ');
-      // Truncate title cleanly to fit progress + XP
       for (uint8_t k = 0; k < 10 && d.title[k]; k++) oled.print(d.title[k]);
 
       oled.setCursor(86, y);
       if (m.completed) oled.printf("+%uXP", (unsigned)d.xpReward);
       else             oled.printf("%u/%u+%u", (unsigned)m.progress, (unsigned)d.target, (unsigned)d.xpReward);
 
-      // Tiny progress underline inside each row
       int16_t barW = 118;
       int16_t fill = (d.target > 0) ? (int16_t)((m.progress * barW) / d.target) : 0;
       uint16_t fg  = sel ? SSD1306_BLACK : SSD1306_WHITE;
       oled.drawFastHLine(5, y + 9, fill, fg);
     }
 
-    // Selected mission short description at bottom
     const ActiveMission& cur = mod_->missionSlot(msnIdx_);
     const MissionDef&    cd  = ProgressionModule::missionDefFor(cur.templateId);
     oled.setTextColor(SSD1306_WHITE);

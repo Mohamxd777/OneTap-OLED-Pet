@@ -136,7 +136,9 @@
       <button class="tab" data-atab="boss" onclick="setArcadeTab('boss')">Boss Arena (3)</button>
       <button class="tab" data-atab="cup" onclick="setArcadeTab('cup')">Tournaments (4)</button>
       <button class="tab" data-atab="mod" onclick="setArcadeTab('mod')">Modifiers (7)</button>
+      <button class="tab" data-atab="ghost" onclick="setArcadeTab('ghost')">Ghost Rival (9)</button>
     </div>
+    <div id="ghostBanner" class="gh-banner hidden"></div>
     <div id="arcadeGrid" class="grid-games"></div>
   </section>
 
@@ -185,6 +187,27 @@
     </div>
 
     <div id="worldGrid" class="grid-games"></div>
+
+    <!-- Living Legacy: Bond System, Living Museum & Story Chapters (Scoped inside Remaining Features) -->
+    <div class="panel leg-box" id="legacyPanel">
+      <div class="leg-head">
+        <div>
+          <h3 style="margin:0">The Living Legacy <span id="legBondBadge" class="badge mint">New Companion</span> <span id="legExhBadge" class="badge vio">0/14 Museum</span> <span id="legStoryBadge" class="badge amber">1/5 Story</span></h3>
+          <div id="legSub" class="sec-sub">Persistent companionship Bond, collectible Living Museum &amp; 5-Chapter World Story.</div>
+        </div>
+        <div class="actions-row">
+          <button class="btn-sm" onclick="cmd('/api/mode?m=bond')">OLED Bond</button>
+          <button class="btn-sm" onclick="cmd('/api/mode?m=museum')">OLED Museum</button>
+          <button class="btn-sm" onclick="cmd('/api/mode?m=story')">OLED Story</button>
+        </div>
+      </div>
+      <div id="legTabs" class="tabs">
+        <button class="tab act" data-ltab="bond" onclick="setLegacyTab('bond')">Bond System (5 Levels)</button>
+        <button class="tab" data-ltab="museum" onclick="setLegacyTab('museum')">Living Museum (14 Exhibits)</button>
+        <button class="tab" data-ltab="story" onclick="setLegacyTab('story')">Story Chapters (5)</button>
+      </div>
+      <div id="legContent"></div>
+    </div>
   </section>
 
   <!-- 6B. Progression & Statistics -->
@@ -209,8 +232,25 @@
     </div>
 
     <div class="panel">
-      <h3>Achievements <span class="sec-sub" style="margin:0">Unlocked permanently in NVS</span></h3>
-      <div id="achGrid" class="ach-grid"></div>
+      <div class="achm-head">
+        <div>
+          <h3 style="margin:0">Achievement Mastery <span id="achTierBadge" class="badge mint">0/56 Tiers</span> <span id="achPlatBadge" class="badge vio">0 Platinum</span></h3>
+          <div id="achMasterySub" class="sec-sub">4-tier progression: Bronze &rarr; Silver &rarr; Gold &rarr; Platinum (persisted in NVS)</div>
+        </div>
+        <button class="btn-sm" onclick="cmd('/api/mode?m=ach')">OLED Mastery</button>
+      </div>
+      <div class="achm-overall">
+        <div class="bar-track"><div id="achMasteryFill" class="bar-fill" style="width:0%"></div></div>
+      </div>
+      <div id="achFilterTabs" class="tabs achm-tabs">
+        <button class="tab act" data-afil="all" onclick="setAchFilter('all')">All (14)</button>
+        <button class="tab" data-afil="plat" onclick="setAchFilter('plat')">Platinum</button>
+        <button class="tab" data-afil="gold" onclick="setAchFilter('gold')">Gold+</button>
+        <button class="tab" data-afil="silv" onclick="setAchFilter('silv')">Silver+</button>
+        <button class="tab" data-afil="brz" onclick="setAchFilter('brz')">Bronze+</button>
+        <button class="tab" data-afil="prog" onclick="setAchFilter('prog')">In Progress</button>
+      </div>
+      <div id="achGrid" class="achm-grid"></div>
     </div>
   </section>
 
@@ -275,6 +315,54 @@
         </div>
         <div id="sysDiag" class="mono muted" style="font-size:11px">Waiting for telemetry...</div>
       </div>
+    </div>
+
+    <!-- Save & Restore Center (Phase 7 — Scoped inside Remaining Features) -->
+    <div class="panel bak-box" id="backupPanel">
+      <div class="bak-head">
+        <div>
+          <h3 style="margin:0">Save &amp; Restore Center <span id="bakStateBadge" class="bak-state s-ready">READY</span> <span id="bakVerBadge" class="badge cy">DB_BAK v1</span></h3>
+          <div class="sec-sub">Local versioned progression backups (Evolution, 4-Tier Mastery, Bond, Museum, Story, Arcade, Boss, World &amp; Ghost Rival). Wi-Fi passwords &amp; secrets are NEVER exported.</div>
+        </div>
+        <div class="actions-row">
+          <button id="btnBakExport" class="btn-pri btn-sm" onclick="exportBackup()">Create &amp; Export Backup</button>
+          <label class="btn-sm bak-file-lbl" for="bakFileInput">Inspect Backup (.json)</label>
+          <input id="bakFileInput" type="file" accept=".json,application/json" style="display:none" onchange="inspectBackupFile(event)">
+        </div>
+      </div>
+
+      <div id="bakStats" class="bak-stats"></div>
+
+      <!-- Mandatory Physical Confirmation Banner (Visible only when AWAITING_CONFIRM) -->
+      <div id="bakConfirmBanner" class="bak-confirm hidden">
+        <div class="bak-confirm-top">
+          <strong>Awaiting Physical Confirmation on DeskBuddy</strong>
+          <span id="bakCountdown" class="badge amber">35s left</span>
+        </div>
+        <div class="sec-sub" style="color:var(--txt);margin:0">
+          Backup passed double-checksum validation and is staged safely. <b>Hold GPIO4 Touch (~800 ms)</b> on DeskBuddy OLED to create a pre-restore Safety Snapshot and apply, or <b>press GPIO5</b> to cancel.
+        </div>
+        <div id="bakDevicePreview" class="mono" style="font-size:11px;color:var(--cy)"></div>
+        <div class="actions-row">
+          <button class="btn-coral btn-sm" onclick="cancelBackupRestore()">Cancel Staged Restore</button>
+        </div>
+      </div>
+
+      <!-- Local File Inspection & Validation Preview (Before Staging) -->
+      <div id="bakInspectBox" class="bak-inspect hidden">
+        <div class="bak-confirm-top">
+          <strong id="bakFileTitle">Selected Backup Preview</strong>
+          <span id="bakFileCompat" class="badge">Checking...</span>
+        </div>
+        <div id="bakFileGrid" class="bak-stats"></div>
+        <div id="bakFileMsg" class="sec-sub" style="margin:0"></div>
+        <div class="actions-row">
+          <button id="btnBakStage" class="btn-mint btn-sm" onclick="stageSelectedBackup()" disabled>Stage for Physical Confirmation</button>
+          <button class="btn-sm" onclick="clearSelectedBackup()">Clear File</button>
+        </div>
+      </div>
+
+      <div id="bakStatusNote" class="bak-note">Ready. All restores require physical GPIO4 confirmation on DeskBuddy and create an automatic pre-restore Safety Snapshot.</div>
     </div>
   </section>
 </div>

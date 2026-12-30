@@ -8,16 +8,15 @@
 
 // ============================================================================
 // progression/ProgressionModule.h
-// DeskBuddy v1.0 Phase 3 — Achievements & Daily Missions Core Engine.
+// DeskBuddy Evolution Phase 4 — 4-Tier Achievement Mastery & Daily Missions.
 //
 // Design Guarantees:
-//   - All 8 achievements + 3 daily mission slots tracked locally on ESP32-C3.
-//   - Idempotent unlocks & completions (zero duplicate XP on repeats/reboots).
+//   - All 14 achievements track 4 progressive tiers: Bronze, Silver, Gold, Platinum.
+//   - Exact-once idempotent rewards per tier (4 unlock bits + 4 claim bits per ach).
+//   - Modified game modes NEVER accidentally count toward normal game achievements.
 //   - Centralized XP reward path exclusively via EvolutionModule::awardXp().
-//   - Personality affects visual/audio presentation ONLY (never targets/XP).
-//   - Safe local-calendar daily reset (Cairo time): invalid/unsynced time
-//     NEVER resets missions; reboots on same day NEVER reset missions.
-//   - Zero heap allocations inside update/render paths.
+//   - Lossless v1/v2/v3/v4 -> v5 migration preserving all prior unlocks & dates.
+//   - Zero heap allocations inside update/render paths; fixed-buffer JSON output.
 // ============================================================================
 
 namespace ProgressionMod {
@@ -30,9 +29,9 @@ public:
     evo_  = evo;
     pers_ = pers;
 
-    bool loaded = storage_.load(data_);
+    bool migrated = false;
+    bool loaded   = storage_.load(data_, &migrated);
     if (!loaded || !missionsInitialized()) {
-      // Seed 3 valid distinct missions immediately (even before first NTP sync)
       uint32_t dk = 0;
       uint8_t  hr = 12;
       bool validTime = readValidLocalTime(dk, hr);
@@ -40,17 +39,59 @@ public:
       storage_.markChanged(data_, millis(), false);
     }
 
-    Serial.printf("[PROG] Loaded: ach=%u/%u msn=%u/%u day=%lu games=%u wins=%u focus=%u\n",
+    // Sync Evolution level from real EvolutionModule (never duplicates Bronze XP!)
+    if (evo_) {
+      uint16_t lvl = evo_->level();
+      if (lvl > data_.highestEvoLevel) {
+        data_.highestEvoLevel = lvl;
+        storage_.markChanged(data_, millis(), false);
+      }
+      evaluateAchievement(ACH_EVOLUTION, millis(), !migrated);
+    }
+
+    // Guarantee tierMask consistency on boot (no duplicate rewards!)
+    reconcileTierFlags(millis(), false);
+
+    Serial.printf("[PROG] Loaded v5: ach=%u/%u tiers=%u/%u plat=%u msn=%u/%u day=%lu games=%u wins=%u\n",
                   (unsigned)unlockedCount(), (unsigned)ACH_COUNT,
+                  (unsigned)totalTiersUnlocked(), (unsigned)TOTAL_MASTERY_TIERS,
+                  (unsigned)platinumCount(),
                   (unsigned)missionsCompletedCount(), (unsigned)DAILY_MISSION_SLOTS,
                   (unsigned long)data_.missionDayKey,
-                  (unsigned)data_.gamesCompleted, (unsigned)data_.gamesWon,
-                  (unsigned)data_.focusCompleted);
+                  (unsigned)data_.gamesCompleted, (unsigned)data_.gamesWon);
+  }
+
+  // Called once after Boss, World, and Arcade modules finish loading so persisted
+  // cross-module counters stay cleanly synchronized without duplicating storage!
+  void syncExternalStats(uint16_t bossWins, uint8_t bossDefeatedMask,
+                         uint16_t cupsCompleted, bool vaultOpen,
+                         bool vaultChallengeDone, uint8_t worldSecretCount,
+                         uint8_t modClearedCount, uint32_t nowMs) {
+    bool changed = false;
+    if (bossWins > data_.bossWins) { data_.bossWins = bossWins; changed = true; }
+    if ((data_.bossUniqueMask | (bossDefeatedMask & 0x07U)) != data_.bossUniqueMask) {
+      data_.bossUniqueMask |= (bossDefeatedMask & 0x07U);
+      changed = true;
+    }
+    if (cupsCompleted > data_.cupsCompleted) { data_.cupsCompleted = cupsCompleted; changed = true; }
+
+    uint8_t vm = computeVaultMilestones(vaultOpen, vaultChallengeDone, worldSecretCount, modClearedCount);
+    if (vm > data_.vaultMilestones) { data_.vaultMilestones = vm; changed = true; }
+
+    if (evo_ && evo_->level() > data_.highestEvoLevel) {
+      data_.highestEvoLevel = evo_->level();
+      changed = true;
+    }
+
+    if (changed) {
+      storage_.markChanged(data_, nowMs, false);
+    }
+    // Evaluate all achievements cleanly (idempotent: already-claimed tiers NEVER award again!)
+    reconcileTierFlags(nowMs, true);
   }
 
   void setToastCallback(ToastCb cb) { toastCb_ = cb; }
 
-  // Safe non-rendering periodic service (time-safe daily reset check + NVS debounce)
   void service(uint32_t nowMs) {
     if (nowMs - lastTimePollMs_ >= 2000UL) {
       lastTimePollMs_ = nowMs;
@@ -58,6 +99,11 @@ public:
       uint8_t  hr = 12;
       if (readValidLocalTime(dk, hr)) {
         evaluateCalendarDay(dk, nowMs);
+      }
+      if (evo_ && evo_->level() > data_.highestEvoLevel) {
+        data_.highestEvoLevel = evo_->level();
+        storage_.markChanged(data_, nowMs, false);
+        evaluateAchievement(ACH_EVOLUTION, nowMs, true);
       }
     }
     storage_.service(nowMs);
@@ -75,9 +121,7 @@ public:
     if ((data_.featuresMask & bit) == 0) {
       data_.featuresMask |= bit;
       storage_.markChanged(data_, nowMs, false);
-      if (popcount32(data_.featuresMask) >= 5) {
-        tryUnlockAchievement(ACH_COLLECTOR, nowMs);
-      }
+      evaluateAchievement(ACH_COLLECTOR, nowMs, true);
     }
     checkNightOwlIfValidTime(nowMs);
   }
@@ -85,16 +129,12 @@ public:
   void onToolUsed(uint8_t toolId, uint32_t nowMs) {
     onFeatureUsed(FEAT_TOOLS, nowMs);
     if (toolId < 9) {
-      // Explorer bitmask: bits 19..27 = 9 tools
       uint32_t expBit = 1UL << (19U + toolId);
       if ((data_.explorerMask & expBit) == 0) {
         data_.explorerMask |= expBit;
         storage_.markChanged(data_, nowMs, false);
-        if (popcount32(data_.explorerMask) >= 5) {
-          tryUnlockAchievement(ACH_EXPLORER, nowMs);
-        }
+        evaluateAchievement(ACH_EXPLORER, nowMs, true);
       }
-      // Daily mission: MSN_2_DIFF_TOOLS (deduplicated per day!)
       uint16_t dayBit = (uint16_t)(1U << toolId);
       if ((data_.dailyToolsMask & dayBit) == 0) {
         data_.dailyToolsMask |= dayBit;
@@ -112,9 +152,7 @@ public:
       if ((data_.explorerMask & bit) == 0) {
         data_.explorerMask |= bit;
         storage_.markChanged(data_, nowMs, false);
-        if (popcount32(data_.explorerMask) >= 5) {
-          tryUnlockAchievement(ACH_EXPLORER, nowMs);
-        }
+        evaluateAchievement(ACH_EXPLORER, nowMs, true);
       }
       if ((data_.dailyGamesMask & bit) == 0) {
         data_.dailyGamesMask |= bit;
@@ -124,20 +162,24 @@ public:
     }
   }
 
+  // Modified game runs (isModifiedMode == true) NEVER accidentally inflate normal
+  // First Victory / Game Addict / Perfect Reflex achievements!
   void onGameCompleted(bool is2P, uint8_t gameId, bool won, bool newBest,
-                       bool perfectReflex, uint32_t nowMs) {
+                       bool perfectReflex, uint32_t nowMs, bool isModifiedMode = false) {
     onGameStarted(is2P, gameId, nowMs);
 
-    data_.gamesCompleted++;
-    if (won) data_.gamesWon++;
-    storage_.markChanged(data_, nowMs, false);
+    if (!isModifiedMode) {
+      if (data_.gamesCompleted < 65000U) data_.gamesCompleted++;
+      if (won && data_.gamesWon < 65000U) data_.gamesWon++;
+      if (perfectReflex && data_.perfectReflexCount < 65000U) data_.perfectReflexCount++;
+      storage_.markChanged(data_, nowMs, false);
 
-    // Achievements
-    if (won) tryUnlockAchievement(ACH_FIRST_VICTORY, nowMs);
-    if (data_.gamesCompleted >= 10) tryUnlockAchievement(ACH_GAME_ADDICT, nowMs);
-    if (perfectReflex) tryUnlockAchievement(ACH_PERFECT_REFLEX, nowMs);
+      if (won) evaluateAchievement(ACH_FIRST_VICTORY, nowMs, true);
+      evaluateAchievement(ACH_GAME_ADDICT, nowMs, true);
+      if (perfectReflex) evaluateAchievement(ACH_PERFECT_REFLEX, nowMs, true);
+    }
 
-    // Daily missions
+    // Daily missions still count played/won sessions cleanly
     advanceMissionByTemplate(MSN_PLAY_3_GAMES, 1, nowMs);
     if (won) advanceMissionByTemplate(MSN_WIN_2_GAMES, 1, nowMs);
     if (newBest || (is2P && won)) advanceMissionByTemplate(MSN_BEAT_SCORE, 1, nowMs);
@@ -145,10 +187,10 @@ public:
 
   void onFocusSessionCompleted(uint32_t nowMs) {
     onFeatureUsed(FEAT_POMODORO, nowMs);
-    data_.focusCompleted++;
+    if (data_.focusCompleted < 65000U) data_.focusCompleted++;
     storage_.markChanged(data_, nowMs, false);
 
-    if (data_.focusCompleted >= 5) tryUnlockAchievement(ACH_FOCUS_MASTER, nowMs);
+    evaluateAchievement(ACH_FOCUS_MASTER, nowMs, true);
     advanceMissionByTemplate(MSN_FOCUS_1, 1, nowMs);
   }
 
@@ -157,45 +199,76 @@ public:
     checkNightOwlIfValidTime(nowMs);
   }
 
-  // Called ONLY on an actual evolution stage transition from EvolutionModule!
   void onEvolutionStageTransition(EvolutionMod::EvolutionStage newStage, uint32_t nowMs) {
-    if (newStage >= EvolutionMod::EVO_BUDDY) {
-      tryUnlockAchievement(ACH_EVOLUTION, nowMs);
+    uint16_t minLvl = (newStage >= EvolutionMod::EVO_ELITE) ? 8U :
+                      ((newStage >= EvolutionMod::EVO_BUDDY) ? 4U : 1U);
+    uint16_t curLvl = evo_ ? evo_->level() : minLvl;
+    uint16_t best   = max(curLvl, minLvl);
+    if (best > data_.highestEvoLevel) {
+      data_.highestEvoLevel = best;
+      storage_.markChanged(data_, nowMs, false);
     }
+    evaluateAchievement(ACH_EVOLUTION, nowMs, true);
   }
 
-  // Phase 4 idempotent achievement hooks (never award XP on repeated replays!)
-  void onWinterSceneDiscovered(uint32_t nowMs) {
-    tryUnlockAchievement(ACH_WINTER_FRIEND, nowMs);
+  // Anti-spam gated (30s cooldown after first unlock) so rapid re-taps can't farm Winter tiers!
+  void onWinterSceneDiscovered(uint32_t nowMs, bool bypassCooldown = false) {
+    bool firstTime = (data_.winterVisits == 0);
+    if (!firstTime && !bypassCooldown && (uint32_t)(nowMs - lastWinterCountMs_) < 30000UL) {
+      return;
+    }
+    lastWinterCountMs_ = nowMs;
+    if (data_.winterVisits < 65000U) data_.winterVisits++;
+    storage_.markChanged(data_, nowMs, false);
+    evaluateAchievement(ACH_WINTER_FRIEND, nowMs, true);
   }
 
   void onSecretEventWitnessed(uint32_t nowMs) {
-    tryUnlockAchievement(ACH_SECRET_SPOTTER, nowMs);
+    if (data_.secretsWitnessed < 65000U) data_.secretsWitnessed++;
+    storage_.markChanged(data_, nowMs, false);
+    evaluateAchievement(ACH_SECRET_SPOTTER, nowMs, true);
   }
 
-  // Phase 6: Boss Battles achievement + daily game mission integration (idempotent!)
   void onBossDefeated(uint8_t bossIdx, bool allDefeated, uint32_t nowMs) {
-    (void)bossIdx;
     onFeatureUsed(FEAT_GAMES, nowMs);
+    if (bossIdx < 3) data_.bossUniqueMask |= (uint8_t)(1U << bossIdx);
+    if (allDefeated) data_.bossUniqueMask = 0x07;
+    if (data_.bossWins < 65000U) data_.bossWins++;
+    storage_.markChanged(data_, nowMs, false);
+
     advanceMissionByTemplate(MSN_PLAY_3_GAMES, 1, nowMs);
     advanceMissionByTemplate(MSN_WIN_2_GAMES, 1, nowMs);
-    tryUnlockAchievement(ACH_BOSS_SLAYER, nowMs);
-    if (allDefeated) {
-      tryUnlockAchievement(ACH_DESK_LEGEND, nowMs);
-    }
+
+    evaluateAchievement(ACH_BOSS_SLAYER, nowMs, true);
+    evaluateAchievement(ACH_DESK_LEGEND, nowMs, true);
   }
 
-  // Evo Phase 2: Tournament & Secret Room achievement hooks (idempotent!)
   void onTournamentCompleted(uint32_t nowMs) {
     onFeatureUsed(FEAT_GAMES, nowMs);
-    tryUnlockAchievement(ACH_CUP_CHAMPION, nowMs);
+    if (data_.cupsCompleted < 65000U) data_.cupsCompleted++;
+    storage_.markChanged(data_, nowMs, false);
+    evaluateAchievement(ACH_CUP_CHAMPION, nowMs, true);
   }
 
   void onSecretRoomDiscovered(uint32_t nowMs) {
-    tryUnlockAchievement(ACH_SECRET_FOUND, nowMs);
+    if (data_.vaultMilestones < 1) {
+      data_.vaultMilestones = 1;
+      storage_.markChanged(data_, nowMs, false);
+    }
+    evaluateAchievement(ACH_SECRET_FOUND, nowMs, true);
   }
 
-  // Time-safe explicit date/time test hooks (for verification of daily reset & Night Owl)
+  void onVaultMilestoneUpdated(bool vaultOpen, bool challengeDone,
+                               uint8_t worldSecrets, uint8_t modClearedCount, uint32_t nowMs) {
+    uint8_t vm = computeVaultMilestones(vaultOpen, challengeDone, worldSecrets, modClearedCount);
+    if (vm > data_.vaultMilestones) {
+      data_.vaultMilestones = vm;
+      storage_.markChanged(data_, nowMs, false);
+      evaluateAchievement(ACH_SECRET_FOUND, nowMs, true);
+    }
+  }
+
+  // Time-safe explicit date/time test hooks
   bool testApplyCalendarDay(uint32_t candidateDayKey, bool validTime, uint32_t nowMs) {
     if (!validTime || candidateDayKey < 20240101UL || candidateDayKey > 20991231UL) {
       Serial.println(F("[PROG-TIME] Ignored invalid time -> missions preserved"));
@@ -210,20 +283,120 @@ public:
   }
 
   // ==========================================================================
-  // Read-Only Queries & Compact JSON Formatter (Zero Heap Churn!)
+  // 4-Tier Read-Only Queries & Compact Fixed-Buffer JSON Serializer
   // ==========================================================================
 
+  AchievementTier tierOf(AchievementId id) const {
+    uint8_t idx = (uint8_t)id;
+    if (idx >= ACH_COUNT) return TIER_NONE;
+    uint8_t m = data_.tierMask[idx] & 0x0FU;
+    if (m & 0x08U) return TIER_PLATINUM;
+    if (m & 0x04U) return TIER_GOLD;
+    if (m & 0x02U) return TIER_SILVER;
+    if (m & 0x01U) return TIER_BRONZE;
+    return TIER_NONE;
+  }
+
+  bool isTierUnlocked(AchievementId id, AchievementTier tier) const {
+    if ((uint8_t)id >= ACH_COUNT || tier == TIER_NONE || (uint8_t)tier > TIER_COUNT) return false;
+    return (data_.tierMask[(uint8_t)id] & (1U << ((uint8_t)tier - 1U))) != 0;
+  }
+
+  bool isTierRewardClaimed(AchievementId id, AchievementTier tier) const {
+    if ((uint8_t)id >= ACH_COUNT || tier == TIER_NONE || (uint8_t)tier > TIER_COUNT) return false;
+    return (data_.tierMask[(uint8_t)id] & (1U << (3U + (uint8_t)tier))) != 0;
+  }
+
   bool isUnlocked(AchievementId id) const {
-    if ((uint8_t)id >= ACH_COUNT) return false;
-    return (data_.unlockedMask & (1U << (uint8_t)id)) != 0;
+    return tierOf(id) >= TIER_BRONZE;
   }
 
   uint32_t unlockDate(AchievementId id) const {
-    if ((uint8_t)id >= ACH_COUNT) return 0;
-    return data_.unlockDay[(uint8_t)id];
+    return ((uint8_t)id < ACH_COUNT) ? data_.unlockDay[(uint8_t)id] : 0;
   }
 
-  uint8_t unlockedCount() const { return popcount32(data_.unlockedMask); }
+  uint16_t currentProgressFor(AchievementId id) const {
+    switch (id) {
+      case ACH_FIRST_VICTORY:  return data_.gamesWon;
+      case ACH_GAME_ADDICT:    return data_.gamesCompleted;
+      case ACH_FOCUS_MASTER:   return data_.focusCompleted;
+      case ACH_PERFECT_REFLEX: return data_.perfectReflexCount;
+      case ACH_NIGHT_OWL:      return data_.nightOwlDays;
+      case ACH_COLLECTOR:      return popcount32(data_.featuresMask);
+      case ACH_EVOLUTION: {
+        uint16_t lvl = evo_ ? evo_->level() : 1;
+        return max(lvl, data_.highestEvoLevel);
+      }
+      case ACH_EXPLORER:       return popcount32(data_.explorerMask);
+      case ACH_WINTER_FRIEND:  return data_.winterVisits;
+      case ACH_SECRET_SPOTTER: return data_.secretsWitnessed;
+      case ACH_BOSS_SLAYER:    return data_.bossWins;
+      case ACH_DESK_LEGEND: {
+        uint8_t uniq = popcount32(data_.bossUniqueMask & 0x07U);
+        if (uniq < 3) return uniq; // Bronze strictly requires all 3 unique bosses!
+        return max<uint16_t>(3U, data_.bossWins);
+      }
+      case ACH_CUP_CHAMPION:   return data_.cupsCompleted;
+      case ACH_SECRET_FOUND:   return data_.vaultMilestones;
+      default:                 return 0;
+    }
+  }
+
+  AchievementProgressView progressView(AchievementId id) const {
+    AchievementProgressView v;
+    if ((uint8_t)id >= ACH_COUNT) return v;
+    const AchievementDef& def = ACHIEVEMENT_DEFS[(uint8_t)id];
+    v.tier       = tierOf(id);
+    v.current    = currentProgressFor(id);
+    v.isPlatinum = (v.tier == TIER_PLATINUM);
+
+    if (v.isPlatinum) {
+      v.nextTarget = def.thresholds[3];
+      v.tierPct    = 100;
+      v.overallPct = 100;
+      return v;
+    }
+
+    uint8_t  nextIdx   = (uint8_t)v.tier; // 0=Bronze, 1=Silver, 2=Gold, 3=Platinum
+    uint16_t prevTh    = (nextIdx == 0) ? 0U : def.thresholds[nextIdx - 1];
+    uint16_t nextTh    = def.thresholds[nextIdx];
+    v.nextTarget       = nextTh;
+
+    uint16_t span      = (nextTh > prevTh) ? (nextTh - prevTh) : 1U;
+    uint16_t gained    = (v.current > prevTh) ? (v.current - prevTh) : 0U;
+    uint8_t  segPct    = (uint8_t)min<uint32_t>(100UL, ((uint32_t)gained * 100UL) / span);
+    v.tierPct          = segPct;
+    v.overallPct       = (uint8_t)min<uint16_t>(100U, (uint16_t)nextIdx * 25U + (segPct / 4U));
+    return v;
+  }
+
+  uint8_t unlockedCount() const {
+    uint8_t c = 0;
+    for (uint8_t i = 0; i < ACH_COUNT; i++) {
+      if (tierOf((AchievementId)i) >= TIER_BRONZE) c++;
+    }
+    return c;
+  }
+
+  uint8_t totalTiersUnlocked() const {
+    uint8_t c = 0;
+    for (uint8_t i = 0; i < ACH_COUNT; i++) {
+      c += popcount32(data_.tierMask[i] & 0x0FU);
+    }
+    return c;
+  }
+
+  uint8_t platinumCount() const {
+    uint8_t c = 0;
+    for (uint8_t i = 0; i < ACH_COUNT; i++) {
+      if (tierOf((AchievementId)i) == TIER_PLATINUM) c++;
+    }
+    return c;
+  }
+
+  uint8_t overallMasteryPct() const {
+    return (uint8_t)(((uint32_t)totalTiersUnlocked() * 100UL) / TOTAL_MASTERY_TIERS);
+  }
 
   uint8_t missionsCompletedCount() const {
     uint8_t c = 0;
@@ -244,6 +417,9 @@ public:
   ProgressionSnapshot snapshot() const {
     ProgressionSnapshot s;
     s.unlockedCount = unlockedCount();
+    s.tiersUnlocked = totalTiersUnlocked();
+    s.platinumCount = platinumCount();
+    s.masteryPct    = overallMasteryPct();
     s.missionsDone  = missionsCompletedCount();
     s.missionDayKey = data_.missionDayKey;
     s.dirty         = storage_.isDirty();
@@ -254,6 +430,9 @@ public:
   const ProgressionBlob& rawData() const { return data_; }
 
   // Fixed-buffer JSON serializer for GET /api/progression (zero dynamic String!)
+  // Preserves ALL existing keys (day, achDone, achTotal, msnDone, ach[].i/n/d/u/xp/dt, msn[])
+  // and adds 4-tier mastery fields (tiersDone, tiersTotal, platDone, masteryPct,
+  // ach[].t, cur, nx, pc, th:[b,s,g,p], rx:[b,s,g,p], rt, art)!
   int formatProgressionJson(char* buf, size_t cap) const {
     size_t pos = 0;
     auto app = [&](const char* fmt, ...) {
@@ -265,16 +444,31 @@ public:
       if (w > 0) pos += (size_t)w;
     };
 
-    app("{\"day\":%lu,\"achDone\":%u,\"achTotal\":%u,\"msnDone\":%u,\"ach\":[",
+    app("{\"day\":%lu,\"achDone\":%u,\"achTotal\":%u,\"tiersDone\":%u,\"tiersTotal\":%u,"
+        "\"platDone\":%u,\"masteryPct\":%u,\"msnDone\":%u,\"ach\":[",
         (unsigned long)data_.missionDayKey,
-        (unsigned)unlockedCount(), (unsigned)ACH_COUNT, (unsigned)missionsCompletedCount());
+        (unsigned)unlockedCount(), (unsigned)ACH_COUNT,
+        (unsigned)totalTiersUnlocked(), (unsigned)TOTAL_MASTERY_TIERS,
+        (unsigned)platinumCount(), (unsigned)overallMasteryPct(),
+        (unsigned)missionsCompletedCount());
+
     for (uint8_t i = 0; i < ACH_COUNT; i++) {
-      const AchievementDef& d = ACHIEVEMENT_DEFS[i];
-      app("%s{\"i\":%u,\"n\":\"%s\",\"d\":\"%s\",\"u\":%u,\"xp\":%u,\"dt\":%lu}",
+      const AchievementDef&   d = ACHIEVEMENT_DEFS[i];
+      AchievementProgressView v = progressView((AchievementId)i);
+      app("%s{\"i\":%u,\"n\":\"%s\",\"d\":\"%s\",\"u\":%u,\"xp\":%u,\"dt\":%lu,"
+          "\"t\":%u,\"cur\":%u,\"nx\":%u,\"pc\":%u,"
+          "\"th\":[%u,%u,%u,%u],\"rx\":[%u,%u,%u,%u],\"rt\":\"%s\"}",
           (i > 0) ? "," : "", (unsigned)i, d.name, d.desc,
-          isUnlocked((AchievementId)i) ? 1U : 0U,
-          (unsigned)d.xpReward, (unsigned long)data_.unlockDay[i]);
+          (v.tier >= TIER_BRONZE) ? 1U : 0U,
+          (unsigned)d.xpReward, (unsigned long)data_.unlockDay[i],
+          (unsigned)v.tier, (unsigned)v.current, (unsigned)v.nextTarget, (unsigned)v.overallPct,
+          (unsigned)d.thresholds[0], (unsigned)d.thresholds[1],
+          (unsigned)d.thresholds[2], (unsigned)d.thresholds[3],
+          (unsigned)d.tierXp[0], (unsigned)d.tierXp[1],
+          (unsigned)d.tierXp[2], (unsigned)d.tierXp[3],
+          d.platinumTitle);
     }
+
     app("],\"msn\":[");
     for (uint8_t i = 0; i < DAILY_MISSION_SLOTS; i++) {
       const ActiveMission& m = data_.missions[i];
@@ -288,30 +482,40 @@ public:
     return (int)pos;
   }
 
-  // Non-blocking OLED toast query (returns true while toast is active)
-  bool hasActiveToast(uint32_t nowMs) const { return nowMs < toastUntilMs_; }
-  const char* toastTitle() const { return toastTitle_; }
-  const char* toastSub()   const { return toastSub_; }
+  // Non-blocking OLED celebration toast query (never interrupts active gameplay!)
+  bool            hasActiveToast(uint32_t nowMs) const { return nowMs < toastUntilMs_; }
+  const char*     toastTitle() const                   { return toastTitle_; }
+  const char*     toastSub()   const                   { return toastSub_; }
+  AchievementTier toastTier()  const                   { return toastTier_; }
 
 private:
-  // Centralized XP award path (exclusively via Evolution Core!)
+  static uint8_t computeVaultMilestones(bool vaultOpen, bool challengeDone,
+                                        uint8_t worldSecrets, uint8_t modClearedCount) {
+    uint8_t m = 0;
+    if (vaultOpen) m = 1;
+    if (vaultOpen && (challengeDone || worldSecrets >= 3)) m = 2;
+    if (vaultOpen && challengeDone && worldSecrets >= 5) m = 3;
+    if (vaultOpen && challengeDone && worldSecrets >= 5 && modClearedCount >= 3) m = 4;
+    return m;
+  }
+
   void awardCentralXp(uint16_t xp, const char* reason, uint32_t nowMs) {
     if (xp == 0 || !evo_) return;
     evo_->awardXp(xp, reason, nowMs);
   }
 
-  // Personality affects presentation ONLY (never targets or XP!)
   void triggerPresentation(const char* title, const char* sub, uint16_t xp,
-                           bool isAchievement, uint32_t nowMs) {
+                           bool isAchievement, AchievementTier tier, uint32_t nowMs) {
     strncpy(toastTitle_, title ? title : "", sizeof(toastTitle_) - 1);
     toastTitle_[sizeof(toastTitle_) - 1] = '\0';
     strncpy(toastSub_, sub ? sub : "", sizeof(toastSub_) - 1);
     toastSub_[sizeof(toastSub_) - 1] = '\0';
-    toastUntilMs_ = nowMs + 2600UL;
+    toastTier_    = tier;
+    toastUntilMs_ = nowMs + ((tier == TIER_PLATINUM) ? 3600UL : 2600UL);
 
     if (pers_) {
       PersonalityMod::PersonalityContext ctx = isAchievement
-        ? PersonalityMod::PCTX_GAME_HIGHSCORE
+        ? ((tier >= TIER_GOLD) ? PersonalityMod::PCTX_MILESTONE_ACH : PersonalityMod::PCTX_GAME_HIGHSCORE)
         : PersonalityMod::PCTX_GAME_WIN;
       PersonalityMod::PersonalityReaction r = pers_->react(ctx, nowMs, false);
       pers_->queueHomeReaction(r);
@@ -319,30 +523,65 @@ private:
     if (toastCb_) toastCb_(toastTitle_, toastSub_, xp, isAchievement);
   }
 
-  // Idempotent achievement unlock: guaranteed once-only & single XP award!
-  bool tryUnlockAchievement(AchievementId id, uint32_t nowMs) {
+  // Evaluates all 4 tiers in ascending order; each tier unlocks & awards XP EXACTLY ONCE!
+  bool evaluateAchievement(AchievementId id, uint32_t nowMs, bool allowToast) {
     uint8_t idx = (uint8_t)id;
     if (idx >= ACH_COUNT) return false;
-    uint16_t bit = (uint16_t)(1U << idx);
-    if ((data_.unlockedMask & bit) != 0) return false; // Already unlocked!
-
-    data_.unlockedMask |= bit;
-    uint32_t dk = 0; uint8_t hr = 0;
-    if (readValidLocalTime(dk, hr)) data_.unlockDay[idx] = dk;
 
     const AchievementDef& def = ACHIEVEMENT_DEFS[idx];
-    storage_.markChanged(data_, nowMs, true); // Urgent debounce save
-    awardCentralXp(def.xpReward, def.name, nowMs);
-    if (pers_) pers_->rememberMilestone(idx, nowMs);
+    uint16_t cur = currentProgressFor(id);
+    bool anyNew = false;
 
-    char sub[28];
-    snprintf(sub, sizeof(sub), "+%u XP UNLOCKED!", (unsigned)def.xpReward);
-    triggerPresentation(def.name, sub, def.xpReward, true, nowMs);
+    for (uint8_t tIdx = 0; tIdx < TIER_COUNT; tIdx++) {
+      if (cur < def.thresholds[tIdx]) break; // Thresholds are strictly ascending
 
-    Serial.printf("[ACH] UNLOCKED #%u '%s' (+%u XP, day=%lu)\n",
-                  (unsigned)idx, def.name, (unsigned)def.xpReward,
-                  (unsigned long)data_.unlockDay[idx]);
-    return true;
+      uint8_t unlockBit = (uint8_t)(1U << tIdx);
+      uint8_t claimBit  = (uint8_t)(1U << (4U + tIdx));
+      AchievementTier tier = (AchievementTier)(tIdx + 1U);
+
+      if ((data_.tierMask[idx] & unlockBit) == 0) {
+        data_.tierMask[idx] |= unlockBit;
+        data_.unlockedMask  |= (uint16_t)(1U << idx);
+        uint32_t dk = 0; uint8_t hr = 0;
+        if (readValidLocalTime(dk, hr)) data_.unlockDay[idx] = dk;
+        anyNew = true;
+      }
+
+      if ((data_.tierMask[idx] & claimBit) == 0) {
+        // Exact-once reward claim bit set BEFORE awarding XP (guards against recursion!)
+        data_.tierMask[idx] |= claimBit;
+        uint16_t xp = def.tierXp[tIdx];
+        storage_.markChanged(data_, nowMs, true);
+        awardCentralXp(xp, def.name, nowMs);
+        if (pers_) pers_->rememberMilestone(idx, nowMs);
+
+        Serial.printf("[ACH] TIER UP #%u '%s' -> %s (+%u XP, cur=%u/%u)\n",
+                      (unsigned)idx, def.name, tierName(tier), (unsigned)xp,
+                      (unsigned)cur, (unsigned)def.thresholds[tIdx]);
+
+        if (allowToast) {
+          char sub[28];
+          if (tier == TIER_PLATINUM) {
+            snprintf(sub, sizeof(sub), "PLATINUM! +%uXP", (unsigned)xp);
+          } else {
+            snprintf(sub, sizeof(sub), "%s! +%u XP", tierName(tier), (unsigned)xp);
+          }
+          triggerPresentation(def.name, sub, xp, true, tier, nowMs);
+        }
+        anyNew = true;
+      }
+    }
+    return anyNew;
+  }
+
+  void reconcileTierFlags(uint32_t nowMs, bool allowToast) {
+    for (uint8_t i = 0; i < ACH_COUNT; i++) {
+      // Ensure unlockedMask mirror always stays synced with tierMask
+      if ((data_.tierMask[i] & 0x0FU) != 0) {
+        data_.unlockedMask |= (uint16_t)(1U << i);
+      }
+      evaluateAchievement((AchievementId)i, nowMs, allowToast);
+    }
   }
 
   void advanceMissionByTemplate(MissionTemplateId tpl, uint8_t delta, uint32_t nowMs) {
@@ -360,70 +599,54 @@ private:
         bool justDone = (m.progress >= def.target);
         if (justDone) {
           m.completed = 1;
-          storage_.markChanged(data_, nowMs, true); // Urgent debounce save
+          storage_.markChanged(data_, nowMs, true);
           awardCentralXp(def.xpReward, def.title, nowMs);
 
           char sub[28];
           snprintf(sub, sizeof(sub), "MISSION +%u XP!", (unsigned)def.xpReward);
-          triggerPresentation(def.title, sub, def.xpReward, false, nowMs);
+          triggerPresentation(def.title, sub, def.xpReward, false, TIER_NONE, nowMs);
 
           Serial.printf("[MSN] COMPLETED slot=%u '%s' (%u/%u, +%u XP)\n",
                         (unsigned)i, def.title, (unsigned)m.progress,
                         (unsigned)def.target, (unsigned)def.xpReward);
         } else {
           storage_.markChanged(data_, nowMs, false);
-          Serial.printf("[MSN] Progress slot=%u '%s' %u/%u\n",
-                        (unsigned)i, def.title, (unsigned)m.progress, (unsigned)def.target);
         }
       }
     }
   }
 
-  // --- Safe Local Calendar Time (Cairo) & Daily Reset ---
   static bool readValidLocalTime(uint32_t& dayKeyOut, uint8_t& hourOut) {
     struct tm ti;
-    if (!getLocalTime(&ti, 0)) return false; // Non-blocking!
+    if (!getLocalTime(&ti, 0)) return false;
     int year = ti.tm_year + 1900;
     int mon  = ti.tm_mon + 1;
     int mday = ti.tm_mday;
-    if (year < 2024 || year > 2099 || mon < 1 || mon > 12 || mday < 1 || mday > 31) {
-      return false;
-    }
+    if (year < 2024 || year > 2099 || mon < 1 || mon > 12 || mday < 1 || mday > 31) return false;
     dayKeyOut = (uint32_t)year * 10000UL + (uint32_t)mon * 100UL + (uint32_t)mday;
     hourOut   = (uint8_t)ti.tm_hour;
     return true;
   }
 
   bool evaluateCalendarDay(uint32_t validDayKey, uint32_t nowMs, bool immediate = false) {
-    // First valid time sync after fresh offline start -> anchor day WITHOUT wiping progress!
     if (data_.missionDayKey == 0) {
       data_.missionDayKey = validDayKey;
       storage_.markChanged(data_, nowMs, false);
-      Serial.printf("[PROG-TIME] Anchored mission day=%lu (progress preserved)\n",
-                    (unsigned long)validDayKey);
       return false;
     }
-
-    // Same day or backward clock jump -> NEVER reset!
     if (validDayKey <= data_.missionDayKey) {
       pendingNextDayKey_ = 0;
       return false;
     }
-
-    // Require 2 consecutive consistent readings unless explicit test call (guards NTP jitter)
     if (!immediate) {
       if (pendingNextDayKey_ != validDayKey) {
         pendingNextDayKey_ = validDayKey;
         return false;
       }
     }
-
     pendingNextDayKey_ = 0;
-    uint32_t oldDay    = data_.missionDayKey;
     seedDailyMissions(validDayKey);
     storage_.markChanged(data_, nowMs, true);
-    Serial.printf("[PROG-TIME] New local day %lu -> %lu: daily missions reset (3 slots)\n",
-                  (unsigned long)oldDay, (unsigned long)validDayKey);
     return true;
   }
 
@@ -433,21 +656,15 @@ private:
     return recordNightOwlDay(dk, hr, nowMs);
   }
 
-  // Late-night window: 22:00..05:59 local Cairo time; deduplicated by calendar day!
   bool recordNightOwlDay(uint32_t dayKey, uint8_t hour, uint32_t nowMs) {
     bool isLate = (hour >= 22 || hour < 6);
     if (!isLate) return false;
-    if (dayKey == data_.lastNightDayKey) return false; // Already counted today!
+    if (dayKey == data_.lastNightDayKey) return false;
 
     data_.lastNightDayKey = dayKey;
     if (data_.nightOwlDays < 255) data_.nightOwlDays++;
     storage_.markChanged(data_, nowMs, false);
-    Serial.printf("[PROG] Night Owl day %u/5 (day=%lu hr=%u)\n",
-                  (unsigned)data_.nightOwlDays, (unsigned long)dayKey, (unsigned)hour);
-
-    if (data_.nightOwlDays >= 5) {
-      tryUnlockAchievement(ACH_NIGHT_OWL, nowMs);
-    }
+    evaluateAchievement(ACH_NIGHT_OWL, nowMs, true);
     return true;
   }
 
@@ -455,7 +672,6 @@ private:
     for (uint8_t i = 0; i < DAILY_MISSION_SLOTS; i++) {
       if (data_.missions[i].templateId >= MISSION_POOL_COUNT) return false;
     }
-    // Ensure 3 distinct slots
     return (data_.missions[0].templateId != data_.missions[1].templateId) &&
            (data_.missions[1].templateId != data_.missions[2].templateId) &&
            (data_.missions[0].templateId != data_.missions[2].templateId);
@@ -465,15 +681,11 @@ private:
     data_.missionDayKey  = dayKey;
     data_.dailyGamesMask = 0;
     data_.dailyToolsMask = 0;
-
-    // Deterministic distinct 3-mission selection from the 7-template pool
     uint32_t seed = (dayKey > 0) ? (dayKey * 2654435761UL) : 1337UL;
     uint8_t  used = 0;
     for (uint8_t s = 0; s < DAILY_MISSION_SLOTS; s++) {
       uint8_t pick = (uint8_t)((seed + s * 3U) % MISSION_POOL_COUNT);
-      while ((used & (1U << pick)) != 0) {
-        pick = (uint8_t)((pick + 1U) % MISSION_POOL_COUNT);
-      }
+      while ((used & (1U << pick)) != 0) pick = (uint8_t)((pick + 1U) % MISSION_POOL_COUNT);
       used |= (uint8_t)(1U << pick);
       data_.missions[s].templateId = pick;
       data_.missions[s].progress   = 0;
@@ -488,9 +700,11 @@ private:
   ProgressionBlob                    data_;
   ToastCb                            toastCb_           = nullptr;
   uint32_t                           lastTimePollMs_    = 0;
+  uint32_t                           lastWinterCountMs_ = 0;
   uint32_t                           pendingNextDayKey_ = 0;
   char                               toastTitle_[24]    = "";
   char                               toastSub_[28]      = "";
+  AchievementTier                    toastTier_         = TIER_NONE;
   uint32_t                           toastUntilMs_      = 0;
 };
 

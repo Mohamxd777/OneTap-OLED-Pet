@@ -149,6 +149,8 @@ public:
   WorldAreaId currentArea() const { return (WorldAreaId)(data_.currentArea % AREA_COUNT); }
   WorldView   activeView()  const { return view_; }
   WeatherMood weather()     const { return weather_; }
+  void        setStoryMask(uint8_t mask) { storyMask_ = mask; }
+  uint8_t     storyMask() const { return storyMask_; }
 
   WorldSnapshot snapshot() const {
     WorldSnapshot s;
@@ -342,10 +344,15 @@ private:
       }
     }
 
-    // Area-Specific Living Residents, Character Interactions & Evolution/Achievement World Landmarks!
+    // Area-Specific Living Residents, Character Interactions & Story World Evolution!
+    bool storyEvolved = ((storyMask_ & (1U << (uint8_t)id)) != 0);
     if (id == AREA_COZY_MEADOW) {
       // DeskBuddy + Cat & Puppy playing together in Cozy Meadow!
       EyeEngine::drawMiniEyes(oled, 64, 24 - hop / 2, nowMs, acting);
+      if (storyEvolved) { // Story Ch.1 World Evolution: gentle meadow sparkflies
+        if (((nowMs / 280) & 1) == 0) oled.drawPixel(14, 18, SSD1306_WHITE);
+        else                          oled.drawPixel(112, 20, SSD1306_WHITE);
+      }
       if (evoSt >= 2) { // Elite Crown floating over home meadow!
         oled.drawLine(58, 14, 61, 10, SSD1306_WHITE);
         oled.drawLine(61, 10, 64, 13, SSD1306_WHITE);
@@ -367,7 +374,7 @@ private:
       // Ice peaks + Polar Aurora (when discovered) + 2 Penguins interacting w/ DeskBuddy!
       oled.drawTriangle(4, 54, 18, 30, 32, 54, SSD1306_WHITE);
       oled.drawTriangle(96, 54, 112, 28, 126, 54, SSD1306_WHITE);
-      if (secHas || acting) {
+      if (secHas || acting || storyEvolved) {
         for (int16_t ax = 16; ax < 112; ax += 4) {
           int16_t ay = 15 + (int16_t)(sinf(ax * 0.09f + nowMs * 0.004f) * 3.0f);
           oled.drawFastVLine(ax, ay, 3, SSD1306_WHITE);
@@ -379,6 +386,11 @@ private:
     } else if (id == AREA_WHISPER_WOODS) {
       // Pine silhouettes + Owl on branch + Fox + Bear waving!
       oled.drawFastHLine(0, 23, 30, SSD1306_WHITE);
+      if (storyEvolved) { // Story Ch.3 World Evolution: glowing woodland lantern under branch!
+        oled.drawFastVLine(27, 23, 4, SSD1306_WHITE);
+        oled.drawRect(25, 27, 5, 5, SSD1306_WHITE);
+        if ((nowMs / 240) & 1) oled.drawPixel(27, 29, SSD1306_WHITE);
+      }
       AnimalMod::drawSpriteP(oled, 10, 11, (acting || animF) ? AnimalMod::SPR_OWL_OPEN : AnimalMod::SPR_OWL_BLINK, 12, 12, false);
       int16_t fx = 36 + (int16_t)(sinf(nowMs * 0.002f) * 14.0f);
       AnimalMod::drawSpriteP(oled, fx, 42 - hop, animF ? AnimalMod::SPR_FOX_A : AnimalMod::SPR_FOX_B, 14, 12, false);
@@ -399,7 +411,7 @@ private:
       EyeEngine::drawMiniEyes(oled, 64, 22 - hop / 2, nowMs, true);
       AnimalMod::drawSpriteP(oled, 24, 34 - hop, acting ? AnimalMod::SPR_PENGUIN_WAVE : AnimalMod::SPR_PENGUIN_WALK_A, 12, 14, false);
       AnimalMod::drawSpriteP(oled, 92, 34 - hop, animF ? AnimalMod::SPR_RABBIT_HOP : AnimalMod::SPR_RABBIT_SIT, 12, 14, true);
-      if (secHas || acting) { // Secret Laser Encore beams!
+      if (secHas || acting || storyEvolved) { // Secret / Story Ch.4 Stage Spotlight Beams!
         oled.drawLine(0, 12, 64 + (int16_t)(sinf(nowMs * 0.01f) * 30), 53, SSD1306_WHITE);
         oled.drawLine(127, 12, 64 - (int16_t)(sinf(nowMs * 0.01f) * 30), 53, SSD1306_WHITE);
       }
@@ -420,10 +432,15 @@ private:
       // Central Evolution Monument
       oled.drawRoundRect(54, 32, 20, 22, 3, SSD1306_WHITE);
       EyeEngine::drawMiniEyes(oled, 64, 41, nowMs, acting);
-      if (evoSt >= 2) {
+      if (evoSt >= 2 || storyEvolved) {
         oled.fillTriangle(57, 32, 60, 26, 63, 32, SSD1306_WHITE);
         oled.fillTriangle(61, 32, 64, 24, 67, 32, SSD1306_WHITE);
         oled.fillTriangle(65, 32, 68, 26, 71, 32, SSD1306_WHITE);
+      }
+      if (storyEvolved) { // Story Ch.5 World Evolution: twin orbiting constellation halo!
+        float a = nowMs * 0.003f;
+        oled.fillCircle(64 + (int16_t)(cosf(a) * 18.0f), 26 + (int16_t)(sinf(a) * 5.0f), 1, SSD1306_WHITE);
+        oled.fillCircle(64 - (int16_t)(cosf(a) * 18.0f), 26 - (int16_t)(sinf(a) * 5.0f), 1, SSD1306_WHITE);
       }
       AnimalMod::drawSpriteP(oled, 22, 40 - hop, AnimalMod::SPR_PENGUIN_WAVE, 12, 14, false);
       AnimalMod::drawSpriteP(oled, 94, 42 - hop, animF ? AnimalMod::SPR_OWL_OPEN : AnimalMod::SPR_OWL_BLINK, 12, 12, true);
@@ -450,6 +467,7 @@ private:
 
   WorldView   view_             = WVIEW_MAP;
   uint8_t     mapCursor_        = 0;
+  uint8_t     storyMask_        = 1;
   WeatherMood weather_          = WEATHER_CALM;
   uint8_t     areaTaps_         = 0;
   uint32_t    areaEnterMs_      = 0;

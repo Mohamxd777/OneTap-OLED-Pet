@@ -10,6 +10,9 @@ webui/dist.html
 
 # Build outputs & binaries
 build/
+build_ci/
+tests/test_logic
+tests/test_logic.exe
 *.bin
 *.elf
 *.map

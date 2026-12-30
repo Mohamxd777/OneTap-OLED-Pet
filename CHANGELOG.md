@@ -2,6 +2,28 @@
 
 All notable changes to **OneTap OLED Pet (DeskBuddy)** are documented in this file.
 
+## [1.1.0] - 2026-12-30
+
+**DeskBuddy Evolution Phases 4–7 (`v2.0-P7`)** — Multi-Tier Achievement Mastery, Living Legacy, Personal Ghost Rival, Local Save & Restore Center, and Automated GitHub CI Regression Lab.
+
+### Added
+- **Phase 7 — Save & Restore Center + CI Regression Lab (`backup/`, `scripts/check_invariants.py`, `tests/test_logic.cpp`, `.github/workflows/deskbuddy-ci.yml`):**
+  - Compact versioned local progression backup format (`DB_BAK v1`, `ESP32C3_V2`) covering 10 progression sections (`evo`, `pers`, `prog`, `cust`, `boss`, `world`, `arc`, `leg`, `ghost`, `hs0..hs10`) while **strictly excluding** `"wifi_cfg"` and `secrets.h`.
+  - Double validation (outer FNV-1a 32-bit CRC + per-section exact size/schema version/inner FNV-1a checksum), isolated staging NVS (`bak_stg`), automatic pre-restore Safety Snapshot (`bak_safe`) with rollback on error, and **non-bypassable physical `GPIO4` hold confirmation** on OLED (`STATE_BACKUP_CONFIRM`).
+  - Scoped `.bak-*` **Save & Restore Center** inside Section 6 (`#sec-dj`) of the WebUI with explicit `READY` / `AWAITING_CONFIRM` / `IN_PROGRESS` / `COMPLETED` / `REJECTED` states, local file inspection preview, and `webui/build_webui.py --check` sync verification.
+  - Automated GitHub Actions CI Regression Lab running hardware pinout/BLE/Wi-Fi/secret-leak invariant checks (`scripts/check_invariants.py`), host-compiled C++17 logic regression tests (`tests/test_logic.cpp`), and full ESP32-C3 Arduino ESP32 Core `4.0.0` `arduino-cli` builds with Flash (≤ 70%) & SRAM (≤ 25%) resource gates.
+- **Phase 6 — Personal Ghost Rival (`ghost/`):**
+  - Compete against your own personal best across 9 compatible 1P games (2.5s pace curves, Reaction Test lower-ms benchmark, Memory milestone), cleanly excluding Pong/Tennis 1P and isolating modified runs (`MOD_NONE` only), with live OLED HUD and WebUI Ghost Rival tab.
+- **Phase 5 — The Living Legacy (`legacy/`):**
+  - Persistent 5-level **Bond System** with 5-minute anti-farm cooldown, **Living Museum** (14 collectible exhibits), **5 Living World Story Chapters**, and simplified OLED Achievements screen (detailed 4-tier Mastery lives cleanly in WebUI).
+- **Phase 4 — Achievement Mastery System (`progression/`):**
+  - 4-tier Bronze → Silver → Gold → Platinum progression across all 14 Achievements (56 total tiers) with lossless `v4 → v5` NVS migration, exact-once tier reward bitmasks, and WebUI Mastery gallery.
+
+### Verified Metrics (`ESP32-C3 SuperMini`, Core `4.0.0`, `huge_app`)
+- Flash: `1,869,953 / 3,145,728 B` (`59%`)
+- Static SRAM: `54,776 / 327,680 B` (`16%`)
+- Runtime Free Heap (Wi-Fi + mDNS + BLE active): `~46.8 KB` (`maxBlk = 34.8 KB`)
+
 ## [1.0.0] - 2026-12-29
 
 First complete public milestone release incorporating **DeskBuddy v0.8 → v0.9 → v1.0 (Phases 1–6) → Device-First Architecture → Evolution Phases 1–3 (`v2.0-P3`)**.

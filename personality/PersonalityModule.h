@@ -92,11 +92,16 @@ public:
 
   bool flushIfDirty(uint32_t nowMs) { return storage_.flushIfDirty(nowMs); }
 
-  // --- Evolution Stage Awareness (injected cleanly without circular header deps) ---
+  // --- Evolution & Bond Context Awareness (injected cleanly without circular header deps) ---
   void setEvolutionContext(uint8_t evoStage, uint16_t evoLevel) {
     evoStage_ = evoStage;
     evoLevel_ = evoLevel;
   }
+
+  void setBondContext(uint8_t bondLevel) {
+    bondLevel_ = bondLevel;
+  }
+  uint8_t bondLevel() const { return bondLevel_; }
 
   // --- Meaningful Memory Recorders (only mark dirty on meaningful milestones!) ---
   void rememberGame(bool is2P, uint8_t gameId, bool won, uint32_t nowMs) {
@@ -287,8 +292,25 @@ public:
       default:               resolvePlayful(ctx, lateHour, r); break;
     }
 
-    // Evolution-stage richness: Buddy/Elite add subtle contextual captions on key events!
-    if (!r.line[0] && evoStage_ >= 1 && r.tag && r.tag[0] &&
+    // Evolution & Bond richness: higher Bond levels add varied affectionate reactions (anti-repetition!)
+    if (!r.line[0] && bondLevel_ >= 1 && (uint32_t)(nowMs - lastBondLineMs_) >= 18000UL &&
+        (ctx == PCTX_USER_CUDDLE || ctx == PCTX_RETURN_HOME || ctx == PCTX_SESSION_RETURN ||
+         ctx == PCTX_IDLE_TICK || ctx == PCTX_WORLD_DISCOVERY || ctx == PCTX_MILESTONE_ACH)) {
+      static const char* const BOND_LINES_L1[] = { "Hey pal!", "Glad ur here", "Nice vibes!" };
+      static const char* const BOND_LINES_L2[] = { "Trusted bud!", "Always ready", "Best duo!" };
+      static const char* const BOND_LINES_L3[] = { "Close friend", "My favorite!", "Heart synced" };
+      static const char* const BOND_LINES_L4[] = { "Soulmate!", "Legacy bond*", "Forever pal!" };
+      const char* const* tbl = (bondLevel_ >= 4) ? BOND_LINES_L4 :
+                               (bondLevel_ == 3) ? BOND_LINES_L3 :
+                               (bondLevel_ == 2) ? BOND_LINES_L2 : BOND_LINES_L1;
+      uint8_t pick = (bondStep_++) % 3U;
+      snprintf(r.line, sizeof(r.line), "%s", tbl[pick]);
+      if (bondLevel_ >= 3 && (ctx == PCTX_USER_CUDDLE || ctx == PCTX_RETURN_HOME)) {
+        r.emotion = (pick == 0) ? EMO_LOVE : ((pick == 1) ? EMO_STARRY : EMO_HAPPY);
+      }
+      lastBondLineMs_ = nowMs;
+      setCaption(r.line, nowMs, 2500UL);
+    } else if (!r.line[0] && evoStage_ >= 1 && r.tag && r.tag[0] &&
         (ctx == PCTX_GAME_WIN || ctx == PCTX_GAME_HIGHSCORE || ctx == PCTX_FOCUS_DONE)) {
       snprintf(r.line, sizeof(r.line), "%s%s", (evoStage_ >= 2) ? "* " : "", r.tag);
       setCaption(r.line, nowMs, 2400UL);
@@ -652,6 +674,9 @@ private:
   uint8_t               step_               = 0;
   uint8_t               evoStage_           = 0;
   uint16_t              evoLevel_           = 1;
+  uint8_t               bondLevel_          = 0;
+  uint8_t               bondStep_           = 0;
+  uint32_t              lastBondLineMs_     = 0;
   uint8_t               lastRareIdx_        = 255;
   uint32_t              bootMs_             = 0;
   uint32_t              lastInteractionMs_  = 0;

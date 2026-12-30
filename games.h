@@ -102,12 +102,24 @@ public:
   }
 
   using GameResultCb = void (*)(bool won, bool newBest, int score);
+  using GameStartCb  = void (*)(GameId id, uint8_t activeMod);
 
   void setTempoBpm(uint16_t bpm) { tempoBpm_ = constrain(bpm, 70, 190); }
   void setResultCallback(GameResultCb cb) { resultCb_ = cb; }
+  void setStartCallback(GameStartCb cb)   { startCb_ = cb; }
   void setReactionTag(const char* tag) { reactionTag_ = tag ? tag : ""; }
-  GameId activeGame() const { return active_; }
-  int    highScore(GameId id) const { return (id < GAME_COUNT) ? highScore_[id] : 0; }
+  void setGhostTag(const char* tag) {
+    strncpy(ghostTag_, tag ? tag : "", sizeof(ghostTag_) - 1);
+    ghostTag_[sizeof(ghostTag_) - 1] = '\0';
+  }
+  void setGhostHud(const char* hud) {
+    strncpy(ghostHud_, hud ? hud : "", sizeof(ghostHud_) - 1);
+    ghostHud_[sizeof(ghostHud_) - 1] = '\0';
+  }
+  GameId  activeGame() const     { return active_; }
+  int     currentScore() const   { return score_; }
+  bool    isGameOver() const     { return gameOver_; }
+  int     highScore(GameId id) const { return (id < GAME_COUNT) ? highScore_[id] : 0; }
   void   setModifier(uint8_t mod) { activeMod_ = mod; }
   uint8_t activeModifier() const { return activeMod_; }
   bool   isPaused() const { return paused_ && !gameOver_; }
@@ -128,6 +140,9 @@ public:
     uint32_t now = millis();
     gameStartMs_ = now;
     stateMs_     = now;
+    ghostTag_[0] = '\0';
+    ghostHud_[0] = '\0';
+    if (startCb_) startCb_(id, activeMod_);
 
     switch (id) {
       case GAME_FLAPPY:   initFlappy();   break;
@@ -285,6 +300,13 @@ private:
   }
 
   void drawIntroBanner(Adafruit_SSD1306& oled, uint32_t nowMs) {
+    // Non-intrusive live Personal Ghost Rival pace indicator (zero heap!)
+    if (ghostHud_[0] && activeMod_ == 0 && active_ != GAME_PONG && active_ != GAME_TENNIS_1P) {
+      oled.setTextSize(1);
+      oled.setTextColor(SSD1306_WHITE);
+      oled.setCursor(42, 1);
+      oled.print(ghostHud_);
+    }
     if (nowMs - gameStartMs_ < 1800) {
       oled.fillRect(0, 53, 128, 11, SSD1306_BLACK);
       oled.drawFastHLine(0, 53, 128, SSD1306_WHITE);
@@ -340,7 +362,10 @@ private:
       oled.print(F("Best : ")); oled.print(highScore_[active_]);
     }
 
-    if (reactionTag_[0]) {
+    if (ghostTag_[0]) {
+      oled.setCursor(16, 41);
+      oled.print(ghostTag_);
+    } else if (reactionTag_[0]) {
       oled.setCursor(16, 41);
       oled.print(reactionTag_);
     }
@@ -1285,5 +1310,8 @@ private:
   uint32_t     stateMs_     = 0;
   uint16_t     tempoBpm_    = 118;
   GameResultCb resultCb_    = nullptr;
+  GameStartCb  startCb_     = nullptr;
   const char*  reactionTag_ = "";
+  char         ghostTag_[24]= "";
+  char         ghostHud_[14]= "";
 };

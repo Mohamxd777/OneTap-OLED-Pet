@@ -140,22 +140,38 @@ web_companion.h        # Local HTTP server, mDNS recovery, fixed-buffer JSON & 4
 webui/                 # Visual-first HTML/CSS/JS source, sprite extractor & gzipped PROGMEM header
 animals/               # 21 1-bit PROGMEM animal sprites & 8 scenes (incl. Penguin Winter)
 arcade/                # Championships, 7 compatible modifiers & 5-page Secret Developer Vault
+backup/                # Phase 7 local Save & Restore Center (DB_BAK v1, FNV-1a CRC, GPIO4 confirm)
 battery/               # Filtered LiPo ADC telemetry, DJ charging/low animations & fail-safes
 boss/                  # 3-Boss Arena combat engine & NVS records
 customization/         # Themes, accessories, eye styles, idle preferences & 6 secret events
 evolution/             # Baby/Buddy/Elite stages, XP leveling & debounced NVS persistence
+ghost/                 # Phase 6 Personal Ghost Rival (9 compatible 1P games, 2.5s pace curves)
+legacy/                # Phase 5 Living Legacy (5-level Bond, 14-exhibit Museum, 5 Story Chapters)
 lyrics/                # Local 8-song PROGMEM LRC parser, Arabic RTL shaper & Circular DJ Visualizer
 personality/           # 4 local personalities, NVS habit memory & rarity-tiered reactions
-progression/           # 14 achievements & 3 daily missions with idempotent reward guards
+progression/           # 14 4-tier Mastery achievements (56 tiers) & 3 daily missions (v4->v5 NVS)
 wifi/                  # Async 2.4 GHz scanner, multi-SSID NVS failover & AP captive portal
 world/                 # 5-area Living World map, weather & hidden discoveries
+scripts/               # CI hardware invariant, asset sync & secret-leak checker
+tests/                 # Host-compiled C++17 regression logic test suite
+.github/workflows/     # Automated ESP32-C3 Core 4.0.0 CI Regression Lab
 ```
 
-**Measured ESP32-C3 SuperMini Footprint (`v2.0-P3`):**
-- **Flash:** `1,813,217 / 3,145,728 B` (**57%** of `huge_app`)
-- **Static SRAM:** `52,784 / 327,680 B` (**16%**)
-- **Live Runtime Heap (Wi-Fi STA + mDNS + BLE simultaneous):** `~50.1 – 50.5 KB` free heap, `36.8 KB` max contiguous block
+**Measured ESP32-C3 SuperMini Footprint (`v2.0-P7`):**
+- **Flash:** `1,869,953 / 3,145,728 B` (**59%** of `huge_app`)
+- **Static SRAM:** `54,776 / 327,680 B` (**16%**)
+- **Live Runtime Heap (Wi-Fi STA + mDNS + BLE simultaneous):** `~46.8 KB` free heap, `34.8 KB` max contiguous block
 - **Rendering:** Non-blocking 60 FPS OLED loop with zero render-loop heap allocations and zero NVS writes inside render paths.
+
+---
+
+## Save & Restore Center & Automated CI Regression Lab
+
+- **Local Progression Backups:** Export/inspect/validate/stage all 10 progression sections (`DB_BAK v1`, `ESP32C3_V2`) directly from the WebUI **Save & Restore Center** (`#sec-dj`). Wi-Fi credentials (`wifi_cfg`) and `secrets.h` are never exported. Restores require double-checksum validation and **non-bypassable physical `GPIO4` hold confirmation** on the OLED, automatically creating a pre-restore Safety Snapshot (`bak_safe`).
+- **Automated CI (`.github/workflows/deskbuddy-ci.yml`):** Every push/PR to `main` runs:
+  1. `python3 scripts/check_invariants.py` (exact GPIO lock, BLE Consumer Control, `WIFI_POWER_8_5dBm`, Core `4.0.0` pin, `WebUiAssets.h` sync, zero secret leaks).
+  2. `g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/test_logic.cpp` (Backup codec/CRC, 4-tier achievements & migration, Bond/Legacy, Ghost Rival).
+  3. Full `arduino-cli` ESP32-C3 Core `4.0.0` build enforcing Flash ≤ 70% and SRAM ≤ 25%.
 
 ---
 

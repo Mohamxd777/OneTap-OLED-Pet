@@ -151,6 +151,50 @@ const WORLDS = [
 
 const LRCS = ['Amal Hayati','Hob Eh','El Hob Kollo','Laylat Hob','Tamally Maak','El Hawa Sultan','Mohtag','Wahashtini'];
 
+const BOND_LVLS = [
+  {lvl:0,n:'New Companion',pts:0,xp:0,perk:'Warm hello greetings'},
+  {lvl:1,n:'Familiar Pal',pts:40,xp:30,perk:'Playful idle winks & notes'},
+  {lvl:2,n:'Trusted Buddy',pts:120,xp:45,perk:'Heartfelt bond captions'},
+  {lvl:3,n:'Close Partner',pts:260,xp:65,perk:'Rare starry bond emotes'},
+  {lvl:4,n:'Legendary Bond',pts:480,xp:100,perk:'Soulmate greetings & aura'}
+];
+const LEG_RARS = ['Common','Uncommon','Rare','Epic','Mythic'];
+const LEG_EXHIBITS = [
+  {id:0,n:'Bronze Crest',cat:'Trophy',rar:0,xp:20,cond:'Unlock 5+ Bronze achievements',d:'First shelf of bronze DeskBuddy honours.'},
+  {id:1,n:'Silver Medal',cat:'Trophy',rar:1,xp:30,cond:'Unlock 3+ Silver achievement tiers',d:'Polished silver medallion of steady skill.'},
+  {id:2,n:'Gold Chalice',cat:'Trophy',rar:2,xp:45,cond:'Unlock 2+ Gold achievement tiers',d:'Gleaming gold chalice earned through mastery.'},
+  {id:3,n:'Platinum Relic',cat:'Trophy',rar:4,xp:80,cond:'Reach Platinum on any achievement',d:'Starlight relic celebrating pinnacle mastery.'},
+  {id:4,n:'Champion Cup',cat:'Trophy',rar:2,xp:35,cond:'Complete an Arcade Championship Cup',d:'Engraved trophy from the Arcade Championship.'},
+  {id:5,n:'Bug Core Shard',cat:'Combat',rar:1,xp:25,cond:'Defeat Glitch Bug in Boss Arena',d:'Stabilized pixel fragment from Glitch Bug.'},
+  {id:6,n:'Glacier Heart',cat:'Combat',rar:2,xp:35,cond:'Defeat Frost Golem in Boss Arena',d:'Crystalline ice shard that never melts.'},
+  {id:7,n:'Bass Crown',cat:'Combat',rar:3,xp:60,cond:'Defeat all 3 Bosses (Desk Legend)',d:'Resonant crown claimed from Mega DJ Bot.'},
+  {id:8,n:'Scarf Keepsake',cat:'World',rar:1,xp:25,cond:'Visit Penguin Winter or Penguin Glacier',d:'Miniature woven winter scarf from the snow.'},
+  {id:9,n:'5-Star Atlas',cat:'World',rar:3,xp:60,cond:'Discover all 5 Living World secrets',d:'Complete star chart linking all 5 realms.'},
+  {id:10,n:'Evo Prism',cat:'Legacy',rar:2,xp:35,cond:'Evolve to Buddy Bot or Elite Bot',d:'Refracting prism marking DeskBuddy evolution.'},
+  {id:11,n:'Dev Core Chip',cat:'Legacy',rar:3,xp:55,cond:'Unlock the Secret Developer Vault',d:'Hidden silicon artifact from the Vault.'},
+  {id:12,n:'Bond Locket',cat:'Legacy',rar:2,xp:40,cond:'Reach Trusted Buddy Bond (Level 3+)',d:'Warm keepsake of lasting companionship.'},
+  {id:13,n:'Starlight Tome',cat:'Story',rar:4,xp:75,cond:'Unlock Story Chapter 5 (Starlight Legacy)',d:'Chronicle preserving your entire Living Legacy.'}
+];
+const LEG_STORIES = [
+  {ch:0,area:0,t:'Meadow Awakening',a:'Cozy Meadow',fx:'Meadow sparkflies',req:'Always unlocked',d:'DeskBuddy wakes beside its desk home where Cat, Puppy & Bunny gather around the first glowing beacon.'},
+  {ch:1,area:1,t:'The Frozen Echo',a:'Penguin Glacier',fx:'Polar aurora sky',req:'Visit Glacier, 2 World Secrets, or Familiar Bond',d:'Frost crystals sealed ancient melodies under the ice while playful penguins kept DeskBuddy warm.'},
+  {ch:2,area:2,t:'Woodland Lanterns',a:'Whisper Woods',fx:'Glowing lantern',req:'3 Achievements, 2 World Secrets, or Buddy Bot',d:'Owl, Fox & Bear guard the forest fireflies that guide lost rhythms from the glacier toward the city.'},
+  {ch:3,area:3,t:'Rhythm Overdrive',a:'Neon DJ Plaza',fx:'Stage spotlights',req:'1 Boss Cleared, 1 Cup, or 3 World Secrets',d:'Corrupted signal bosses disrupted the Plaza beat — defeating them restores neon harmony across the dancefloor.'},
+  {ch:4,area:4,t:'Starlight Legacy',a:'Starlight Peak',fx:'Twin star halo',req:'4 World Secrets, 3 Bosses, Close Bond, or Elite Bot',d:'All five realms unite beneath the Starlight Observatory, turning your shared memories into living constellations.'}
+];
+
+const GHOST_SPECS = [
+  {s:0,g:0,n:'Flappy Bird',u:'pipes',m:'Pace 2.5s',low:false},
+  {s:1,g:1,n:'Chrome Dino',u:'dist',m:'Pace 2.5s',low:false},
+  {s:2,g:3,n:'Snake',u:'pts',m:'Pace 2.5s',low:false},
+  {s:3,g:4,n:'Breakout',u:'bricks',m:'Pace 2.5s',low:false},
+  {s:4,g:5,n:'Space Blaster',u:'kills',m:'Pace 2.5s',low:false},
+  {s:5,g:6,n:'Meteor Dodge',u:'dodge',m:'Pace 2.5s',low:false},
+  {s:6,g:7,n:'Reaction Test',u:'ms',m:'ms Bench',low:true},
+  {s:7,g:8,n:'DJ Beat Drop',u:'beats',m:'Pace 2.5s',low:false},
+  {s:8,g:10,n:'Memory Seq',u:'pts',m:'Milestone',low:false}
+];
+
 // ===== LIVE STATE =====
 const S = {
   online: false,
@@ -160,9 +204,18 @@ const S = {
   boss: null,
   world: null,
   arcade: null,
+  legacy: null,
+  ghost: null,
+  backup: null,
+  bakLocalRaw: null,
+  bakLocalValid: false,
+  bakPollId: null,
   animCat: 'All',
   arcadeTab: '1p',
   studioTab: 'thm',
+  achFilter: 'all',
+  legTab: 'bond',
+  legCat: 'All',
   preview: null, // {kind:'cust'|'emo'|'scene'|'ani', thm?, acc?, eye?, emo?, scene?, ani?, label}
   modal: null
 };
@@ -785,7 +838,9 @@ window.closeModal = function(){ S.modal = null; $('gameModal').classList.add('hi
 
 function renderArcade(){
   const grid = $('arcadeGrid');
+  const gBan = $('ghostBanner');
   grid.innerHTML = '';
+  if (gBan) gBan.classList.toggle('hidden', S.arcadeTab !== 'ghost');
   const a = S.arcade || {};
   const b = S.boss || {};
   const hs = a.hs || [];
@@ -868,7 +923,7 @@ function renderArcade(){
       card.querySelector('[data-go]').onclick = () => cmd(c.url);
       grid.appendChild(card);
     });
-  } else {
+  } else if (S.arcadeTab === 'mod') {
     const curMod = a.mod ?? 0;
     const clrMask = a.modMask ?? 0;
     MODS.forEach(m => {
@@ -883,6 +938,45 @@ function renderArcade(){
         `<div class="c-foot"><button class="${isAct?'btn-mint':'btn-pri'} btn-sm" data-go="1">${isAct?'Active':'Select Modifier'}</button></div>`;
       drawGameThumb(card.querySelector('canvas').getContext('2d'), 'mod', m.id, 0.5);
       card.querySelector('[data-go]').onclick = () => cmd('/api/arcade/mod?m=' + m.id);
+      grid.appendChild(card);
+    });
+  } else {
+    // Phase 6: Personal Ghost Rival (9 compatible Classic 1P games; real NVS data only!)
+    const gh = S.ghost || {set:0,tot:9,wins:0,runs:0,streak:0,lastGame:'None',lastOut:'NONE',lastDelta:0,games:[]};
+    if (gBan) {
+      const dTxt = gh.lastDelta > 0 ? ('+' + gh.lastDelta) : (gh.lastDelta < 0 ? String(gh.lastDelta) : '--');
+      gBan.innerHTML =
+        `<div class="msn-top"><span>&#128123; Personal Ghost Rival &middot; Race Your Own Best Classic Runs</span><span class="badge vio">${gh.set||0}/${gh.tot||9} Ghosts Active</span></div>`+
+        `<div class="gh-stats">`+
+          `<div class="stat-tile"><div class="stat-n" style="font-size:15px">${gh.wins||0}</div><div class="stat-l">Ghosts Beaten</div></div>`+
+          `<div class="stat-tile"><div class="stat-n" style="font-size:15px">${gh.runs||0}</div><div class="stat-l">Classic Runs</div></div>`+
+          `<div class="stat-tile"><div class="stat-n" style="font-size:15px">${gh.streak||0}x</div><div class="stat-l">Best PB Streak</div></div>`+
+          `<div class="stat-tile"><div class="stat-n" style="font-size:13px">${gh.lastGame||'None'}</div><div class="stat-l">${gh.lastOut||'NONE'} (${dTxt})</div></div>`+
+        `</div>`+
+        `<div class="gh-note">Excluded intentionally: Ping Pong 1P &amp; Tennis 1P (fixed CPU sets), 2P Versus (human duels), Boss Arena (own time records), and Modified runs (isolated from Ghost NVS).</div>`;
+    }
+    const gList = gh.games || [];
+    GHOST_SPECS.forEach(sp => {
+      const r = gList[sp.s] || {has:0,best:0,prev:0,last:0,dur:0,w:0,att:0,st:0,dt:0};
+      const fmt = v => (r.has && v > 0) ? (sp.low ? (v + 'ms') : String(v)) : '--';
+      const imp = (r.has && r.prev > 0) ? (sp.low ? (r.prev - r.best) : (r.best - r.prev)) : 0;
+      const impTxt = imp > 0 ? (sp.low ? ('-' + imp + 'ms') : ('+' + imp)) : '--';
+      const card = document.createElement('div');
+      card.className = 'card' + (r.has ? ' active-card' : '');
+      card.innerHTML =
+        `<div class="thumb"><canvas width="128" height="64"></canvas><span class="thumb-tag">${sp.m}</span><span class="thumb-tag r ${r.has?'mint':'amber'}">${r.has ? ('PB ' + fmt(r.best)) : 'NO GHOST'}</span></div>`+
+        `<h4 class="c-title">${sp.n}<span class="badge">${r.w||0}W/${r.att||0}R</span></h4>`+
+        (r.has
+          ? `<div class="gh-kv">`+
+              `<div class="gh-cell"><b>${fmt(r.best)}</b>Best</div>`+
+              `<div class="gh-cell"><b>${fmt(r.prev)}</b>Prev PB</div>`+
+              `<div class="gh-cell"><b class="${imp>0?'gh-delta-pos':''}">${impTxt}</b>Gain</div>`+
+            `</div>`+
+            `<div class="achm-meta"><span>Latest: <b>${fmt(r.last)}</b> (${(r.dur/10).toFixed(1)}s)</span><span class="mono">${r.dt||''}</span></div>`
+          : `<p class="c-desc">No Ghost recorded yet — finish 1 Classic run on DeskBuddy to create your rival.</p>`) +
+        `<div class="c-foot"><button class="btn-pri btn-sm" data-go="1">Race Ghost (1P)</button></div>`;
+      drawGameThumb(card.querySelector('canvas').getContext('2d'), '1p', sp.g, 0.5);
+      card.querySelector('[data-go]').onclick = () => cmd('/api/game?m=1p&i=' + sp.g);
       grid.appendChild(card);
     });
   }
@@ -1032,13 +1126,135 @@ function renderPersonalityAndWorld(){
     drawGameThumb(card.querySelector('canvas').getContext('2d'), 'world', area.id, 0.5);
     wg.appendChild(card);
   });
+  renderLegacy();
 }
+
+function drawExhibitThumb(ctx, id, unl){
+  clearOled(ctx);
+  const col = unl ? '#35f3ff' : '#3d536b';
+  ctx.fillStyle = col; ctx.strokeStyle = col; ctx.lineWidth = 1.5;
+  if (!unl) {
+    ctx.strokeRect(42, 12, 44, 40);
+    ctx.font = 'bold 20px monospace'; ctx.fillText('?', 58, 39);
+    return;
+  }
+  if (id <= 2 || id === 4) { drawGameThumb(ctx, 'cup', id === 4 ? 1 : 2, 0.5); return; }
+  if (id === 3 || id === 10) {
+    ctx.beginPath(); ctx.moveTo(64,8); ctx.lineTo(86,32); ctx.lineTo(64,56); ctx.lineTo(42,32); ctx.closePath(); ctx.stroke();
+    fillCircle(ctx, 64, 32, 6, '#b8a0ff');
+  } else if (id === 5) { drawGameThumb(ctx, 'boss', 0, 0.5); }
+  else if (id === 6) { drawGameThumb(ctx, 'boss', 1, 0.5); }
+  else if (id === 7) { drawAccessoryOverlay(ctx, 5, 0.5, '#ffbe55'); drawGameThumb(ctx, 'boss', 2, 0.5); }
+  else if (id === 8) { drawAnimalScene(ctx, 0, 0.5); }
+  else if (id === 9) { drawGameThumb(ctx, 'world', 4, 0.5); }
+  else if (id === 11) {
+    ctx.strokeRect(40, 14, 48, 36); ctx.fillRect(54, 24, 20, 16);
+    for (let x = 44; x <= 84; x += 8) { ctx.fillRect(x, 8, 2, 6); ctx.fillRect(x, 50, 2, 6); }
+  } else if (id === 12) {
+    fillCircle(ctx, 54, 26, 12, '#ff7c98'); fillCircle(ctx, 74, 26, 12, '#ff7c98');
+    ctx.fillStyle = '#ff7c98'; ctx.beginPath(); ctx.moveTo(43,31); ctx.lineTo(85,31); ctx.lineTo(64,54); ctx.closePath(); ctx.fill();
+  } else {
+    ctx.strokeRect(30, 10, 68, 44); ctx.beginPath(); ctx.moveTo(64,10); ctx.lineTo(64,54); ctx.stroke();
+    ctx.fillRect(38, 20, 18, 2); ctx.fillRect(38, 28, 18, 2); ctx.fillRect(72, 20, 18, 2); ctx.fillRect(72, 28, 18, 2);
+  }
+}
+
+window.setLegacyTab = function(t){
+  S.legTab = t;
+  document.querySelectorAll('#legTabs .tab').forEach(b => b.classList.toggle('act', b.dataset.ltab === t));
+  renderLegacy();
+};
+window.setLegacyCat = function(c){ S.legCat = c; renderLegacy(); };
+
+function renderLegacy(){
+  const box = $('legContent');
+  if (!box) return;
+  const lg = S.legacy || {bondLvl:0,bondName:'New Companion',bondPerk:'Warm hello greetings',bondPts:0,bondNext:40,bondPct:0,exhDone:0,exhTot:14,exhMask:0,exhDt:[],storyDone:1,storyTot:5,storyMask:1,storyDt:[]};
+  if ($('legBondBadge'))  $('legBondBadge').textContent = lg.bondName || 'New Companion';
+  if ($('legExhBadge'))   $('legExhBadge').textContent  = (lg.exhDone||0) + '/' + (lg.exhTot||14) + ' Museum';
+  if ($('legStoryBadge')) $('legStoryBadge').textContent= (lg.storyDone||1) + '/' + (lg.storyTot||5) + ' Story';
+
+  if (S.legTab === 'bond') {
+    const isMax = (lg.bondLvl || 0) >= 4;
+    box.innerHTML =
+      `<div class="leg-bond-hero">`+
+        `<div class="msn-top"><span>&#128150; ${lg.bondName||'New Companion'} (Level ${(lg.bondLvl||0)+1}/5)</span><span class="mono">${isMax ? (lg.bondPts||0)+' pts (MAX)' : (lg.bondPts||0)+' / '+(lg.bondNext||40)+' pts ('+(lg.bondPct||0)+'%)'}</span></div>`+
+        `<div class="sec-sub" style="margin:3px 0 7px">Active Reaction Perk: <b>${lg.bondPerk||'Warm hello greetings'}</b> &middot; Cooldown-gated interactions: ${lg.qInt||0}</div>`+
+        `<div class="bar-track"><div class="bar-fill" style="width:${Math.max(0,Math.min(100,lg.bondPct||0))}%"></div></div>`+
+      `</div>`+
+      `<div class="leg-bond-grid">` + BOND_LVLS.map(b => {
+        const done = (lg.bondLvl || 0) >= b.lvl;
+        const cur  = (lg.bondLvl || 0) === b.lvl;
+        return `<div class="leg-lvl${done?' on':''}${cur?' cur':''}">`+
+          `<div class="msn-top"><span>Lv${b.lvl+1} ${b.n}</span><span class="badge ${done?'mint':''}">${b.pts}pt</span></div>`+
+          `<div class="sec-sub" style="margin:0">${b.perk}${b.xp?' · +'+b.xp+' XP':''}</div>`+
+        `</div>`;
+      }).join('') + `</div>`;
+  } else if (S.legTab === 'museum') {
+    const cats = ['All','Trophy','Combat','World','Legacy','Story'];
+    const pills = `<div class="tabs" style="margin-bottom:8px">` +
+      cats.map(c => `<button class="tab${S.legCat===c?' act':''}" onclick="setLegacyCat('${c}')">${c}</button>`).join('') + `</div>`;
+    box.innerHTML = pills + `<div id="legExhGrid" class="leg-exh-grid"></div>`;
+    const grid = $('legExhGrid');
+    const mask = lg.exhMask || 0;
+    const dts  = lg.exhDt || [];
+    LEG_EXHIBITS.filter(e => S.legCat === 'All' || e.cat === S.legCat).forEach(e => {
+      const unl = (mask & (1 << e.id)) !== 0;
+      const dt  = dts[e.id] || 0;
+      const card = document.createElement('div');
+      card.className = 'card' + (unl ? ' active-card' : ' locked-card');
+      card.innerHTML =
+        `<div class="thumb"><canvas width="128" height="64"></canvas><span class="thumb-tag">${e.cat}</span><span class="thumb-tag r ${unl?'mint':'coral'}">${unl?'OWNED':'LOCKED'}</span></div>`+
+        `<h4 class="c-title">${e.n}<span class="leg-rar r${e.rar}">${LEG_RARS[e.rar]}</span></h4>`+
+        `<p class="c-desc">${unl ? e.d : ('Unlock: ' + e.cond)}</p>`+
+        `<div class="achm-meta"><span>+${e.xp} XP</span>${unl && dt ? '<span class="mono">'+dt+'</span>' : ''}</div>`;
+      drawExhibitThumb(card.querySelector('canvas').getContext('2d'), e.id, unl);
+      grid.appendChild(card);
+    });
+  } else {
+    const smask = lg.storyMask ?? 1;
+    const sdts  = lg.storyDt || [];
+    let curCh = 0;
+    for (let i = 0; i < LEG_STORIES.length; i++) if (smask & (1 << i)) curCh = i;
+    const nextCh = LEG_STORIES.find(c => (smask & (1 << c.ch)) === 0);
+    box.innerHTML =
+      `<div class="sec-sub" style="margin-bottom:8px">Current Chapter: <b>Ch.${curCh+1} ${LEG_STORIES[curCh].t}</b> &middot; ` +
+      (nextCh ? ('Next Milestone: Ch.' + (nextCh.ch+1) + ' (' + nextCh.req + ')') : 'All 5 Living World Story Chapters Unlocked!') + `</div>` +
+      `<div class="leg-story-list">` + LEG_STORIES.map(c => {
+        const unl = (smask & (1 << c.ch)) !== 0;
+        const isCur = (c.ch === curCh);
+        return `<div class="leg-ch${unl?' on':''}${isCur?' cur':''}">`+
+          `<div class="msn-top"><span>Ch.${c.ch+1}: ${c.t}</span><span class="badge ${unl?'mint':'coral'}">${unl?'OPEN':'LOCKED'}</span></div>`+
+          `<div class="sec-sub" style="margin:0">Area: <b>${c.a}</b> &middot; World Evolution: <b>${c.fx}</b></div>`+
+          `<div class="sec-sub" style="margin:0;color:var(--txt)">${unl ? c.d : ('Unlock: ' + c.req)}</div>`+
+          `<div class="achm-meta"><span>${sdts[c.ch] ? 'Unlocked '+sdts[c.ch] : ''}</span><button class="btn-sm" ${!unl?'disabled':''} onclick="cmd('/api/world/visit?a=${c.area}')">Visit ${c.a}</button></div>`+
+        `</div>`;
+      }).join('') + `</div>`;
+  }
+}
+
+const TIER_NAMES = ['Locked','Bronze','Silver','Gold','Platinum'];
+const TIER_SHORT = ['B','S','G','P'];
+window.setAchFilter = function(f){
+  S.achFilter = f;
+  document.querySelectorAll('#achFilterTabs .tab').forEach(b => b.classList.toggle('act', b.dataset.afil === f));
+  renderProgression();
+};
 
 function renderProgression(){
   const p = S.prog || {};
   const a = S.arcade || {};
   const b = S.boss || {};
-  $('achCountBadge').textContent = (p.achDone||0) + '/' + (p.achTotal||14) + ' Achievements';
+  const tiersDone = p.tiersDone ?? (p.achDone || 0);
+  const tiersTot  = p.tiersTotal || 56;
+  const platDone  = p.platDone || 0;
+  const mastPct   = p.masteryPct ?? Math.round((tiersDone * 100) / Math.max(1, tiersTot));
+
+  $('achCountBadge').textContent = (p.achDone||0) + '/' + (p.achTotal||14) + ' · ' + mastPct + '% Mastery';
+  if ($('achTierBadge'))   $('achTierBadge').textContent = tiersDone + '/' + tiersTot + ' Tiers';
+  if ($('achPlatBadge'))   $('achPlatBadge').textContent = platDone + '/' + (p.achTotal||14) + ' Platinum';
+  if ($('achMasteryFill')) $('achMasteryFill').style.width = Math.max(0, Math.min(100, mastPct)) + '%';
+  if ($('achMasterySub'))  $('achMasterySub').textContent = 'Overall Mastery: ' + mastPct + '% · Bronze \u2192 Silver \u2192 Gold \u2192 Platinum (exact-once NVS rewards)';
   $('msnCountBadge').textContent = (p.msnDone||0) + '/3' + (p.day ? ' · ' + p.day : '');
   $('bossRankBadge').textContent = b.title || 'Rookie';
 
@@ -1059,10 +1275,42 @@ function renderProgression(){
     ['Best Combo', 'x'+(b.combo||0)]
   ].map(x => `<div class="stat-tile"><div class="stat-n" style="font-size:14px">${x[1]}</div><div class="stat-l">${x[0]}</div></div>`).join('');
 
-  $('achGrid').innerHTML = (p.ach || []).map(x =>
-    `<div class="ach-card${x.u?' done':''}"><div class="msn-top"><span>${x.u?'&#127942;':'&#128274;'} ${x.n}</span><span class="badge ${x.u?'mint':''}">+${x.xp}</span></div>`+
-    `<div class="sec-sub" style="margin:0">${x.d}${x.u&&x.dt?' · '+x.dt:''}</div></div>`
-  ).join('');
+  const allAch = p.ach || [];
+  const filtered = allAch.filter(x => {
+    const t = x.t ?? (x.u ? 1 : 0);
+    if (S.achFilter === 'plat') return t === 4;
+    if (S.achFilter === 'gold') return t >= 3;
+    if (S.achFilter === 'silv') return t >= 2;
+    if (S.achFilter === 'brz')  return t >= 1;
+    if (S.achFilter === 'prog') return t < 4;
+    return true;
+  });
+
+  $('achGrid').innerHTML = filtered.map(x => {
+    const t   = x.t ?? (x.u ? 1 : 0);
+    const cur = x.cur ?? (x.u ? 1 : 0);
+    const th  = x.th || [1, 5, 15, 35];
+    const rx  = x.rx || [x.xp || 25, 50, 80, 140];
+    const nxt = x.nx ?? th[Math.min(3, t)];
+    const pct = Math.max(0, Math.min(100, x.pc ?? (t * 25)));
+    const isPlat = (t === 4);
+    const icon = isPlat ? '&#128081;' : (t >= 3 ? '&#127942;' : (t >= 1 ? '&#129351;' : '&#128274;'));
+    const nextLbl = isPlat
+      ? ('PLATINUM · Title: ' + (x.rt || 'Master'))
+      : ('Next ' + TIER_NAMES[t + 1] + ': ' + cur + '/' + nxt + ' (+' + rx[t] + ' XP)');
+    const steps = th.map((goal, idx) => {
+      const done = (t >= idx + 1);
+      return `<div class="achm-step${done ? ' on s'+(idx+1) : ''}"><b>${TIER_SHORT[idx]} ${goal}</b>+${rx[idx]}</div>`;
+    }).join('');
+    return `<div class="achm-card t${t}">`+
+      `<div class="msn-top"><span>${icon} ${x.n}</span><span class="achm-tier t${t}">${TIER_NAMES[t]}</span></div>`+
+      `<div class="sec-sub" style="margin:0">${x.d}</div>`+
+      `<div class="achm-meta"><span class="mono">${isPlat ? 'MAXED ('+cur+')' : cur+' / '+nxt}</span><span class="mono">${pct}%</span></div>`+
+      `<div class="bar-track"><div class="bar-fill achm-fill-t${Math.max(1,t)}" style="width:${pct}%"></div></div>`+
+      `<div class="achm-steps">${steps}</div>`+
+      `<div class="achm-meta"><span>${nextLbl}</span>${x.dt ? '<span class="mono">'+x.dt+'</span>' : ''}</div>`+
+    `</div>`;
+  }).join('') || '<div class="muted">No achievements match this filter yet.</div>';
 }
 
 function renderLyrics(){
@@ -1073,6 +1321,185 @@ function renderLyrics(){
     `<button class="${i===cur?'btn-pri':''} btn-sm" onclick="cmd('/api/sample?i=${i}')">${i+1}. ${n}</button>`
   ).join('');
 }
+
+// ===== PHASE 7: SAVE & RESTORE CENTER =====
+function renderBackup(){
+  const b = S.backup || {};
+  const state = b.state || 'READY';
+  const badge = $('bakStateBadge');
+  if (badge) {
+    badge.textContent = state;
+    badge.className = 'bak-state ' + (
+      state === 'AWAITING_CONFIRM' ? 's-wait' :
+      state === 'IN_PROGRESS'      ? 's-run'  :
+      state === 'COMPLETED'        ? 's-done' :
+      state === 'REJECTED'         ? 's-rej'  : 's-ready'
+    );
+  }
+  if ($('bakVerBadge')) $('bakVerBadge').textContent = (b.fmt || 'DB_BAK') + ' v' + (b.ver || 1);
+  if ($('bakStats')) {
+    $('bakStats').innerHTML = [
+      ['Format', (b.fmt || 'DB_BAK') + ' v' + (b.ver || 1)],
+      ['Target', b.compat || 'ESP32C3_V2'],
+      ['Safety Snap', b.safeSnap ? ('Saved' + (b.safeDay ? ' ' + b.safeDay : '')) : 'None yet'],
+      ['Last Export', b.expCrc ? ('#' + b.expCrc) : 'Not exported']
+    ].map(x => `<div class="stat-tile"><div class="stat-n" style="font-size:13px">${x[1]}</div><div class="stat-l">${x[0]}</div></div>`).join('');
+  }
+
+  const awaiting = (state === 'AWAITING_CONFIRM');
+  const cb = $('bakConfirmBanner');
+  if (cb) cb.classList.toggle('hidden', !awaiting);
+  if (awaiting) {
+    const pv = b.prev || {};
+    if ($('bakCountdown')) $('bakCountdown').textContent = (b.remSec ?? 0) + 's left';
+    if ($('bakDevicePreview')) {
+      $('bakDevicePreview').textContent =
+        'Staged CRC #' + (pv.crc || '--------') + ' · ' + (pv.sec || 10) + '/10 sections · Lvl ' + (pv.lvl || 1) +
+        ' (' + (pv.xp || 0) + ' XP) · Tiers ' + (pv.tiers || 0) + '/56 · Bond ' + (pv.bond || 0) + ' · Ghosts ' + (pv.gh || 0) + '/9';
+    }
+    if (!S.bakPollId) {
+      S.bakPollId = setInterval(async () => {
+        try {
+          S.backup = await fetchJson('/api/backup/status');
+          renderBackup();
+          if (S.backup.state !== 'AWAITING_CONFIRM') {
+            clearInterval(S.bakPollId); S.bakPollId = null;
+            if (S.backup.state === 'COMPLETED') toast('Restore completed! DeskBuddy reloading...', 'ok');
+            else if (S.backup.state === 'REJECTED') toast('Restore cancelled/rejected: ' + (S.backup.reason || ''), 'err');
+          }
+        } catch (e) {}
+      }, 1500);
+    }
+  } else if (S.bakPollId) {
+    clearInterval(S.bakPollId); S.bakPollId = null;
+  }
+
+  if ($('bakStatusNote')) {
+    const why = b.reason ? (' · ' + b.reason) : '';
+    $('bakStatusNote').textContent = 'State: ' + state + why + ' · Wi-Fi credentials & secrets are excluded by design.';
+  }
+}
+
+window.exportBackup = async function(){
+  try {
+    toast('Creating local progression backup...', 'ok');
+    const r = await fetch('/api/backup/export');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const txt = await r.text();
+    const obj = JSON.parse(txt);
+    const blob = new Blob([txt], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const day = obj.day || 'local';
+    a.href = url;
+    a.download = `deskbuddy_backup_v${obj.ver||1}_${day}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    toast('Backup exported (CRC #' + (obj.crc || 'ok') + ')', 'ok');
+    try { S.backup = await fetchJson('/api/backup/status'); renderBackup(); } catch (e) {}
+  } catch (e) {
+    toast('Export failed: ' + (e.message || e), 'err');
+  }
+};
+
+window.inspectBackupFile = function(ev){
+  const file = ev && ev.target && ev.target.files && ev.target.files[0];
+  if (!file) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    const raw = String(rd.result || '');
+    const box = $('bakInspectBox');
+    const btn = $('btnBakStage');
+    const compat = $('bakFileCompat');
+    const grid = $('bakFileGrid');
+    const msg = $('bakFileMsg');
+    $('bakFileTitle').textContent = file.name + ' (' + raw.length + ' B)';
+    box.classList.remove('hidden');
+    S.bakLocalRaw = null;
+    S.bakLocalValid = false;
+    btn.disabled = true;
+
+    try {
+      const o = JSON.parse(raw);
+      const req = ['evo','pers','prog','cust','boss','world','arc','leg','ghost','hs'];
+      const sec = o.sec || {};
+      const present = req.filter(k => sec[k] !== undefined && sec[k] !== null);
+      const fmtOk = (o.fmt === 'DB_BAK' && o.ver === 1 && o.compat === 'ESP32C3_V2');
+      const crcOk = (typeof o.crc === 'string' && /^[0-9a-fA-F]{8}$/.test(o.crc));
+      const allOk = fmtOk && crcOk && present.length === req.length;
+      const meta = o.meta || {};
+      compat.textContent = allOk ? 'COMPATIBLE' : 'INVALID / INCOMPATIBLE';
+      compat.className = 'badge ' + (allOk ? 'mint' : 'coral');
+      grid.innerHTML = [
+        ['Version', (o.fmt || '?') + ' v' + (o.ver ?? '?')],
+        ['Created', o.day || 'No NTP Date'],
+        ['Sections', present.length + '/10'],
+        ['CRC', o.crc ? ('#' + o.crc) : 'Missing'],
+        ['Evo Lvl', 'Lvl ' + (meta.evoLvl ?? sec.evo?.lvl ?? '?')],
+        ['Tiers', (meta.tiers ?? '?') + '/56'],
+        ['Bond', (meta.bond ?? '?') + ' pts'],
+        ['Ghosts', (meta.ghosts ?? '?') + '/9']
+      ].map(x => `<div class="stat-tile"><div class="stat-n" style="font-size:12.5px">${x[1]}</div><div class="stat-l">${x[0]}</div></div>`).join('');
+      if (allOk) {
+        S.bakLocalRaw = raw;
+        S.bakLocalValid = true;
+        btn.disabled = false;
+        msg.textContent = 'Client structure check passed. Click "Stage for Physical Confirmation" to run full ESP32 checksum validation and prompt GPIO4 confirmation.';
+      } else {
+        const missing = req.filter(k => sec[k] === undefined);
+        msg.textContent = 'Rejected locally: ' + (!fmtOk ? 'Incompatible format/version. ' : '') + (!crcOk ? 'Missing/bad CRC. ' : '') + (missing.length ? ('Missing sections: ' + missing.join(', ')) : '');
+      }
+    } catch (err) {
+      compat.textContent = 'CORRUPT JSON';
+      compat.className = 'badge coral';
+      grid.innerHTML = '';
+      msg.textContent = 'File is not valid JSON: ' + err.message;
+    }
+  };
+  rd.readAsText(file);
+};
+
+window.clearSelectedBackup = function(){
+  S.bakLocalRaw = null;
+  S.bakLocalValid = false;
+  if ($('bakFileInput')) $('bakFileInput').value = '';
+  if ($('bakInspectBox')) $('bakInspectBox').classList.add('hidden');
+  if ($('btnBakStage')) $('btnBakStage').disabled = true;
+};
+
+window.stageSelectedBackup = async function(){
+  if (!S.bakLocalValid || !S.bakLocalRaw) return;
+  try {
+    const r = await fetch('/api/backup/stage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: S.bakLocalRaw
+    });
+    const j = await r.json();
+    S.backup = j;
+    renderBackup();
+    if (r.ok) {
+      toast('Backup validated! Hold GPIO4 on DeskBuddy to confirm restore.', 'ok');
+    } else {
+      toast('Device rejected backup: ' + (j.reason || 'Validation failed'), 'err');
+    }
+  } catch (e) {
+    toast('Stage request failed: ' + (e.message || e), 'err');
+  }
+};
+
+window.cancelBackupRestore = async function(){
+  try {
+    const r = await fetch('/api/backup/cancel');
+    if (r.ok) S.backup = await r.json();
+    renderBackup();
+    toast('Staged restore cancelled.', 'ok');
+  } catch (e) {
+    toast('Cancel failed', 'err');
+  }
+};
 
 // ===== SYNC HEADER & HERO FROM /api/status =====
 function applyStatus(j){
@@ -1156,11 +1583,14 @@ async function seqRefresh(all){
   try {
     const st = await fetchJson('/api/status');
     applyStatus(st);
-    if (all || (pollTick % 5 === 0)) applyCustom(await fetchJson('/api/custom'));
-    if (all || (pollTick % 5 === 1)) applyArcade(await fetchJson('/api/arcade'));
-    if (all || (pollTick % 5 === 2)) { S.boss = await fetchJson('/api/boss'); renderArcade(); renderProgression(); }
-    if (all || (pollTick % 5 === 3)) { S.world = await fetchJson('/api/world'); renderPersonalityAndWorld(); }
-    if (all || (pollTick % 5 === 4)) { S.prog = await fetchJson('/api/progression'); renderProgression(); }
+    if (all || (pollTick % 8 === 0)) applyCustom(await fetchJson('/api/custom'));
+    if (all || (pollTick % 8 === 1)) applyArcade(await fetchJson('/api/arcade'));
+    if (all || (pollTick % 8 === 2)) { S.boss = await fetchJson('/api/boss'); renderArcade(); renderProgression(); }
+    if (all || (pollTick % 8 === 3)) { S.world = await fetchJson('/api/world'); renderPersonalityAndWorld(); }
+    if (all || (pollTick % 8 === 4)) { S.prog = await fetchJson('/api/progression'); renderProgression(); }
+    if (all || (pollTick % 8 === 5)) { S.legacy = await fetchJson('/api/legacy'); renderLegacy(); }
+    if (all || (pollTick % 8 === 6)) { S.ghost = await fetchJson('/api/ghost'); if (S.arcadeTab === 'ghost') renderArcade(); }
+    if (all || (pollTick % 8 === 7)) { S.backup = await fetchJson('/api/backup/status'); renderBackup(); }
     if (all) renderAnimGallery();
     pollTick++;
   } catch (e) {
@@ -1182,14 +1612,15 @@ renderStudio();
 renderPersonalityAndWorld();
 renderProgression();
 renderLyrics();
+renderBackup();
 requestAnimationFrame(renderHeroCanvas);
 
 // Support offline/mock preview injection if window.__MOCK_DATA__ is provided (never active on ESP32!)
 if (window.__MOCK_DATA__) {
   const m = window.__MOCK_DATA__;
   applyStatus(m.status); applyCustom(m.custom); applyArcade(m.arcade);
-  S.boss = m.boss; S.world = m.world; S.prog = m.prog;
-  renderAnimGallery(); renderArcade(); renderPersonalityAndWorld(); renderProgression();
+  S.boss = m.boss; S.world = m.world; S.prog = m.prog; S.legacy = m.legacy; S.ghost = m.ghost; S.backup = m.backup;
+  renderAnimGallery(); renderArcade(); renderPersonalityAndWorld(); renderProgression(); renderLegacy(); renderBackup();
 } else {
   seqRefresh(true);
   setInterval(() => seqRefresh(false), 5500);

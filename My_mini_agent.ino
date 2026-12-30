@@ -37,6 +37,9 @@
 #include "boss/Boss.h"
 #include "world/World.h"
 #include "arcade/Arcade.h"
+#include "legacy/Legacy.h"
+#include "ghost/Ghost.h"
+#include "backup/Backup.h"
 #include "web_companion.h"
 
 Adafruit_SSD1306           oled(OLED_WIDTH, OLED_HEIGHT, &Wire, -1, 600000UL, 400000UL);
@@ -71,6 +74,11 @@ BossMod::BossModule               boss;
 WorldMod::WorldModule             world;
 ArcadeMod::ArcadeModule           arcade;
 ArcadeMod::SecretRoomModule       secretRoom;
+LegacyMod::LegacyModule           legacy;
+LegacyMod::LegacyUI               legacyUI;
+GhostMod::GhostModule             ghost;
+BackupMod::BackupModule           backup;
+BackupMod::BackupUI               backupUI;
 WebCompanion               webUI;
 
 enum AppState : uint8_t {
@@ -88,6 +96,7 @@ enum AppState : uint8_t {
   STATE_CUSTOMIZE,
   STATE_BOSS,
   STATE_WORLD,
+  STATE_LEGACY,
   STATE_CHAMPIONSHIP,
   STATE_SECRET_ROOM,
   STATE_GAMES_MODE,
@@ -104,7 +113,8 @@ enum AppState : uint8_t {
   STATE_POMODORO,
   STATE_STOPWATCH,
   STATE_QUOTES,
-  STATE_CLOCK
+  STATE_CLOCK,
+  STATE_BACKUP_CONFIRM
 };
 
 AppState appState = STATE_PET;
@@ -214,6 +224,7 @@ static const char* const MAIN_MENU_ITEMS[] = {
   "Settings",
   "Boss Battles",
   "Living World",
+  "Living Legacy",
   "Back to Pet"
 };
 constexpr uint8_t MAIN_MENU_COUNT = sizeof(MAIN_MENU_ITEMS) / sizeof(MAIN_MENU_ITEMS[0]);
@@ -239,6 +250,7 @@ static const char* const MAIN_MENU_SUBS[] = {
   "Sound & Display",
   "3 Epic Boss Fights",
   "5 Areas & Secrets",
+  "Bond, Museum & Story",
   "Animated Eyes"
 };
 
@@ -438,6 +450,28 @@ void drawTopRightStatusIcons(Adafruit_SSD1306& target, WifiMod::WifiState wifiSt
 }
 
 // Battery state-transition hook: throttles/pauses heavy tasks cleanly before power-off!
+void flushAllModules(uint32_t nowMs) {
+  evolution.flushIfDirty(nowMs);
+  personality.flushIfDirty(nowMs);
+  progression.flushIfDirty(nowMs);
+  custom.flushIfDirty(nowMs);
+  boss.flushIfDirty(nowMs);
+  world.flushIfDirty(nowMs);
+  arcade.flushIfDirty(nowMs);
+  legacy.flushIfDirty(nowMs);
+  ghost.flushIfDirty(nowMs);
+}
+
+void onBackupNeedConfirm() {
+  if (quickSleepMode) setQuickSleep(false);
+  sound.play(SFX_SURPRISED);
+  enterState(STATE_BACKUP_CONFIRM);
+}
+
+void onBackupApplied() {
+  sound.play(SFX_WIN);
+}
+
 void onBatteryStateChange(BatteryMod::BatteryState newState,
                           BatteryMod::BatteryState prevState,
                           const BatteryMod::BatteryTelemetry& info) {
@@ -445,13 +479,7 @@ void onBatteryStateChange(BatteryMod::BatteryState newState,
   (void)info;
   if (newState == BatteryMod::BATT_CRITICAL_SHUTDOWN) {
     // Flush any pending Evolution, Personality, Progression & Customization data before power-off!
-    evolution.flushIfDirty(millis());
-    personality.flushIfDirty(millis());
-    progression.flushIfDirty(millis());
-    custom.flushIfDirty(millis());
-    boss.flushIfDirty(millis());
-    world.flushIfDirty(millis());
-    arcade.flushIfDirty(millis());
+    flushAllModules(millis());
     // Pause heavy subsystems (Wi-Fi radio, visualizer playback, buzzer) before power-off
     wifiMgr.setPowerMode(WifiMod::WIFI_PWR_CRITICAL_SHUTDOWN);
     lyrics.setPlaying(false);
@@ -543,6 +571,10 @@ void onPersonalityChanged(PersonalityMod::PersonalityType newType, PersonalityMo
                 PersonalityMod::personalityDesc(newType));
 }
 
+void onGame1PStart(GameId id, uint8_t activeMod) {
+  ghost.beginRun(id, activeMod, millis());
+}
+
 void onGame1PResult(bool won, bool newBest, int score) {
   uint32_t now = millis();
   ArcadeMod::GameModifier usedMod = (ArcadeMod::GameModifier)games.activeModifier();
@@ -552,15 +584,24 @@ void onGame1PResult(bool won, bool newBest, int score) {
     : (won ? PersonalityMod::PCTX_GAME_WIN : PersonalityMod::PCTX_GAME_LOSE);
   PersonalityMod::PersonalityReaction r = personality.react(ctx, now, isLateNightHour());
   games.setReactionTag(personality.gameResultTag(won, newBest));
+  GhostMod::GhostRunSummary gs = ghost.finishRun(games.activeGame(), score, (uint8_t)usedMod, now);
+  games.setGhostTag(gs.supported ? gs.banner : "");
   personality.queueHomeReaction(r);
   bool perfReflex = (games.activeGame() == GAME_REACTION && won); // Verified <280ms Reaction win
-  progression.onGameCompleted(false, (uint8_t)games.activeGame(), won, newBest, perfReflex, now);
+  bool isModRun   = (usedMod != ArcadeMod::MOD_NONE);
+  progression.onGameCompleted(false, (uint8_t)games.activeGame(), won, newBest, perfReflex, now, isModRun);
   if (arcade.isTournamentActive() &&
       (arcade.activeFormat() == ArcadeMod::TOURN_1P_3ROUND || arcade.activeFormat() == ArcadeMod::TOURN_1P_5ROUND)) {
     arcade.onTournament1PRoundFinished(games.activeGame(), score, won, usedMod, now);
     enterState(STATE_CHAMPIONSHIP);
-  } else if (usedMod != ArcadeMod::MOD_NONE) {
+  } else if (isModRun) {
     arcade.recordModifiedStandaloneScore(games.activeGame(), score, won, usedMod, now);
+  }
+  {
+    ArcadeMod::ArcadeSnapshot as = arcade.snapshot();
+    WorldMod::WorldSnapshot   ws = world.snapshot();
+    progression.onVaultMilestoneUpdated(as.secretUnlocked, as.challengeDone, ws.discoveryCount,
+                                        ProgressionMod::popcount32(as.modClearedMask), now);
   }
   Serial.printf("[PERS-REACT] 1P %s (mod=%s) -> %s (%s)\n",
                 newBest ? "HIGHSCORE" : (won ? "WIN" : "LOSE"),
@@ -667,6 +708,9 @@ const char* checkWebRemoteAllowed(bool allowDuringGame) {
   if (physicalHeldNow || (lastPhysicalInputMs != 0 && (now - lastPhysicalInputMs) < 1200UL)) {
     return "Device busy: physical input active";
   }
+  if (appState == STATE_BACKUP_CONFIRM) {
+    return "Backup confirmation active: hold G4 or press G5 on device";
+  }
   bool inGame = (appState == STATE_GAME_PLAY) ||
                 (appState == STATE_GAME_2P_PLAY) ||
                 (appState == STATE_BOSS && boss.inCombat());
@@ -746,6 +790,10 @@ void onWebMode(const char* mode) {
   else if (strcmp(mode, "cust") == 0)    { sound.play(SFX_MENU_OPEN); enterState(STATE_CUSTOMIZE); }
   else if (strcmp(mode, "boss") == 0)    { boss.enterHub(); sound.play(SFX_MENU_OPEN); enterState(STATE_BOSS); }
   else if (strcmp(mode, "world") == 0)   { world.enterMap(); sound.play(SFX_MENU_OPEN); enterState(STATE_WORLD); }
+  else if (strcmp(mode, "legacy") == 0)  { legacyUI.enter(LegacyMod::LegacyUI::VIEW_HUB); sound.play(SFX_MENU_OPEN); enterState(STATE_LEGACY); }
+  else if (strcmp(mode, "bond") == 0)    { legacyUI.enter(LegacyMod::LegacyUI::VIEW_BOND); sound.play(SFX_MENU_OPEN); enterState(STATE_LEGACY); }
+  else if (strcmp(mode, "museum") == 0)  { legacyUI.enter(LegacyMod::LegacyUI::VIEW_MUSEUM); sound.play(SFX_MENU_OPEN); enterState(STATE_LEGACY); }
+  else if (strcmp(mode, "story") == 0)   { legacyUI.enter(LegacyMod::LegacyUI::VIEW_STORY); sound.play(SFX_MENU_OPEN); enterState(STATE_LEGACY); }
   else if (strcmp(mode, "secret") == 0)  {
     if (arcade.isSecretRoomUnlocked() || arcade.unlockSecretRoom(millis())) {
       secretRoom.enter(millis());
@@ -929,6 +977,7 @@ const char* getWebActiveAnimName() {
     case STATE_CUSTOMIZE:    return "Customize";
     case STATE_BOSS:         return boss.inCombat() ? BossMod::bossName(boss.activeBoss()) : "Boss Arena";
     case STATE_WORLD:        return (world.activeView() == WorldMod::WVIEW_AREA) ? WorldMod::areaName(world.currentArea()) : "Living World";
+    case STATE_LEGACY:       return "Living Legacy";
     case STATE_CHAMPIONSHIP: return "Arcade Cup";
     case STATE_SECRET_ROOM:  return "Secret Vault";
     case STATE_MUSIC:        return "Music Remote";
@@ -1091,6 +1140,10 @@ void drawMainMenuIcon(uint8_t idx, int16_t cx, int16_t cy, uint32_t nowMs) {
     }
     case 19: { // Living World: Animated Globe + Discovery Star!
       WorldMod::WorldModule::drawMainMenuIcon(oled, cx, cy, world.snapshot().discoveryCount, nowMs);
+      break;
+    }
+    case 20: { // Living Legacy: Pedestal + Glowing Trophy!
+      LegacyMod::LegacyUI::drawMainMenuIcon(oled, cx, cy, legacy.exhibitsUnlockedCount(), nowMs);
       break;
     }
     default: { // Back to Pet: Blinking mini eyes!
@@ -1608,12 +1661,17 @@ void processSerialLine(const String& cmd) {
     } else if (arg.startsWith("sim ")) {
       String sk = arg.substring(4); sk.trim();
       uint32_t now = millis();
-      if      (sk == "win")       progression.onGameCompleted(false, 0, true, false, false, now);
-      else if (sk == "highscore") progression.onGameCompleted(false, 1, true, true, false, now);
-      else if (sk == "lose")      progression.onGameCompleted(false, 2, false, false, false, now);
-      else if (sk == "reflex")    progression.onGameCompleted(false, (uint8_t)GAME_REACTION, true, false, true, now);
+      if      (sk == "win")       progression.onGameCompleted(false, 0, true, false, false, now, false);
+      else if (sk == "modwin")    progression.onGameCompleted(false, 0, true, false, false, now, true);
+      else if (sk == "highscore") progression.onGameCompleted(false, 1, true, true, false, now, false);
+      else if (sk == "lose")      progression.onGameCompleted(false, 2, false, false, false, now, false);
+      else if (sk == "reflex")    progression.onGameCompleted(false, (uint8_t)GAME_REACTION, true, false, true, now, false);
       else if (sk == "focus")     progression.onFocusSessionCompleted(now);
       else if (sk == "tap")       progression.onPetInteraction(now);
+      else if (sk == "winter")    progression.onWinterSceneDiscovered(now, true);
+      else if (sk == "secret")    progression.onSecretEventWitnessed(now);
+      else if (sk == "boss")      progression.onBossDefeated(0, false, now);
+      else if (sk == "cup")       progression.onTournamentCompleted(now);
       else if (sk == "evo")       progression.onEvolutionStageTransition(EvolutionMod::EVO_BUDDY, now);
       else if (sk == "badtime")   progression.testApplyCalendarDay(19700101UL, false, now);
       else if (sk.startsWith("tool "))  progression.onToolUsed((uint8_t)sk.substring(5).toInt(), now);
@@ -1623,13 +1681,30 @@ void processSerialLine(const String& cmd) {
         uint32_t dk = (uint32_t)sk.substring(6).toInt();
         progression.testNightOwlAt(dk, 23, true, now);
       } else {
-        Serial.println(F("[PROG-CLI] sim: win|highscore|lose|reflex|focus|tap|evo|badtime|tool <id>|feat <id>|day <YYYYMMDD>|night <YYYYMMDD>"));
+        Serial.println(F("[PROG-CLI] sim: win|modwin|highscore|lose|reflex|focus|tap|winter|secret|boss|cup|evo|badtime|tool <id>|feat <id>|day <YYYYMMDD>|night <YYYYMMDD>"));
+      }
+    } else if (arg == "tiers") {
+      ProgressionMod::ProgressionSnapshot pg = progression.snapshot();
+      Serial.printf("[PROG-TIERS] tiers=%u/%u plat=%u/%u mastery=%u%%\n",
+                    (unsigned)pg.tiersUnlocked, (unsigned)ProgressionMod::TOTAL_MASTERY_TIERS,
+                    (unsigned)pg.platinumCount, (unsigned)ProgressionMod::ACH_COUNT,
+                    (unsigned)pg.masteryPct);
+      for (uint8_t i = 0; i < ProgressionMod::ACH_COUNT; i++) {
+        const ProgressionMod::AchievementDef& d = ProgressionMod::ACHIEVEMENT_DEFS[i];
+        ProgressionMod::AchievementProgressView pv = progression.progressView((ProgressionMod::AchievementId)i);
+        Serial.printf("  #%02u %-14s tier=%-8s cur=%3u/%-3u pct=%3u%% th=[%u,%u,%u,%u]\n",
+                      (unsigned)i, d.name, ProgressionMod::tierName(pv.tier),
+                      (unsigned)pv.current, (unsigned)pv.nextTarget, (unsigned)pv.overallPct,
+                      (unsigned)d.thresholds[0], (unsigned)d.thresholds[1],
+                      (unsigned)d.thresholds[2], (unsigned)d.thresholds[3]);
       }
     } else {
       ProgressionMod::ProgressionSnapshot pg = progression.snapshot();
       const ProgressionMod::ProgressionBlob& raw = progression.rawData();
-      Serial.printf("[PROG-CLI] ach=%u/%u msn=%u/3 day=%lu games=%u wins=%u focus=%u night=%u feat=%u exp=%u dirty=%d writes=%lu\n",
+      Serial.printf("[PROG-CLI] ach=%u/%u tiers=%u/%u plat=%u mastery=%u%% msn=%u/3 day=%lu games=%u wins=%u focus=%u night=%u feat=%u exp=%u dirty=%d writes=%lu\n",
                     (unsigned)pg.unlockedCount, (unsigned)ProgressionMod::ACH_COUNT,
+                    (unsigned)pg.tiersUnlocked, (unsigned)ProgressionMod::TOTAL_MASTERY_TIERS,
+                    (unsigned)pg.platinumCount, (unsigned)pg.masteryPct,
                     (unsigned)pg.missionsDone,
                     (unsigned long)pg.missionDayKey,
                     (unsigned)raw.gamesCompleted, (unsigned)raw.gamesWon,
@@ -1713,6 +1788,94 @@ void processSerialLine(const String& cmd) {
                   id, force ? 1 : 0, safe ? 1 : 0, ok ? "STARTED" : "BLOCKED",
                   CustomMod::secretEventName(custom.activeSecret()),
                   (unsigned long)custom.secretCooldownRemainingMs(millis()));
+    return;
+  }
+  if (cmd == "ghost" || cmd.startsWith("ghost ")) {
+    String arg = (cmd.length() > 6) ? cmd.substring(6) : "status";
+    arg.trim(); arg.toLowerCase();
+    uint32_t now = millis();
+    if (arg == "save") {
+      bool wrote = ghost.flushIfDirty(now);
+      GhostMod::GhostSnapshot gs = ghost.snapshot();
+      Serial.printf("[GHOST-CLI] save -> %s (set=%u/%u wins=%u runs=%u streak=%u dirty=%d writes=%lu)\n",
+                    wrote ? "WROTE" : "SKIPPED (clean)", (unsigned)gs.recordsSet,
+                    (unsigned)GhostMod::GHOST_SLOT_COUNT, (unsigned)gs.totalGhostWins,
+                    (unsigned)gs.totalGhostRuns, (unsigned)gs.bestStreak,
+                    gs.dirty ? 1 : 0, (unsigned long)gs.nvsWriteCount);
+    } else if (arg == "json") {
+      char buf[WebCompanion::GHOST_JSON_BUF_SIZE];
+      int len = webUI.formatGhostJson(buf, sizeof(buf));
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[GHOST-JSON] buf=%u len=%d truncated=%s\n%s\n",
+                    (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+    } else if (arg == "compat") {
+      Serial.printf("[GHOST-COMPAT] Flappy=%d Dino=%d Pong=%d Snake=%d React=%d Tennis=%d Mem=%d\n",
+                    GhostMod::isGhostSupportedGame(GAME_FLAPPY) ? 1 : 0,
+                    GhostMod::isGhostSupportedGame(GAME_DINO) ? 1 : 0,
+                    GhostMod::isGhostSupportedGame(GAME_PONG) ? 1 : 0,
+                    GhostMod::isGhostSupportedGame(GAME_SNAKE) ? 1 : 0,
+                    GhostMod::isGhostSupportedGame(GAME_REACTION) ? 1 : 0,
+                    GhostMod::isGhostSupportedGame(GAME_TENNIS_1P) ? 1 : 0,
+                    GhostMod::isGhostSupportedGame(GAME_MEMORY) ? 1 : 0);
+    } else if (arg.startsWith("sim ")) {
+      // Format: ghost sim <gameId> <score> [mod]
+      int sp1 = arg.indexOf(' ', 4);
+      int sp2 = (sp1 > 0) ? arg.indexOf(' ', sp1 + 1) : -1;
+      int gid = (sp1 > 0) ? arg.substring(4, sp1).toInt() : 0;
+      int sc  = (sp1 > 0) ? ((sp2 > 0) ? arg.substring(sp1 + 1, sp2).toInt() : arg.substring(sp1 + 1).toInt()) : 0;
+      int mod = (sp2 > 0) ? arg.substring(sp2 + 1).toInt() : 0;
+      ghost.beginRun((GameId)gid, (uint8_t)mod, now);
+      GhostMod::GhostRunSummary res = ghost.finishRun((GameId)gid, sc, (uint8_t)mod, now + 8000UL);
+      Serial.printf("[GHOST-SIM] g=%d sc=%d mod=%d -> sup=%d out=%s delta=%+d banner='%s'\n",
+                    gid, sc, mod, res.supported ? 1 : 0, GhostMod::outcomeName(res.outcome),
+                    res.delta, res.banner);
+    } else {
+      GhostMod::GhostSnapshot gs = ghost.snapshot();
+      Serial.printf("[GHOST-CLI] set=%u/%u wins=%u runs=%u streak=%u lastOut=%s delta=%+d dirty=%d writes=%lu\n",
+                    (unsigned)gs.recordsSet, (unsigned)GhostMod::GHOST_SLOT_COUNT,
+                    (unsigned)gs.totalGhostWins, (unsigned)gs.totalGhostRuns,
+                    (unsigned)gs.bestStreak, GhostMod::outcomeName((GhostMod::GhostOutcome)gs.lastOutcome),
+                    (int)gs.lastDelta, gs.dirty ? 1 : 0, (unsigned long)gs.nvsWriteCount);
+    }
+    return;
+  }
+  if (cmd == "legacy" || cmd.startsWith("legacy ")) {
+    String arg = (cmd.length() > 7) ? cmd.substring(7) : "status";
+    arg.trim(); arg.toLowerCase();
+    uint32_t now = millis();
+    if (arg == "ui" || arg == "museum") {
+      legacyUI.enter(arg == "museum" ? LegacyMod::LegacyUI::VIEW_MUSEUM : LegacyMod::LegacyUI::VIEW_HUB);
+      enterState(STATE_LEGACY);
+    } else if (arg == "save") {
+      bool wrote = legacy.flushIfDirty(now);
+      LegacyMod::LegacySnapshot ls = legacy.snapshot();
+      Serial.printf("[LEG-CLI] save -> %s (bond=%s(%u) exh=%u/%u story=%u/%u dirty=%d writes=%lu)\n",
+                    wrote ? "WROTE" : "SKIPPED (clean)", LegacyMod::bondLevelName(ls.bondLevel),
+                    (unsigned)ls.bondPoints, (unsigned)ls.exhibitsUnlocked, (unsigned)LegacyMod::EXH_COUNT,
+                    (unsigned)ls.storiesUnlocked, (unsigned)LegacyMod::STORY_CHAPTER_COUNT,
+                    ls.dirty ? 1 : 0, (unsigned long)ls.nvsWriteCount);
+    } else if (arg == "json") {
+      char buf[WebCompanion::LEGACY_JSON_BUF_SIZE];
+      int len = webUI.formatLegacyJson(buf, sizeof(buf));
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[LEG-JSON] buf=%u len=%d truncated=%s\n%s\n",
+                    (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+    } else if (arg == "interact") {
+      bool ok = legacy.recordQualityInteraction(now, false);
+      Serial.printf("[LEG-CLI] interact -> %s (pts=%u qInt=%u)\n",
+                    ok ? "COUNTED" : "COOLDOWN_GUARD",
+                    (unsigned)legacy.bondPoints(), (unsigned)legacy.rawData().qualityInteractions);
+    } else {
+      legacy.refreshNow(now);
+      LegacyMod::LegacySnapshot ls = legacy.snapshot();
+      Serial.printf("[LEG-CLI] bond='%s'(%u/%u %u%%) exh=%u/%u story=%u/%u qInt=%u dirty=%d writes=%lu\n",
+                    LegacyMod::bondLevelName(ls.bondLevel), (unsigned)ls.bondPoints,
+                    (unsigned)ls.nextBondPoints, (unsigned)ls.bondPct,
+                    (unsigned)ls.exhibitsUnlocked, (unsigned)LegacyMod::EXH_COUNT,
+                    (unsigned)ls.storiesUnlocked, (unsigned)LegacyMod::STORY_CHAPTER_COUNT,
+                    (unsigned)legacy.rawData().qualityInteractions,
+                    ls.dirty ? 1 : 0, (unsigned long)ls.nvsWriteCount);
+    }
     return;
   }
   if (cmd == "cup" || cmd.startsWith("cup ")) {
@@ -1908,6 +2071,35 @@ void processSerialLine(const String& cmd) {
                   isWebGamePaused() ? 1 : 0, (int)appState);
     return;
   }
+  if (cmd == "backup" || cmd.startsWith("backup ")) {
+    String arg = (cmd.length() > 7) ? cmd.substring(7) : "status";
+    arg.trim(); arg.toLowerCase();
+    uint32_t now = millis();
+    if (arg == "stage_self") {
+      bool ok = backup.stageSelfSnapshot(now);
+      Serial.printf("[BAK-CLI] stage_self -> %s state=%s\n", ok ? "OK" : "ERR", BackupMod::restoreStateName(backup.state()));
+    } else if (arg == "corrupt_test") {
+      const char* badJson = "{\"fmt\":\"DB_BAK\",\"ver\":1,\"compat\":\"ESP32C3_V2\",\"sec\":{\"evo\":{\"xp\":1,\"lvl\":1,\"stg\":0}},\"crc\":\"deadbeef\"}";
+      bool ok = backup.stageBackupJson(badJson, strlen(badJson), now);
+      Serial.printf("[BAK-CLI] corrupt_test -> accepted=%d state=%s reason='%s'\n",
+                    ok ? 1 : 0, BackupMod::restoreStateName(backup.state()), backup.preview().reason);
+    } else if (arg == "confirm") {
+      bool ok = backup.confirmRestore(now, true);
+      Serial.printf("[BAK-CLI] confirm -> %s state=%s safeSnap=%d\n",
+                    ok ? "OK" : "REJECTED", BackupMod::restoreStateName(backup.state()), backup.hasSafetySnapshot() ? 1 : 0);
+    } else if (arg == "cancel") {
+      backup.cancelRestore("Cancelled via CLI");
+      if (appState == STATE_BACKUP_CONFIRM) enterState(STATE_PET);
+      Serial.printf("[BAK-CLI] cancel -> state=%s\n", BackupMod::restoreStateName(backup.state()));
+    } else {
+      char buf[WebCompanion::BACKUP_JSON_BUF_SIZE];
+      int len = webUI.formatBackupStatusJson(buf, sizeof(buf));
+      bool trunc = (len < 0) || ((size_t)len >= sizeof(buf));
+      Serial.printf("[BAK-JSON] buf=%u len=%d truncated=%s\n%s\n",
+                    (unsigned)sizeof(buf), len, trunc ? "YES" : "NO", buf);
+    }
+    return;
+  }
   if (cmd == "records") {
     recordsPage = 0;
     enterState(STATE_RECORDS);
@@ -2000,6 +2192,7 @@ void updatePetMode(const TouchEvents& ev, const ButtonEvents& btn, float dt, uin
     prefs.putUInt("cuddles", petCuddles);
     evolution.awardEvent(EvolutionMod::XP_EVT_CUDDLE, nowMs);
     progression.onPetInteraction(nowMs);
+    legacy.recordQualityInteraction(nowMs);
     personality.rememberCuddle(nowMs);
     setRobotEmotion(EMO_LOVE, true, 0);
     nextAutoMoodMs = nowMs + 10000;
@@ -2030,6 +2223,7 @@ void updatePetMode(const TouchEvents& ev, const ButtonEvents& btn, float dt, uin
       petLove = min<uint8_t>(100, petLove + 1);
       evolution.awardEvent(EvolutionMod::XP_EVT_PET_TAP, nowMs);
       progression.onPetInteraction(nowMs);
+    legacy.recordQualityInteraction(nowMs);
       PersonalityMod::PersonalityReaction pr =
         personality.react(PersonalityMod::PCTX_USER_TAP, nowMs, isLateNightHour());
       setRobotEmotion(pr.emotion, false, pr.holdMs);
@@ -2138,6 +2332,7 @@ void setup() {
 
   games.begin(&prefs, &sound);
   games.setResultCallback(onGame1PResult);
+  games.setStartCallback(onGame1PStart);
   games2P.begin(&sound);
   games2P.setResultCallback(onGame2PResult);
   pomodoro.begin(&sound);
@@ -2199,6 +2394,40 @@ void setup() {
   arcade.begin(&sound, &evolution, &personality, &progression, &boss, &world);
   secretRoom.begin(&arcade, &sound, &evolution, &personality, &progression, &boss, &world);
 
+  // Sync cross-module cumulative counters into 4-tier Mastery cleanly on boot (idempotent!)
+  {
+    BossMod::BossSnapshot     bs = boss.snapshot();
+    ArcadeMod::ArcadeSnapshot as = arcade.snapshot();
+    WorldMod::WorldSnapshot   ws = world.snapshot();
+    progression.syncExternalStats(bs.totalWins, bs.defeatedMask, as.cupsCompleted,
+                                  as.secretUnlocked, as.challengeDone, ws.discoveryCount,
+                                  ProgressionMod::popcount32(as.modClearedMask), millis());
+  }
+  legacy.begin(&evolution, &personality, &progression, &boss, &world, &arcade);
+  legacyUI.begin(&legacy, &sound);
+  webUI.setLegacy(&legacy);
+  ghost.begin(&personality);
+  webUI.setGhost(&ghost);
+  {
+    BackupMod::BackupModule::LiveRefs bRefs;
+    bRefs.evo           = &evolution;
+    bRefs.pers          = &personality;
+    bRefs.prog          = &progression;
+    bRefs.cust          = &custom;
+    bRefs.boss          = &boss;
+    bRefs.world         = &world;
+    bRefs.arcade        = &arcade;
+    bRefs.legacy        = &legacy;
+    bRefs.ghost         = &ghost;
+    bRefs.games         = &games;
+    bRefs.flushAll      = flushAllModules;
+    bRefs.onNeedConfirm = onBackupNeedConfirm;
+    bRefs.onApplied     = onBackupApplied;
+    backup.begin(bRefs);
+    backupUI.begin(&backup, &sound);
+    webUI.setBackup(&backup);
+  }
+
   WebCompanion::Hooks webHooks;
   webHooks.onMode        = onWebMode;
   webHooks.onEmo         = onWebEmo;
@@ -2239,8 +2468,8 @@ void setup() {
   lastFrameUs    = micros();
 
   Serial.println(F("\n========================================"));
-  Serial.println(F("  DeskBuddy v2.0-P3 - Ready! (60 FPS)"));
-  Serial.println(F("  Visual WebUI Companion + Arcade Cup"));
+  Serial.println(F("  DeskBuddy v2.0-P7 - Ready! (60 FPS)"));
+  Serial.println(F("  Save & Restore Center + CI Lab"));
   Serial.println(F("========================================"));
 }
 
@@ -2251,14 +2480,20 @@ void loop() {
   sound.update(nowMs);
   handleSerial();
   battery.update(nowMs);
+  backup.service(nowMs);
   // Safe, rate-limited NVS persistence strictly OUTSIDE 60 FPS render paths!
-  evolution.service(nowMs);
-  personality.service(nowMs);
-  progression.service(nowMs);
-  custom.service(nowMs);
-  boss.service(nowMs);
-  world.service(nowMs);
-  arcade.service(nowMs);
+  // Skip flushing RAM state once a confirmed restore is waiting to reboot.
+  if (!backup.isRebootPending()) {
+    evolution.service(nowMs);
+    personality.service(nowMs);
+    progression.service(nowMs);
+    custom.service(nowMs);
+    boss.service(nowMs);
+    world.service(nowMs);
+    arcade.service(nowMs);
+    legacy.service(nowMs);
+    ghost.service(nowMs);
+  }
   if (!battery.shouldShutdownHeavyTasks()) {
     wifiMgr.update(nowMs);
     webUI.update();
@@ -2315,6 +2550,7 @@ void loop() {
           case 17: enterState(STATE_SETTINGS_MENU); break;
           case 18: boss.enterHub(); enterState(STATE_BOSS); break;
           case 19: world.enterMap(); enterState(STATE_WORLD); break;
+          case 20: legacyUI.enter(LegacyMod::LegacyUI::VIEW_HUB); enterState(STATE_LEGACY); break;
           default: enterState(STATE_PET); break;
         }
         break;
@@ -2401,6 +2637,12 @@ void loop() {
     case STATE_WORLD:
       if (world.updateAndDraw(oled, ev, btn, dtSec, nowMs)) {
         enterState(STATE_MAIN_MENU, 19);
+      }
+      break;
+
+    case STATE_LEGACY:
+      if (legacyUI.updateAndDraw(oled, ev, btn, nowMs)) {
+        enterState(STATE_MAIN_MENU, 20);
       }
       break;
 
@@ -2526,7 +2768,12 @@ void loop() {
       break;
     }
 
-    case STATE_GAME_PLAY:
+    case STATE_GAME_PLAY: {
+      if (!games.isGameOver() && !games.isPaused()) {
+        char ghHud[14];
+        ghost.updateLivePace(games.currentScore(), nowMs, ghHud, sizeof(ghHud));
+        games.setGhostHud(ghHud);
+      }
       if (games.updateAndDraw(oled, ev, btn, dtSec, nowMs)) {
         if (arcade.isTournamentActive()) {
           arcade.cancelTournament();
@@ -2536,6 +2783,7 @@ void loop() {
         }
       }
       break;
+    }
 
     case STATE_GAMES_2P_MENU: {
       const uint8_t cnt = GAME2P_COUNT + 1;
@@ -2695,6 +2943,12 @@ void loop() {
       if (btn.shortPress || quotes.updateAndDraw(oled, ev, nowMs)) {
         if (btn.shortPress) sound.play(SFX_MENU_BACK);
         enterState(STATE_MAIN_MENU, 15);
+      }
+      break;
+
+    case STATE_BACKUP_CONFIRM:
+      if (backupUI.updateAndDraw(oled, ev, btn, nowMs)) {
+        enterState(STATE_PET);
       }
       break;
   }
