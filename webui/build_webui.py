@@ -60,11 +60,11 @@ def extract_sprites():
 def generate():
     sprites = extract_sprites()
     with open(os.path.join(WEBUI, "index.html"), "r", encoding="utf-8") as f:
-        html = f.read()
+        html = f.read().replace("\r\n", "\n")
     with open(os.path.join(WEBUI, "styles.css"), "r", encoding="utf-8") as f:
-        css = f.read()
+        css = f.read().replace("\r\n", "\n")
     with open(os.path.join(WEBUI, "app.js"), "r", encoding="utf-8") as f:
-        js = f.read()
+        js = f.read().replace("\r\n", "\n")
 
     # Light safe CSS minification (comments + extra whitespace)
     css_min = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
@@ -77,9 +77,11 @@ def generate():
     bundle = bundle.replace("/*__INLINE_JS__*/", js)
 
     raw_bytes = bundle.encode("utf-8")
-    gz_bytes = gzip.compress(raw_bytes, compresslevel=9, mtime=0)
+    gz_bytes = bytearray(gzip.compress(raw_bytes, compresslevel=9, mtime=0))
+    gz_bytes[9] = 0xFF  # Normalize gzip OS byte (RFC 1952 unknown) for cross-OS determinism
+    gz_bytes = bytes(gz_bytes)
 
-    # Generate PROGMEM C++ header (0 bytes SRAM, ~15-17 KB Flash!)
+    # Generate PROGMEM C++ header (0 bytes SRAM, ~15-36 KB Flash!)
     lines = [
         "#pragma once",
         "#include <Arduino.h>",
@@ -109,11 +111,21 @@ def build(check_only=False):
             sys.exit(1)
         with open(out_h, "r", encoding="utf-8") as f:
             existing = f.read()
-        if existing.replace("\r\n", "\n") != header_text:
-            print("FAIL: webui/WebUiAssets.h is out of sync with webui/{index.html,styles.css,app.js} and animals/AnimalSprites.h!")
+        m_len = re.search(r"WEB_UI_GZ_LEN\s*=\s*(\d+)\s*;", existing)
+        stored = bytes(int(x, 16) for x in re.findall(r"0x[0-9A-Fa-f]{2}", existing))
+        if not m_len or int(m_len.group(1)) != len(stored):
+            print("FAIL: WEB_UI_GZ_LEN does not match stored byte array length in webui/WebUiAssets.h!")
+            sys.exit(1)
+        try:
+            decompressed = gzip.decompress(stored)
+        except Exception as exc:
+            print(f"FAIL: webui/WebUiAssets.h is not valid gzip data: {exc}")
+            sys.exit(1)
+        if decompressed != raw_bytes:
+            print("FAIL: Decompressed webui/WebUiAssets.h payload is out of sync with webui/{index.html,styles.css,app.js} and animals/AnimalSprites.h!")
             print("Run `python webui/build_webui.py` to regenerate.")
             sys.exit(1)
-        print(f"PASS: webui/WebUiAssets.h matches source exactly ({len(gz_bytes):,} B gzipped, {len(sprites)} sprites).")
+        print(f"PASS: webui/WebUiAssets.h decompressed payload matches source byte-for-byte ({len(stored):,} B gzipped -> {len(raw_bytes):,} B raw, {len(sprites)} sprites).")
         return
 
     # Save dist.html for clean local debugging/inspection (excluded from firmware & git)
